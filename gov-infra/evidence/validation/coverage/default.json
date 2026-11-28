@@ -5,32 +5,32 @@
         "make",
         "unit-cover"
       ],
-      "durationSeconds": 6.84,
+      "durationSeconds": 9.861,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-25T04:22:41Z",
+      "finishedAt": "2026-11-28T19:00:54Z",
       "id": "go-unit-cover",
-      "inputsDigest": "sha256:ce20871c3dd75e4bf27e11ff07dff03edc0c70e953f8c7de5269fbbfa36d3da7",
-      "logDigest": "sha256:62706c56029b3cbbd198801bd3bd6cc089438e3a0b5d135cf5f58ffe369cc4ce",
-      "logRef": "gov-infra/evidence/validation/local/coverage-go-unit-cover-20261125T042234Z-17609.log",
+      "inputsDigest": "sha256:c1b1cb579f193781f691cc20278e76bf41675f41db99e6e55b73df6402498d26",
+      "logDigest": "sha256:bdf267897cff566151ab0849407e30210f553fcb37c4607bc6f43c3767ef6abd",
+      "logRef": "gov-infra/evidence/validation/local/coverage-go-unit-cover-20261128T190044Z-31905.log",
       "reused": false,
-      "startedAt": "2026-11-25T04:22:34Z"
+      "startedAt": "2026-11-28T19:00:44Z"
     },
     {
       "argv": [
         "bash",
         "scripts/verify-coverage.sh"
       ],
-      "durationSeconds": 14.41,
+      "durationSeconds": 17.423,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-25T04:22:55Z",
+      "finishedAt": "2026-11-28T19:01:11Z",
       "id": "coverage-thresholds",
-      "inputsDigest": "sha256:9681e373baa9816ecd369d508254e0f5e203d32ef44b977f83a9cff99dfc4b9f",
-      "logDigest": "sha256:a863e61dbb5e5b3159d7a21718d94f6ae4f49c77a92297b8a0d0711f1f94bd59",
-      "logRef": "gov-infra/evidence/validation/local/coverage-coverage-thresholds-20261125T042241Z-17609.log",
+      "inputsDigest": "sha256:902df5ac22697c6e8cb4145542e42abb376ca7e82746f0ded0ac794eb21cfbb1",
+      "logDigest": "sha256:54bc8f59616a23c8647409e6c035fdacead262f5338cf692047d2528380fcd00",
+      "logRef": "gov-infra/evidence/validation/local/coverage-coverage-thresholds-20261128T190054Z-31905.log",
       "reused": false,
-      "startedAt": "2026-11-25T04:22:41Z"
+      "startedAt": "2026-11-28T19:00:54Z"
     }
   ],
   "consumed": [],
@@ -52,18 +52,18 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-11-25T04:22:55Z",
+  "recordedAt": "2026-11-28T19:01:11Z",
   "releaseOnly": {
-    "digest": "sha256:449c02a9e966d79c8cc3cc40f126e1fcf64c1c763ccb9a1a739557d54bcfe956",
+    "digest": "sha256:b335d53d5cf0d24b9539914ccf68e07adfd9d346f2125b908f35518df3cd63bd",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "6.5.3"
+    "version": "6.6.0"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:c04a299bfd03d922d5439ed41293efce687c6da3d80b0dc64560a252e4327f66",
-    "fileCount": 770,
+    "digest": "sha256:ac9ee34c498733bff048d1fee26a3b4ce7582496e2929b47db4c9a71da74d093",
+    "fileCount": 786,
     "paths": [
       "*.go",
       "go.mod",
@@ -83,8 +83,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:27ae48aa388ea0a1c27c4b98d04bb41df5a4803eef974f7fc19aa38905bb4b0e",
-    "fileCount": 1302
+    "digest": "sha256:773b262c77d0abe1deca799e6a7c24d55c09aa6f6fc12d7b1dd16d76e1f05150",
+    "fileCount": 1323
   },
   "verdict": "PASS"
 }
