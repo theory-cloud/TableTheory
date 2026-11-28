@@ -141,15 +141,31 @@ func TestLambdaDBWithoutDBReportsUninitialized(t *testing.T) {
 	// The assertions below are reached through the interface on purpose: the
 	// handle has to satisfy core.AtomicCounter even when it was never
 	// initialized, and the failure has to be an error rather than a panic.
-	for name, handle := range map[string]*LambdaDB{
+	//
+	// "db only" covers the handle shape with an unfinished embedding: it still
+	// forwards to the DB it carries instead of reporting uninitialized.
+	dbOnly, err := NewWithClient(session.Config{Region: "us-east-1"}, fakedb.New())
+	require.NoError(t, err)
+	concrete, ok := dbOnly.(*DB)
+	require.True(t, ok)
+
+	handles := map[string]*LambdaDB{
 		"typed nil": nil,
 		"zero":      {},
-	} {
+		"db only":   {db: concrete, modelCache: &sync.Map{}},
+	}
+	for name, handle := range handles {
 		t.Run(name, func(t *testing.T) {
 			counter, ok := any(handle).(core.AtomicCounter)
 			require.True(t, ok, "handle %T must satisfy core.AtomicCounter", handle)
 
 			_, err := counter.Increment(context.Background(), &atomicHandleRecord{PK: "P", SK: "S"}, "counter", 1)
+			if name == "db only" {
+				require.NoError(t, err)
+				_, err = counter.Advance(context.Background(), &atomicHandleRecord{PK: "P", SK: "S"}, "floor", 1)
+				require.NoError(t, err)
+				return
+			}
 			require.Error(t, err)
 			_, err = counter.Advance(context.Background(), &atomicHandleRecord{PK: "P", SK: "S"}, "floor", 1)
 			require.Error(t, err)
