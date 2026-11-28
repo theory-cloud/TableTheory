@@ -65,13 +65,30 @@
 
 ### Behavior Changes
 
-* **all runtimes:** managed `created_at` is written once. A write that carries a creation time now keeps it instead of
-  restamping it with the write clock, so a read-modify-write round trip, or a second write of the same model value, no
-  longer moves an item's creation time; `updated_at` still advances on every write. The Go writer also records the
-  exact value it stored back into the model (rather than a second clock sample), so writing that model again preserves
-  the creation time byte-for-byte. An unconditional `PutItem` cannot see the creation time it replaces, so a *newly
-  constructed* model with an empty `created_at` put over an existing item is still treated as a creation — read the item
-  first when you mean to update it, or use the conditional create. See `docs/features/lifecycle-timestamps.md`.
+* **all runtimes:** managed `created_at` is written once *per item*, on every write path. The rule belongs to the
+  write, not to the value the caller holds: a write of an item that already stores a creation time keeps the stored
+  value for the original model, a modified copy, a reload, a rebuild from a literal, and a value that carries no
+  creation time at all. `put`, `create`/`save`, batch create, batch write and the transactional put all resolve the
+  stored creation time before they write (one small consistent read, projected to that attribute), so a repeated put,
+  a retried batch flush and a retried transaction no longer move an item's creation time; `updated_at` still advances
+  on every write. The resolved value is also recorded back into the caller's model where the runtime can mutate it (Go
+  structs, TypeScript objects). A managed write whose stored creation time cannot be read fails rather than inventing
+  one. See `docs/features/lifecycle-timestamps.md`.
+* **py:** `Table.put` and `Table.save` now return the model that carries what the write stored, so a frozen dataclass —
+  which the runtime must never mutate — has a way to hold the managed `created_at`/`updated_at` values. The return value
+  is additive: existing code that ignores it keeps working, and passing a value that carries no creation time is still
+  safe because the write resolves the stored one. This replaces the internal record that keyed managed values by
+  identity/equality, which silently lost unhashable frozen models (a dataclass with a dict field) and treated a
+  `dataclasses.replace` copy as a different value. See `docs/features/lifecycle-timestamps.md`.
+* **go:** the transactional put (`Transact().Put` / `Transact().Create` / `DB.TransactWrite`) now stamps the managed
+  lifecycle attributes, matching TypeScript and Python. Previously that path wrote the model's zero timestamps, so a
+  transactional put of an opted-in model stored `0001-01-01T00:00:00Z` as both `created_at` and `updated_at` — moving an
+  item's creation time to zero, and zeroing its update time. It now sets the creation time once (kept from the value the
+  model carries, otherwise resolved from the item) and advances `updated_at`. The delete/update/condition-check shapes,
+  and the type representation of the transactional writer (nil collections), are unchanged. The item preflight
+  (`MarshalItemForWriterPath`) follows: the transactional path now needs the writer's clock for a lifecycle model, and an
+  exact-equality claim between the two writer paths is a fixed-clock claim for every runtime. See
+  `docs/features/lifecycle-timestamps.md` and `contract-tests/serialization/lifecycle-clocks.yml`.
 * **ts, py:** `ensureTable` / `ensure_table` no longer enables TTL on a table that already exists. This matches Go's
   `DB.EnsureTable`, which is the reference: an existing table is left exactly as it is, with no `UpdateTimeToLive` or
   `DescribeTimeToLive` call. New tables are still created with TTL, and `createTable` / `create_table` still converges

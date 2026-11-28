@@ -16,9 +16,10 @@ TypeScript, and Python populate these fields in their shared P0 write paths:
   model and is stored exactly as you set it;
 - create/save writes populate `created_at` and `updated_at` with the same write
   timestamp;
-- **`created_at` is written once.** A write that carries a creation time keeps
-  it, so a read-modify-write round trip or a reused model never restamps the
-  item it did not create;
+- **`created_at` is written once per item.** A write of an item that already
+  stores a creation time keeps the stored value, whatever value the caller hands
+  the write — the original model, a modified copy, a rebuild from a literal, a
+  reload, or a value that carries no creation time at all;
 - update writes preserve `created_at` and advance `updated_at`;
 - a failed conditional update does not advance `updated_at`.
 
@@ -114,29 +115,60 @@ high-level guarded update shape.
 
 `updated_at` does **not** influence the TTL attribute. TTL is computed from the field with the `ttl` role, independent of when the item was last touched. If you want "extend TTL on every write," update the TTL field explicitly in your write path.
 
-## Writing an item that already exists
+## Set once is a property of the write
 
-A DynamoDB `PutItem` replaces the whole item, so a write cannot observe the
-creation time it is about to overwrite. The runtime therefore stamps
-`created_at` from the clock only when the model being written carries no
-creation time, and records what it wrote:
-Go writes the stored value back into the model struct and TypeScript into the
-caller's object. A Python model is often a frozen dataclass, which the runtime
-never mutates: it writes the value back only when the model accepts it and
-otherwise remembers the stamp for that model value, so replaying the same value
-keeps its creation time without the model becoming mutable.
-That makes the common shapes write-once:
+A DynamoDB `PutItem` replaces the whole item, and a batch or transactional put
+does the same. None of them can observe the creation time it is about to
+overwrite on its own — so the runtime resolves it *before* every put, on every
+put path, and stores the resolved value:
 
-- write a fresh model, read it back, modify it, write it again — the creation
-  time survives;
-- reuse the same model value across writes, with no read in between — the
-  creation time survives, in every runtime;
-- use the conditional create (`Create()` / `ifNotExists`), which fails when the
-  item already exists, when write-once must be guaranteed rather than observed.
+1. a value that carries a creation time carries that item's creation time, and
+   is stored verbatim;
+2. a value that carries none — a modified copy, a rebuild from a literal, a
+   reload of a partial value, a value this runtime never saw — stores the
+   creation time the item already stores, read consistently and projected to
+   that one attribute;
+3. only a write the item does not answer for (the write that creates it) takes
+   this write's clock.
 
-Constructing a *new* model with an empty `created_at` and putting it over an
-existing item **is** a creation as far as the runtime can tell. Read the item
-first when you mean to update it.
+Because the rule lives in the write, it holds for any object: nothing depends on
+the object's identity, equality or hash. That matters most in Python, where a
+model is frequently a frozen dataclass the runtime must never mutate.
+
+The resolution is one small consistent read per managed write that carries no
+creation time. A managed write whose stored creation time cannot be read fails
+rather than inventing one: refusing the write keeps the item's creation time
+intact, while guessing would move it.
+
+`updated_at` takes this write's clock on every one of these paths.
+
+### Frozen models: use the value `put` returns
+
+Go writes the stored lifecycle values back into the model struct and TypeScript
+into the caller's object, so the value you already hold carries them. A frozen
+Python dataclass cannot be mutated, so `Table.put` (and `save`) **return** the
+value that carries what was stored:
+
+```python
+stored = table.put(Note(pk="USER#1", sk="NOTE#welcome", body="Hi."))
+stored.created_at  # the creation time the write stored
+
+# Keep using the returned value for the next write of the same item.
+table.put(replace(stored, body="Edited."))
+```
+
+Passing a value that carries nothing is still safe — the write resolves the
+stored creation time — but the returned value is what makes the caller's own
+state agree with what is stored.
+
+### What this does not change
+
+- a managed write still replaces the whole item, so use the conditional create
+  (`Create()` / `ifNotExists`) when write-once must be guaranteed rather than
+  observed;
+- a value that supplies its own creation time on the creating write keeps it
+  verbatim, which is what makes importing existing data possible;
+- an `update` never touches `created_at` at all, so it cannot move it.
 
 ## Anti-patterns
 
