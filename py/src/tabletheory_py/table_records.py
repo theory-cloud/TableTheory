@@ -9,13 +9,13 @@ the maintainability budget keeps out of the table module itself. ``Table`` keeps
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from .encryption_support import record_binding_from_item
 from .errors import ValidationError
-from .lifecycle import WriteClock
+from .lifecycle import WriteClock, resolve_stored_created_at, stored_lifecycle_values
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .table import Table
@@ -94,3 +94,49 @@ def to_item(
         raise ValidationError("missing sk")
 
     return out
+
+
+def stored_created_at_for(table: Table[Any], item: Any) -> str | None:
+    """The creation time this write must keep, asked of the item it targets.
+
+    Set-once belongs to the write, not to the value the caller holds: a value that
+    carries a creation time stores it, and a value that carries none stores what
+    the item already stores. Nothing here depends on the object's identity,
+    equality or hash, so a copy, a reload, a literal and a value this runtime
+    never saw all behave the same way.
+    """
+    created_at = table._attribute_by_role("created_at")
+    if created_at is None:
+        return None
+    if not is_empty(getattr(item, created_at.python_name)):
+        return None
+
+    pk = getattr(item, table._model.pk.python_name)
+    sk = getattr(item, table._model.sk.python_name) if table._model.sk is not None else None
+    key = table._to_key(pk, sk)
+    return resolve_stored_created_at(table._client, table._table_name, key, created_at)
+
+
+def stored_model(table: Table[Any], item: Any, dynamodb_item: Mapping[str, Any]) -> Any:
+    """The value that carries what this write stored.
+
+    A mutable model is updated in place and returned; a frozen model cannot be
+    mutated, so an updated copy is returned instead. Callers that keep writing a
+    frozen model keep the returned value — the documented pattern for ``put``.
+    """
+    stored = stored_lifecycle_values(item, dynamodb_item, table._model.attributes)
+    if not stored:
+        return item
+
+    changed = False
+    for field_name, value in stored.items():
+        try:
+            setattr(item, field_name, value)
+        except (AttributeError, TypeError):
+            changed = True
+
+    if not changed:
+        return item
+    if not is_dataclass(item) or isinstance(item, type):
+        return item
+    return cast(Any, replace(item, **stored))

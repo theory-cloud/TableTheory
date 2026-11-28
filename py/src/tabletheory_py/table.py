@@ -4,7 +4,7 @@ import copy
 import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import MISSING, fields, is_dataclass, replace
+from dataclasses import MISSING, fields
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -32,7 +32,6 @@ from .errors import (
     NotFoundError,
     ValidationError,
 )
-from .lifecycle import resolve_stored_created_at, stored_lifecycle_values
 from .model import AttributeDefinition, ModelDefinition
 from .protocols import DynamoDBClientProtocol as DynamoDBClientProtocol
 from .query import (
@@ -53,6 +52,7 @@ from .table_count import scan_count as _scan_count
 from .table_iterators import query_iter as _query_iter
 from .table_iterators import scan_iter as _scan_iter
 from .table_records import is_empty as _is_empty
+from .table_records import stored_created_at_for, stored_model
 from .table_records import to_item as _to_item_record
 from .table_transact_get import transact_get as _transact_get
 from .transaction import (
@@ -1217,49 +1217,12 @@ class Table[T](AtomicPrimitives):
         return _to_item_record(self, item, stored_created_at=stored_created_at)
 
     def _stored_created_at_for(self, item: T) -> str | None:
-        """The creation time this write must keep, asked of the item it targets.
-
-        Set-once belongs to the write, not to the value the caller holds: a value
-        that carries a creation time stores it, and a value that carries none
-        stores what the item already stores. Nothing here depends on the object's
-        identity, equality or hash, so a copy, a reload, a literal and a value
-        this runtime never saw all behave the same way.
-        """
-        created_at = self._attribute_by_role("created_at")
-        if created_at is None:
-            return None
-        if not _is_empty(getattr(item, created_at.python_name)):
-            return None
-
-        pk = getattr(item, self._model.pk.python_name)
-        sk = getattr(item, self._model.sk.python_name) if self._model.sk is not None else None
-        key = self._to_key(pk, sk)
-        return resolve_stored_created_at(self._client, self._table_name, key, created_at)
+        """The creation time this write must keep; see ``stored_created_at_for``."""
+        return stored_created_at_for(self, item)
 
     def _stored_model(self, item: T, dynamodb_item: Mapping[str, Any]) -> T:
-        """The value that carries what this write stored.
-
-        A mutable model is updated in place and returned; a frozen model cannot
-        be mutated, so an updated copy is returned instead. Callers that keep
-        writing a frozen model should keep the returned value — the documented
-        pattern for ``put``.
-        """
-        stored = stored_lifecycle_values(item, dynamodb_item, self._model.attributes)
-        if not stored:
-            return item
-
-        changed = False
-        for field_name, value in stored.items():
-            try:
-                setattr(item, field_name, value)
-            except (AttributeError, TypeError):
-                changed = True
-
-        if not changed:
-            return item
-        if not is_dataclass(item) or isinstance(item, type):
-            return item
-        return cast(T, replace(item, **stored))
+        """The value that carries what this write stored; see ``stored_model``."""
+        return cast("T", stored_model(self, item, dynamodb_item))
 
     def _attribute_by_role(self, role: str) -> AttributeDefinition | None:
         for attr_def in self._model.attributes.values():
