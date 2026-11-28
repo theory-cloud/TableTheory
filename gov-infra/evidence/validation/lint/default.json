@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-lint.sh"
       ],
-      "durationSeconds": 6.716,
+      "durationSeconds": 6.985,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-28T21:06:54Z",
+      "finishedAt": "2026-11-28T23:06:44Z",
       "id": "lint",
-      "inputsDigest": "sha256:7e2578886e0401126d3bdc957330368168b803770c888d063649bf54977eef38",
+      "inputsDigest": "sha256:a09d4272692a6dfa50a743d77b463446636ede73d42888be0a2fc4b774079eec",
       "logDigest": "sha256:f71b1d5fab1179c1e12c1804299d6623cec333d1be91d5379baae2c826bac453",
-      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261128T210647Z-71506.log",
+      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261128T230637Z-62394.log",
       "reused": false,
-      "startedAt": "2026-11-28T21:06:47Z"
+      "startedAt": "2026-11-28T23:06:37Z"
     }
   ],
   "consumed": [],
@@ -36,9 +36,9 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-11-28T21:06:54Z",
+  "recordedAt": "2026-11-28T23:06:44Z",
   "releaseOnly": {
-    "digest": "sha256:b335d53d5cf0d24b9539914ccf68e07adfd9d346f2125b908f35518df3cd63bd",
+    "digest": "sha256:f8b7af3821987c8a7e62ad64b3fc90990ac27e5c6edd00c92488d7f2568feed1",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
     "version": "6.6.0"
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:2a79a3194d11456575fd5f4fd51d7cedc5a65f38447e45ad916eebeb26b118f3",
-    "fileCount": 786,
+    "digest": "sha256:2f0f7825035be9f5c5f65821b5dcae09a1ed6ad5d4c3e66fe7e380e2652a8e9d",
+    "fileCount": 796,
     "paths": [
       "*.go",
       "pkg/",
@@ -64,8 +64,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:6a0e061fef803d856de79c1263a581fc1ed56d81912e30a4c93f6eecd924ba49",
-    "fileCount": 1326
+    "digest": "sha256:ad6c49ae9613873eee4ef069a74bdc5648eb9b63e77cf6971be6d5537a81c356",
+    "fileCount": 1336
   },
   "verdict": "PASS"
 }
