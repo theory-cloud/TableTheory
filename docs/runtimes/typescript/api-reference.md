@@ -87,6 +87,7 @@ export declare function safeErrorFields(err: unknown): SafeErrorFields | undefin
 ```ts
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { type BatchGetResult, type BatchWriteResult, type RetryOptions } from './batch.js';
+import { type AdvanceResult } from './atomic.js';
 import type { InferModelItemForMode, Model, ModelSchema, NumberUnmarshalMode } from './model.js';
 import type { SendOptions } from './send-options.js';
 import { QueryBuilder, ScanBuilder } from './query.js';
@@ -165,6 +166,18 @@ export declare class ModelRepository<TItem extends Record<string, unknown> = Rec
     query(): QueryBuilder<TItem>;
     scan(): ScanBuilder<TItem>;
     updateBuilder(key: ModelKey<TItem>): UpdateBuilder;
+    /**
+     * Atomically add `by` to `attribute` and return the value the write produced.
+     *
+     * One UpdateItem with ADD, so concurrent increments cannot lose each other,
+     * and an absent attribute is a counter at zero.
+     */
+    increment(key: ModelKey<TItem>, attribute: string, by?: number): Promise<number>;
+    /**
+     * Move `attribute` to `value` only when that moves it forward. A value that
+     * would not move it reports `advanced: false` instead of failing.
+     */
+    advance(key: ModelKey<TItem>, attribute: string, value: number): Promise<AdvanceResult>;
 }
 export declare class TheorydbClient<TNumberMode extends NumberUnmarshalMode = 'string'> {
     private readonly ddb;
@@ -236,6 +249,26 @@ export declare class TheorydbClient<TNumberMode extends NumberUnmarshalMode = 's
     get(modelName: string, key: Record<string, unknown>): Promise<Record<string, unknown>>;
     getOrNull(modelName: string, key: Record<string, unknown>): Promise<Record<string, unknown> | null>;
     update(modelName: string, item: Record<string, unknown>, fields: string[], opts?: WritePolicyOptions): Promise<void>;
+    /**
+     * Atomically add `by` to `attribute` on the item identified by `key` and
+     * return the value the write produced.
+     *
+     * The whole addition is one UpdateItem with ADD and ReturnValues UPDATED_NEW,
+     * so there is no read-modify-write and concurrent increments cannot lose each
+     * other. An absent attribute is a counter at zero, so the first increment of
+     * a fresh item yields `by`; the item need not exist.
+     */
+    increment(modelName: string, key: Record<string, unknown>, attribute: string, by?: number): Promise<number>;
+    /**
+     * Move `attribute` to `value` only when that moves it forward, and report
+     * whether this call moved it.
+     *
+     * The write is conditional on the attribute being absent or smaller, so a
+     * concurrent writer that already moved it further makes this a no-op instead
+     * of a regression. A no-op returns `advanced: false` with the value the
+     * attribute holds; it is never an error.
+     */
+    advance(modelName: string, key: Record<string, unknown>, attribute: string, value: number): Promise<AdvanceResult>;
     delete(modelName: string, key: Record<string, unknown>): Promise<void>;
     batchGet(modelName: string, keys: Array<Record<string, unknown>>, opts?: RetryOptions & {
         consistentRead?: boolean;

@@ -781,7 +781,7 @@ def unmarshal_stream_record(model: ModelDefinition[T], record: Any, *, image: st
 #### `Table`
 
 ```python
-class Table
+class Table(AtomicPrimitives)
 def with_lambda_timeout(self, context: Any, *, buffer_seconds: float=DEFAULT_LAMBDA_TIMEOUT_BUFFER_SECONDS) -> Table[T]
 def query(self, partition: Any, *, sort: SortKeyCondition | None=None, index_name: str | None=None, limit: int | None=None, cursor: str | None=None, scan_forward: bool=True, consistent_read: bool=False, projection: list[str] | None=None, filter: FilterExpression | None=None) -> Page[T]
 def query_count(self, partition: Any, *, sort: SortKeyCondition | None=None, index_name: str | None=None, limit: int | None=None, cursor: str | None=None, scan_forward: bool=True, consistent_read: bool=False, projection: list[str] | None=None, filter: FilterExpression | None=None) -> int
@@ -918,4 +918,4 @@ def validate_value(value: Any) -> None
 
 These names are exported constants, aliases, or lazy imports that do not have a direct function/class signature:
 
-`DEFAULT_LAMBDA_TIMEOUT_BUFFER_SECONDS`, `MaxExpressionLength`, `MaxFieldNameLength`, `MaxNestedDepth`, `MaxOperatorLength`, `MaxValueStringLength`, `TransactWriteAction`, `evaluate_derived_key`, `evaluate_derived_key_definition`, `load_key_contract_file`, `parse_derived_key_contract`, `verify_derived_key_fixtures`
+`AdvanceResult`, `AtomicPrimitives`, `DEFAULT_LAMBDA_TIMEOUT_BUFFER_SECONDS`, `MaxExpressionLength`, `MaxFieldNameLength`, `MaxNestedDepth`, `MaxOperatorLength`, `MaxValueStringLength`, `TransactWriteAction`, `evaluate_derived_key`, `evaluate_derived_key_definition`, `load_key_contract_file`, `parse_derived_key_contract`, `verify_derived_key_fixtures`

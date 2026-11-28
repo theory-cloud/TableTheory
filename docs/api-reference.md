@@ -22,6 +22,7 @@ make verify-api-reference
 
 ```go
 var WithBackupTable = schema.WithBackupTable ...
+func Advance(ctx context.Context, db core.DB, model any, attribute string, value int64) (core.AdvanceResult, error)
 func AtVersion(version int64) core.TransactCondition
 func Condition(field, operator string, value any) core.TransactCondition
 func ConditionExpression(expression string, values map[string]any) core.TransactCondition
@@ -33,6 +34,7 @@ func GetPartnerFromContext(ctx context.Context) string
 func GetRemainingTimeMillis(ctx context.Context) int64
 func IfExists() core.TransactCondition
 func IfNotExists() core.TransactCondition
+func Increment(ctx context.Context, db core.DB, model any, attribute string, by int64) (int64, error)
 func IsLambdaEnvironment() bool
 func ModelOf[T any](db core.DB) typed.Model[T]
 func New(config session.Config) (core.ExtendedDB, error)
@@ -45,6 +47,8 @@ func UnmarshalItem(item map[string]types.AttributeValue, dest interface{}) error
 func UnmarshalItems(items []map[string]types.AttributeValue, dest interface{}) error
 func UnmarshalStreamImage(streamImage map[string]events.DynamoDBAttributeValue, dest interface{}) error
 type AccountConfig = internaltheorydb.AccountConfig
+type AdvanceResult = core.AdvanceResult
+type AtomicCounter = core.AtomicCounter
 type AutoMigrateOption = schema.AutoMigrateOption
 type BatchGetOptions = core.BatchGetOptions
 type ColdStartMetrics = internaltheorydb.ColdStartMetrics
@@ -66,6 +70,8 @@ type TypedExtendedDB = core.TypedExtendedDB
 ### `github.com/theory-cloud/tabletheory/v6/pkg/core`
 
 ```go
+type AdvanceResult struct{ ... }
+type AtomicCounter interface{ ... }
 type AttributeMetadata struct{ ... }
 type BatchChunkErrorHandler func(chunk []any, err error) error
 type BatchDeleteResult struct{ ... }
