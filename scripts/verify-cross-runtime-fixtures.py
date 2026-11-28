@@ -94,7 +94,6 @@ EXPECTED_LIFECYCLE_EXPECTATIONS = {
     "stamp_first",
     "stamp_second",
     "wall_clock",
-    "unstamped",
 }
 EXPECTED_LIFECYCLE_ROW_KEYS = {"mode", "expect", "exact_equality_supported"}
 OPTIONAL_LIFECYCLE_ROW_KEYS = {"put_equals_transact_write"}
@@ -124,6 +123,9 @@ EXPECTED_LIFECYCLE_TIMESTAMPS_FACTS = [
     "created_at_after_same_value_second_put",
     "created_at_after_same_value_update",
     "created_at_after_second_put",
+    "created_at_after_uncreated_copy_batch_write",
+    "created_at_after_uncreated_copy_put",
+    "created_at_after_uncreated_copy_transactional_put",
     "created_at_after_update",
     "not_opted_in_created_at_after_put",
     "updated_at_after_first_put",
@@ -189,6 +191,11 @@ CONSUMERS = [
         "pkg/query/lifecycle_timestamps_conformance_test.go",
     ),
     (
+        "go",
+        LIFECYCLE_TIMESTAMPS_PATH.name,
+        "pkg/query/created_at_set_once_test.go",
+    ),
+    (
         "ts",
         LIFECYCLE_TIMESTAMPS_PATH.name,
         "ts/test/unit/lifecycle-timestamps-conformance.test.ts",
@@ -197,6 +204,16 @@ CONSUMERS = [
         "py",
         LIFECYCLE_TIMESTAMPS_PATH.name,
         "py/tests/unit/test_lifecycle_timestamps_conformance.py",
+    ),
+    (
+        "ts",
+        LIFECYCLE_TIMESTAMPS_PATH.name,
+        "ts/test/unit/created-at-set-once.test.ts",
+    ),
+    (
+        "py",
+        LIFECYCLE_TIMESTAMPS_PATH.name,
+        "py/tests/unit/test_created_at_set_once.py",
     ),
     (
         "go",

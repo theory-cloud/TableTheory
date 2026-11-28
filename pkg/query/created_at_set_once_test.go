@@ -20,6 +20,10 @@ import (
 // writes the *same item* through a different write path with a value that
 // carries no creation time, and asserts the stored creation time never moves.
 //
+// The facts these journeys assert are the shared ones in
+// contract-tests/serialization/lifecycle-timestamps.yml, so Go, TypeScript and
+// Python are pinned to the same statements rather than to three local ones.
+//
 // The values the tests write stand for the journeys a caller actually reaches:
 // a modified copy, a rebuild from a literal, a retried batch flush and a
 // transactional put. None of them carries the stored creation time, so none of
