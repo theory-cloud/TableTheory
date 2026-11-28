@@ -108,7 +108,12 @@ const NoVersionModel = defineModel({
 });
 
 class StubDdb {
+  // The commands these tests assert on, i.e. the writes the client issues.
   sent: unknown[] = [];
+  // The creation-time resolution reads a managed write issues first. They are
+  // recorded here rather than in `sent` so an assertion about the write stays
+  // an assertion about the write; `resolvesCreationTime` observes them.
+  reads: unknown[] = [];
   calls = 0;
 
   constructor(
@@ -116,6 +121,20 @@ class StubDdb {
   ) {}
 
   async send(cmd: unknown): Promise<unknown> {
+    if (cmd instanceof GetItemCommand) {
+      // A managed write asks the item for the creation time it must keep, so the
+      // read is recorded apart from the write the assertions below describe.
+      this.reads.push(cmd);
+      try {
+        return this.handler(cmd, this.calls);
+      } catch (err) {
+        // A handler that refuses the commands it does not model still has to
+        // answer this read: these stubs stand for an item that does not exist
+        // yet, which is the creating write the tests describe.
+        if (err instanceof Error && err.message === 'unexpected') return {};
+        throw err;
+      }
+    }
     this.calls += 1;
     this.sent.push(cmd);
     return this.handler(cmd, this.calls);

@@ -4,7 +4,7 @@ import copy
 import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import MISSING, fields
+from dataclasses import MISSING, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -32,7 +32,7 @@ from .errors import (
     NotFoundError,
     ValidationError,
 )
-from .lifecycle import CreatedAtLedger, record_created_at
+from .lifecycle import resolve_stored_created_at, stored_lifecycle_values
 from .model import AttributeDefinition, ModelDefinition
 from .protocols import DynamoDBClientProtocol as DynamoDBClientProtocol
 from .query import (
@@ -119,7 +119,6 @@ class Table[T](AtomicPrimitives):
         self._now = now or _now_rfc3339_nano
         self._serializer = TypeSerializer()
         self._deserializer = TypeDeserializer()
-        self._created_at_ledger = CreatedAtLedger()
 
         if any(attr.encrypted for attr in self._model.attributes.values()):
             if not self._kms_key_arn:
@@ -148,7 +147,6 @@ class Table[T](AtomicPrimitives):
             redact_item_images=self._redact_item_images,
         )
         derived._client = _aws_errors.redacting_client(client, self._redact_item_images)
-        derived._created_at_ledger = self._created_at_ledger  # same items, same record
         return derived
 
     def _attribute_storage_type(self, attr_def: AttributeDefinition) -> str:
@@ -762,7 +760,9 @@ class Table[T](AtomicPrimitives):
         requests: list[dict[str, Any]] = []
         written: list[tuple[T, dict[str, Any]]] = []
         for item in puts:
-            put_item = self._to_item(item)
+            # A batch put is a put: it resolves the item's creation time exactly
+            # as a single put does, before the request is built.
+            put_item = self._to_item(item, stored_created_at=self._stored_created_at_for(item))
             written.append((item, put_item))
             requests.append({"PutRequest": {"Item": put_item}})
 
@@ -802,9 +802,10 @@ class Table[T](AtomicPrimitives):
                     if sleep is not None:
                         sleep(_backoff_seconds(attempts))
 
-        # The batch is durable, so record the creation time each put stored.
+        # The batch is durable, so each value holds the lifecycle values its own
+        # put stored.
         for written_item, written_map in written:
-            self._record_lifecycle(written_item, written_map)
+            self._stored_model(written_item, written_map)
 
     def transact_get(self, keys: Sequence[Any], *, projection: list[str] | None = None) -> list[T | None]:
         return _transact_get(self, keys, projection=projection)
@@ -819,7 +820,12 @@ class Table[T](AtomicPrimitives):
         written: list[tuple[T, dict[str, Any]]] = []
         for action in actions:
             if isinstance(action, TransactPut):
-                put_item = self._to_item(action.item)
+                # A transactional put writes the whole item, so it resolves the
+                # stored creation time before the transaction is built.
+                put_item = self._to_item(
+                    action.item,
+                    stored_created_at=self._stored_created_at_for(action.item),
+                )
                 written.append((action.item, put_item))
                 req: dict[str, Any] = {"TableName": self._table_name, "Item": put_item}
                 if action.condition_expression:
@@ -887,9 +893,10 @@ class Table[T](AtomicPrimitives):
         except ClientError as err:  # pragma: no cover
             raise _aws_errors.map_transaction_error(err) from err
 
-        # The transaction committed, so record the creation time each put stored.
+        # The transaction committed, so each value holds the lifecycle values its
+        # own put stored.
         for written_item, written_map in written:
-            self._record_lifecycle(written_item, written_map)
+            self._stored_model(written_item, written_map)
 
     def put(
         self,
@@ -898,9 +905,16 @@ class Table[T](AtomicPrimitives):
         condition_expression: str | None = None,
         expression_attribute_names: Mapping[str, str] | None = None,
         expression_attribute_values: Mapping[str, Any] | None = None,
-    ) -> None:
+    ) -> T:
+        """Write ``item`` and return the value that carries what it stored.
+
+        A managed creation time is set once per item, so a put of a value that
+        carries none keeps the one the item already stores. A frozen model cannot
+        hold that value, so the returned model does: keep using the returned
+        value rather than the one passed in.
+        """
         try:
-            dynamodb_item = self._to_item(item)
+            dynamodb_item = self._to_item(item, stored_created_at=self._stored_created_at_for(item))
             req: dict[str, Any] = {"TableName": self._table_name, "Item": dynamodb_item}
             if condition_expression:
                 req["ConditionExpression"] = condition_expression
@@ -910,9 +924,9 @@ class Table[T](AtomicPrimitives):
                 req["ExpressionAttributeValues"] = self._serialize_values(expression_attribute_values)
             apply_write_once_create_condition(self._model, req)
             self._client.put_item(**req)
-            self._record_lifecycle(item, dynamodb_item)
         except ClientError as err:  # pragma: no cover (depends on AWS error shapes)
             raise _aws_errors.map_client_error(err) from err
+        return self._stored_model(item, dynamodb_item)
 
     def save(
         self,
@@ -921,10 +935,10 @@ class Table[T](AtomicPrimitives):
         condition_expression: str | None = None,
         expression_attribute_names: Mapping[str, str] | None = None,
         expression_attribute_values: Mapping[str, Any] | None = None,
-    ) -> None:
+    ) -> T:
         assert_mutable_write_policy(self._model, "save")
         assert_no_protected_overwrite(self._model, "save")
-        self.put(
+        return self.put(
             item,
             condition_expression=condition_expression,
             expression_attribute_names=expression_attribute_names,
@@ -1199,13 +1213,53 @@ class Table[T](AtomicPrimitives):
     ) -> Any:
         return serialize_attr_value(self, attr_def, value, binding=binding)
 
-    def _to_item(self, item: T) -> dict[str, Any]:
-        return _to_item_record(self, item)
+    def _to_item(self, item: T, *, stored_created_at: str | None = None) -> dict[str, Any]:
+        return _to_item_record(self, item, stored_created_at=stored_created_at)
 
-    def _record_lifecycle(self, item: T, dynamodb_item: Mapping[str, Any]) -> None:
+    def _stored_created_at_for(self, item: T) -> str | None:
+        """The creation time this write must keep, asked of the item it targets.
+
+        Set-once belongs to the write, not to the value the caller holds: a value
+        that carries a creation time stores it, and a value that carries none
+        stores what the item already stores. Nothing here depends on the object's
+        identity, equality or hash, so a copy, a reload, a literal and a value
+        this runtime never saw all behave the same way.
+        """
         created_at = self._attribute_by_role("created_at")
-        if created_at is not None:
-            record_created_at(self._created_at_ledger, item, created_at, dynamodb_item)
+        if created_at is None:
+            return None
+        if not _is_empty(getattr(item, created_at.python_name)):
+            return None
+
+        pk = getattr(item, self._model.pk.python_name)
+        sk = getattr(item, self._model.sk.python_name) if self._model.sk is not None else None
+        key = self._to_key(pk, sk)
+        return resolve_stored_created_at(self._client, self._table_name, key, created_at)
+
+    def _stored_model(self, item: T, dynamodb_item: Mapping[str, Any]) -> T:
+        """The value that carries what this write stored.
+
+        A mutable model is updated in place and returned; a frozen model cannot
+        be mutated, so an updated copy is returned instead. Callers that keep
+        writing a frozen model should keep the returned value — the documented
+        pattern for ``put``.
+        """
+        stored = stored_lifecycle_values(item, dynamodb_item, self._model.attributes)
+        if not stored:
+            return item
+
+        changed = False
+        for field_name, value in stored.items():
+            try:
+                setattr(item, field_name, value)
+            except (AttributeError, TypeError):
+                changed = True
+
+        if not changed:
+            return item
+        if not is_dataclass(item) or isinstance(item, type):
+            return item
+        return cast(T, replace(item, **stored))
 
     def _attribute_by_role(self, role: str) -> AttributeDefinition | None:
         for attr_def in self._model.attributes.values():

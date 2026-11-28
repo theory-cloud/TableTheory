@@ -205,42 +205,7 @@ func (q *Query) marshalItemTagged(item any) (map[string]types.AttributeValue, er
 // byte-for-byte the value that was stored, so writing that model again preserves
 // it instead of moving it by however long the two clock reads were apart.
 func (q *Query) applyTimestampsFromItem(item map[string]types.AttributeValue) {
-	modelValue, ok := q.lifecycleModelValue(item)
-	if !ok {
-		return
-	}
-
-	for _, fieldMeta := range q.rawMetadata.Fields {
-		if fieldMeta == nil || (!fieldMeta.IsCreatedAt && !fieldMeta.IsUpdatedAt) {
-			continue
-		}
-
-		field := modelValue.FieldByIndex(fieldMeta.IndexPath)
-		if !field.CanSet() || field.Type() != reflect.TypeOf(time.Time{}) {
-			continue
-		}
-		if stored, ok := lifecycleTimeInItem(item, fieldMeta.DBName); ok {
-			field.Set(reflect.ValueOf(stored))
-		}
-	}
-}
-
-// lifecycleModelValue reports the settable struct a write populated, and false
-// for the cases where recording the stored timestamps is not possible.
-func (q *Query) lifecycleModelValue(item map[string]types.AttributeValue) (reflect.Value, bool) {
-	if q == nil || q.rawMetadata == nil || q.model == nil || len(item) == 0 {
-		return reflect.Value{}, false
-	}
-
-	modelValue := reflect.ValueOf(q.model)
-	if modelValue.Kind() != reflect.Pointer || modelValue.IsNil() {
-		return reflect.Value{}, false
-	}
-	modelValue = modelValue.Elem()
-	if modelValue.Kind() != reflect.Struct {
-		return reflect.Value{}, false
-	}
-	return modelValue, true
+	q.recordStoredTimestamps(q.model, item)
 }
 
 // lifecycleTimeInItem reads one stored lifecycle timestamp back out of a

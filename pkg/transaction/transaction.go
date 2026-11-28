@@ -33,6 +33,10 @@ type Transaction struct {
 	results   map[string]map[string]types.AttributeValue
 	writes    []types.TransactWriteItem
 	reads     []types.TransactGetItem
+	// puts pairs each put with the model value that produced it, so the stored
+	// creation time is resolved when the transaction commits — not while the
+	// caller is still composing it — and the committed values are reported back.
+	puts []storedPut
 }
 
 // NewTransaction creates a new transaction
@@ -91,6 +95,7 @@ func (tx *Transaction) Create(model any) (err error) {
 			ExpressionAttributeNames: expressionAttributeNames,
 		},
 	})
+	tx.puts = append(tx.puts, storedPut{model: model, metadata: metadata, item: item})
 
 	return nil
 }
@@ -429,6 +434,14 @@ func (tx *Transaction) Commit() error {
 
 	// Execute writes if any
 	if len(tx.writes) > 0 {
+		// Resolve each put's creation time against the item it targets before
+		// the write runs, so a put that carries none keeps the stored one.
+		for _, put := range tx.puts {
+			if err := tx.resolveStoredCreatedAt(put.model, put.metadata, put.item); err != nil {
+				return err
+			}
+		}
+
 		input := &dynamodb.TransactWriteItemsInput{
 			TransactItems: tx.writes,
 		}
@@ -441,6 +454,12 @@ func (tx *Transaction) Commit() error {
 		_, err = client.TransactWriteItems(tx.ctx, input)
 		if err != nil {
 			return tx.handleTransactionError(err)
+		}
+
+		// The transaction committed, so each put value holds the lifecycle
+		// values its own write stored.
+		for _, put := range tx.puts {
+			recordStoredTimestamps(put.model, put.metadata, put.item)
 		}
 	}
 
@@ -616,6 +635,13 @@ func (tx *Transaction) marshalItem(model any, metadata *model.Metadata) (map[str
 
 	item, err := tx.marshalPlainItem(model, metadata)
 	if err != nil {
+		return nil, err
+	}
+
+	// A put writes the whole item, so it owns the managed lifecycle values: the
+	// creation time is set once (carried, or resolved from the item when the
+	// transaction commits) and the update time advances.
+	if err := tx.applyManagedTimestamps(model, metadata, item); err != nil {
 		return nil, err
 	}
 

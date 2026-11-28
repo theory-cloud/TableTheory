@@ -20,6 +20,13 @@ func (q *Query) Create() error {
 		return fmt.Errorf("failed to marshal item: %w", err)
 	}
 
+	// A write that carries no creation time asks the item for the one it
+	// stores, so the creation time is set once even when the value being
+	// written did not come from this runtime.
+	if resolveErr := q.resolveStoredCreatedAt(q.model, item); resolveErr != nil {
+		return resolveErr
+	}
+
 	// Build PutItem request
 	compiled := &core.CompiledQuery{
 		Operation: "PutItem",
@@ -75,6 +82,12 @@ func (q *Query) CreateOrUpdate() error {
 	item, err := q.marshalItem(q.model)
 	if err != nil {
 		return fmt.Errorf("failed to marshal item: %w", err)
+	}
+
+	// The same resolution as Create: the write, not the value, decides whether
+	// this put is the item's creation.
+	if resolveErr := q.resolveStoredCreatedAt(q.model, item); resolveErr != nil {
+		return resolveErr
 	}
 
 	// Compile the query for PutItem (without condition expression)

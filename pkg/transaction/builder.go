@@ -50,6 +50,17 @@ type Builder struct {
 	registry   *model.Registry
 	converter  *pkgTypes.Converter
 	operations []transactOperation
+	// storedPuts pairs each put operation's model value with the item the
+	// transaction wrote, so a committed transaction can report the lifecycle
+	// values it stored back into the value that produced them.
+	storedPuts []storedPut
+}
+
+// storedPut is one put operation's model value beside the item it wrote.
+type storedPut struct {
+	model    any
+	metadata *model.Metadata
+	item     map[string]types.AttributeValue
 }
 
 type operationType int
@@ -181,8 +192,15 @@ func (b *Builder) ExecuteWithContext(ctx context.Context) error {
 		return err
 	}
 
+	// The transaction committed, so each put value holds the lifecycle values
+	// its own write stored.
+	for _, put := range b.storedPuts {
+		recordStoredTimestamps(put.model, put.metadata, put.item)
+	}
+
 	// Allow builder reuse after successful execution
 	b.operations = nil
+	b.storedPuts = nil
 	return nil
 }
 
@@ -255,11 +273,19 @@ func (b *Builder) recordError(err error) {
 
 func (b *Builder) materializeOperations() ([]types.TransactWriteItem, error) {
 	items := make([]types.TransactWriteItem, 0, len(b.operations))
+	b.storedPuts = make([]storedPut, 0, len(b.operations))
 
 	for idx, op := range b.operations {
 		item, err := b.buildWriteItem(idx, op)
 		if err != nil {
 			return nil, err
+		}
+		if item.Put != nil {
+			b.storedPuts = append(b.storedPuts, storedPut{
+				model:    op.model,
+				metadata: op.metadata,
+				item:     item.Put.Item,
+			})
 		}
 		items = append(items, item)
 	}
@@ -314,6 +340,13 @@ func (b *Builder) buildPut(op transactOperation) (*types.Put, error) {
 	item, err := tx.marshalItem(op.model, op.metadata)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal item for put: %w", err)
+	}
+
+	// A put that carries no creation time keeps the one the item stores. The
+	// resolution runs here, while the transaction is being materialized for
+	// execution, so composing a transaction never touches the network.
+	if err := tx.resolveStoredCreatedAt(op.model, op.metadata, item); err != nil {
+		return nil, err
 	}
 
 	builder := expr.NewBuilderWithConverter(b.converter)

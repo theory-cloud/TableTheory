@@ -44,6 +44,7 @@ import type {
 import type { SendOptions } from './send-options.js';
 import {
   applyLifecycleAttributes,
+  assertKnownAttributes,
   isEmptyAttribute,
   marshalKey,
   marshalPutItem,
@@ -52,6 +53,7 @@ import {
   unmarshalItem,
   type UnmarshalOptions,
 } from './marshal.js';
+import { resolveStoredCreatedAt } from './lifecycle.js';
 import { QueryBuilder, ScanBuilder } from './query.js';
 import type {
   TransactAction,
@@ -394,17 +396,17 @@ export class TheorydbClient<
     opts: { ifNotExists?: boolean } = {},
   ): Promise<void> {
     const model = this.requireModel(modelName);
+    // An encrypted model with no provider is refused before any request, so the
+    // creation-time resolution below cannot run ahead of that refusal.
+    const provider = modelHasEncryptedAttributes(model)
+      ? this.requireEncryption(model)
+      : undefined;
+
+    await this.resolveWriteLifecycle(model, item);
 
     const now = this.now();
-    const putItem = modelHasEncryptedAttributes(model)
-      ? await marshalPutItemEncrypted(
-          model,
-          item,
-          this.requireEncryption(model),
-          {
-            now,
-          },
-        )
+    const putItem = provider
+      ? await marshalPutItemEncrypted(model, item, provider, { now })
       : marshalPutItem(model, item, { now });
 
     const requireIfNotExists =
@@ -434,17 +436,15 @@ export class TheorydbClient<
     const model = this.requireModel(modelName);
     assertMutableWritePolicy(model, 'save');
     assertNoProtectedOverwrite(model, 'save');
+    const provider = modelHasEncryptedAttributes(model)
+      ? this.requireEncryption(model)
+      : undefined;
+
+    await this.resolveWriteLifecycle(model, item);
 
     const now = this.now();
-    const putItem = modelHasEncryptedAttributes(model)
-      ? await marshalPutItemEncrypted(
-          model,
-          item,
-          this.requireEncryption(model),
-          {
-            now,
-          },
-        )
+    const putItem = provider
+      ? await marshalPutItemEncrypted(model, item, provider, { now })
       : marshalPutItem(model, item, { now });
 
     const cmd = new PutItemCommand({
@@ -460,6 +460,24 @@ export class TheorydbClient<
 
     // Reusing this value must keep its creation time; see the helper.
     applyLifecycleAttributes(model, item, putItem);
+  }
+
+  /**
+   * Resolve the creation time a managed write must store, from the item it
+   * targets. See `resolveStoredCreatedAt` for the rule every put path shares.
+   */
+  private async resolveWriteLifecycle(
+    model: Model,
+    item: Record<string, unknown>,
+  ): Promise<void> {
+    // A write refuses a payload the model cannot represent before it issues any
+    // request, so the resolution read never runs ahead of validation.
+    assertKnownAttributes(model, item);
+    try {
+      await resolveStoredCreatedAt(this.ddb, model, item, this.sendOptions);
+    } catch (err) {
+      throw this.mapError(err);
+    }
   }
 
   async get(
@@ -816,6 +834,9 @@ export class TheorydbClient<
     >();
 
     for (const item of req.puts ?? []) {
+      // A batch put is a put: it resolves the item's creation time exactly as a
+      // single put does, before the request is built.
+      await this.resolveWriteLifecycle(model, item);
       const marshaledItem = provider
         ? await marshalPutItemEncrypted(model, item, provider, { now })
         : marshalPutItem(model, item, { now });
@@ -957,6 +978,9 @@ export class TheorydbClient<
 
       switch (a.kind) {
         case 'put': {
+          // A transactional put writes the whole item, so it resolves the stored
+          // creation time before the transaction is built.
+          await this.resolveWriteLifecycle(model, a.item);
           const item = provider
             ? await marshalPutItemEncrypted(model, a.item, provider, {
                 now: this.now(),

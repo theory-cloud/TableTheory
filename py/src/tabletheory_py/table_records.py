@@ -49,12 +49,19 @@ def is_empty(value: Any) -> bool:
     return False
 
 
-def to_item(table: Table[Any], item: Any) -> dict[str, Any]:
+def to_item(
+    table: Table[Any],
+    item: Any,
+    *,
+    stored_created_at: str | None = None,
+) -> dict[str, Any]:
     """Serialize one model value to one DynamoDB item, stamping lifecycle roles.
 
-    ``created_at`` is written once: a value that carries one keeps it, and so does
-    a value this table already stored one for. ``updated_at`` takes this write's
-    clock. A role the model did not opt into is never touched.
+    ``created_at`` is written once per item: a value that carries one keeps it,
+    a value that carries none stores the creation time the item already stores
+    (resolved by the caller, whose write is what the rule belongs to), and only a
+    value the item does not answer for takes this write's clock. ``updated_at``
+    takes this write's clock. A role the model did not opt into is never touched.
     """
     if not is_dataclass(item):
         raise ValidationError("item must be a dataclass instance")
@@ -70,7 +77,7 @@ def to_item(table: Table[Any], item: Any) -> dict[str, Any]:
             if not is_created_at:
                 value = clock()
             elif is_empty(value):
-                value = table._created_at_ledger.creation_time(item, clock)
+                value = stored_created_at if stored_created_at is not None else clock()
         elif "version" in attr_def.roles and is_empty(value):
             value = 0
         if attr_def.omitempty and is_empty(value):

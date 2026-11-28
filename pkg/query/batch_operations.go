@@ -860,7 +860,7 @@ func (q *Query) BatchWriteWithOptions(putItems []any, deleteKeys []any, opts *Ba
 		opts.MaxBatchSize = 25
 	}
 
-	allRequests, err := q.buildBatchWriteRequests(putItems, deleteKeys, totalItems, opts)
+	allRequests, marshaledPuts, err := q.buildBatchWriteRequests(putItems, deleteKeys, totalItems, opts)
 	if err != nil {
 		return err
 	}
@@ -890,35 +890,50 @@ func (q *Query) BatchWriteWithOptions(putItems []any, deleteKeys []any, opts *Ba
 		}
 	}
 
+	// Every value whose put was durable now holds the lifecycle values that put
+	// stored, so writing it again carries them instead of resolving them again.
+	q.recordBatchStoredTimestamps(marshaledPuts)
+
 	return nil
 }
 
-func (q *Query) buildBatchWriteRequests(putItems []any, deleteKeys []any, capacity int, opts *BatchUpdateOptions) ([]types.WriteRequest, error) {
+func (q *Query) buildBatchWriteRequests(putItems []any, deleteKeys []any, capacity int, opts *BatchUpdateOptions) ([]types.WriteRequest, []marshaledPut, error) {
 	allRequests := make([]types.WriteRequest, 0, capacity)
+	marshaledPuts := make([]marshaledPut, 0, len(putItems))
 
-	requests, err := q.appendPutWriteRequests(allRequests, putItems, opts)
+	requests, puts, err := q.appendPutWriteRequests(allRequests, putItems, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	marshaledPuts = append(marshaledPuts, puts...)
 
 	requests, err = q.appendDeleteWriteRequests(requests, deleteKeys, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return requests, nil
+	return requests, marshaledPuts, nil
 }
 
-func (q *Query) appendPutWriteRequests(requests []types.WriteRequest, putItems []any, opts *BatchUpdateOptions) ([]types.WriteRequest, error) {
+// appendPutWriteRequests marshals each put item and resolves the creation time
+// the item already stores, so a batch write sets an item's creation time once
+// exactly as a single put does. The pairs it returns carry the model value
+// beside the item it produced, for the write-back once the batch is durable.
+func (q *Query) appendPutWriteRequests(requests []types.WriteRequest, putItems []any, opts *BatchUpdateOptions) ([]types.WriteRequest, []marshaledPut, error) {
+	marshaledPuts := make([]marshaledPut, 0, len(putItems))
 	for _, item := range putItems {
 		itemAV, err := q.marshalItem(item)
+		if err == nil {
+			err = q.resolveStoredCreatedAt(item, itemAV)
+		}
 		if err != nil {
 			if handlerErr := handleBatchUpdateError(opts, item, err, fmt.Errorf("failed to marshal item: %w", err)); handlerErr != nil {
-				return nil, handlerErr
+				return nil, nil, handlerErr
 			}
 			continue
 		}
 
+		marshaledPuts = append(marshaledPuts, marshaledPut{model: item, item: itemAV})
 		requests = append(requests, types.WriteRequest{
 			PutRequest: &types.PutRequest{
 				Item: itemAV,
@@ -926,7 +941,7 @@ func (q *Query) appendPutWriteRequests(requests []types.WriteRequest, putItems [
 		})
 	}
 
-	return requests, nil
+	return requests, marshaledPuts, nil
 }
 
 func (q *Query) appendDeleteWriteRequests(requests []types.WriteRequest, deleteKeys []any, opts *BatchUpdateOptions) ([]types.WriteRequest, error) {

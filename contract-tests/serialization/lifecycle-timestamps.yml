@@ -10,9 +10,16 @@ version: 1
 # Three rules this table pins, in one place, for every runtime:
 #
 #   * a field that is not opted in is never rewritten;
-#   * the managed creation time is written once — a later write of an item that
-#     already carries one keeps it, so created_at never follows the last write;
+#   * the managed creation time is written once *per item* — a later write of the
+#     item keeps the stored value, so created_at never follows the last write;
 #   * the managed update time advances on every write.
+#
+# "Once per item", not "once per value": the rule belongs to the write, not to the
+# object the caller happens to hold. A value that carries a creation time carries
+# that item's creation time; a value that carries none — a modified copy, a
+# reload, a literal, a value this runtime never saw — stores the creation time the
+# item already stores, which every put path resolves against the item before it
+# writes. Only a write the item does not answer for takes the clock.
 #
 # Each runtime asserts its own column through its own writer seam. The scenario
 # is a real round trip — put, read back, put again, then update — because that
@@ -74,6 +81,21 @@ facts:
 
   # The same value's creation time survives the update that follows, too.
   created_at_after_same_value_update: {go: stamp_first, ts: stamp_first, py: stamp_first}
+
+  # A write that carries no creation time keeps the one the item stores: the
+  # caller handed the write a value that carried nothing, so only the write can
+  # know what the item already stored. A single put, a batch write and a
+  # transactional put are the same rule on three paths.
+  #
+  # Only the creation time is pinned here. The update time is pinned by the
+  # updated_at facts above, which state the same rule for the writes they
+  # describe; each runtime's suite also asserts directly that the update time
+  # moves on every one of these paths, so a writer that stopped advancing it
+  # fails there instead of silently satisfying an equality this table cannot
+  # express for a clock that repeats its last stamp.
+  created_at_after_uncreated_copy_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  created_at_after_uncreated_copy_batch_write: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  created_at_after_uncreated_copy_transactional_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
 
   # A time-valued column that was never opted in belongs to the model: the
   # runtime stores what the model holds and never invents a timestamp for it.

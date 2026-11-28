@@ -136,13 +136,17 @@ export function applyLifecycleAttributes(
   }
 }
 
-export function marshalPutItem(
+/**
+ * Refuse an item whose attributes the model does not declare.
+ *
+ * A write validates its payload before it issues any request, so a value the
+ * model cannot represent is refused without touching the network — including
+ * without the creation-time read a managed write performs first.
+ */
+export function assertKnownAttributes(
   model: Model,
   item: Record<string, unknown>,
-  opts: { now?: string } = {},
-): Record<string, AttributeValue> {
-  const now = opts.now ?? nowRfc3339Nano();
-
+): void {
   const knownAttributes = new Set(
     model.schema.attributes.map((a) => a.attribute),
   );
@@ -154,6 +158,16 @@ export function marshalPutItem(
       );
     }
   }
+}
+
+export function marshalPutItem(
+  model: Model,
+  item: Record<string, unknown>,
+  opts: { now?: string } = {},
+): Record<string, AttributeValue> {
+  const now = opts.now ?? nowRfc3339Nano();
+
+  assertKnownAttributes(model, item);
 
   const out: Record<string, AttributeValue> = {};
 

@@ -35,15 +35,15 @@ func TestMarshalItemForWriterPathWithOptionsMatchesFixedClockWriters(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, capturedPut, gotPut, "a put preflight with the writer's clock must byte-equal the capture")
 
-	// The transactional writer never stamps lifecycle fields in this runtime,
-	// so it needs no clock and its preflight already matches it byte for byte.
+	// The transactional writer stamps the same managed lifecycle fields, so its
+	// preflight needs the same clock to make the same claim.
 	gotTransact, err := marshal.MarshalItemForWriterPathWithOptions(
 		newLifecycleClocksItem(), metadata, marshal.ItemWriterPathTransactWrite,
-		marshal.PreflightOptions{},
+		marshal.PreflightOptions{Now: staticClock(t, clockTaskFixed)},
 	)
 	require.NoError(t, err)
 	assert.Equal(t, capturedTransact, gotTransact,
-		"the transactional preflight must byte-equal the capture without a clock")
+		"a transactional preflight with the writer's clock must byte-equal the capture")
 }
 
 // TestMarshalItemForWriterPathRefusesLifecycleModelWithoutClock is the negative
@@ -63,10 +63,11 @@ func TestMarshalItemForWriterPathRefusesLifecycleModelWithoutClock(t *testing.T)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, customerrors.ErrUnsupportedType))
 
-	// The transactional path has no lifecycle stamp to predict, so it stays
-	// available without a clock.
+	// The transactional path stamps the same fields, so it is refused on the same
+	// terms rather than answering with a payload that will not match.
 	_, err = marshal.MarshalItemForWriterPath(newLifecycleClocksItem(), metadata, marshal.ItemWriterPathTransactWrite)
-	require.NoError(t, err)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, customerrors.ErrUnsupportedType))
 }
 
 // TestMarshalItemForWriterPathWithClockIsStillAClockComparison shows that the

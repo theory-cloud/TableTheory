@@ -1,13 +1,17 @@
-"""Recording and replaying the creation time a write stored.
+"""Resolving the creation time a managed write must store.
 
-The managed ``created_at`` role is written once: a value that already carries a
-creation time keeps it, so a second write of the same model value carries it back
-instead of taking the clock again. Go records the stored value by writing it into
-the model struct and TypeScript by writing it into the caller's object. A Python
-model is frequently a frozen dataclass, which the runtime must never mutate, so
-Python keeps the record here instead — keyed by the model value the write was
-given, held weakly so an entry disappears with the value it describes — and writes
-the value into the model only when the model accepts it.
+The managed ``created_at`` role is written once per item: a later write of the
+item keeps the creation time the item already stores, whatever value the caller
+holds. Go and TypeScript realize that by writing the stored value back into the
+caller's value, which they can mutate; a Python model is frequently a frozen
+dataclass the runtime must never mutate, so the rule cannot live in the value.
+It lives in the write instead — every put path asks the item what creation time
+it stores, and a value that carries none stores that one.
+
+That is also why there is no ledger here any more: remembering values by
+identity, equality or hash made the guarantee depend on the object the caller
+passed (an unhashable dataclass was silently untracked, a ``dataclasses.replace``
+copy was a different value), which is exactly what set-once must not depend on.
 
 Everything language-neutral about this rule lives in
 ``contract-tests/serialization/lifecycle-timestamps.yml``; this module is the
@@ -16,7 +20,6 @@ Python side of it.
 
 from __future__ import annotations
 
-import weakref
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -42,69 +45,71 @@ class WriteClock:
         return self._value
 
 
-class CreatedAtLedger:
-    """Remembers the creation time this table stored for a model value.
-
-    A ledger is per table and shared with the handles derived from it, so a value
-    written through ``with_lambda_timeout`` keeps its creation time when it is
-    written again through the table it came from, and the other way round.
-
-    Entries are held weakly: a model value that is no longer referenced drops its
-    entry with it, so a long-lived table does not accumulate state for values the
-    application has finished with. A model value that cannot be weakly referenced,
-    or that is unhashable, is not tracked; the value is stamped by the clock on
-    every write, exactly as before this ledger existed.
-    """
-
-    def __init__(self) -> None:
-        self._entries: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
-
-    def creation_time(self, item: Any, clock: Callable[[], str]) -> str:
-        """The creation time to store for an ``item`` that carries none.
-
-        The value this table already stored for the same model value wins over the
-        clock, which is what makes a repeated write of one value keep its creation
-        time.
-        """
-        remembered = self._remembered(item)
-        return remembered if remembered is not None else clock()
-
-    def record(self, item: Any, created_at: str) -> None:
-        """Remember ``created_at`` as the creation time this table stored for ``item``."""
-        try:
-            self._entries[item] = created_at
-        except TypeError:
-            return
-
-    def _remembered(self, item: Any) -> str | None:
-        try:
-            return self._entries.get(item)
-        except TypeError:
-            return None
-
-
-def record_created_at(
-    ledger: CreatedAtLedger,
-    item: Any,
+def resolve_stored_created_at(
+    client: Any,
+    table_name: str,
+    key: Mapping[str, Any],
     attribute: AttributeDefinition,
-    dynamodb_item: Mapping[str, Any],
-) -> None:
-    """Record the creation time a write stored for ``item``.
+) -> str | None:
+    """The creation time ``key`` already stores, or ``None`` if it stores none.
 
-    Go writes the stored value back into the model struct and TypeScript into the
-    caller's object, so a second write of the same model value carries the creation
-    time instead of taking the clock. A Python model may be a frozen dataclass,
-    which the runtime must never mutate, so the value is written back only when the
-    model accepts it and is otherwise remembered in the ledger — which the item
-    writer consults on the next write of the same value.
+    Read consistently, because the write that follows must see the value the
+    previous write stored: an eventually consistent read could miss a creation
+    time written a moment ago and stamp a new one. Only the creation-time
+    attribute is projected, so the read costs one small consistent request.
+
+    A table the read cannot see answers ``None``: no item exists yet, and a
+    missing table is reported by the write that needs it rather than here.
     """
-    stored = dynamodb_item.get(attribute.attribute_name)
+    try:
+        response = client.get_item(
+            TableName=table_name,
+            Key=dict(key),
+            ConsistentRead=True,
+            ProjectionExpression="#created_at",
+            ExpressionAttributeNames={"#created_at": attribute.attribute_name},
+        )
+    except Exception as err:  # noqa: BLE001 - narrowed below
+        if _is_missing_table(err):
+            return None
+        raise
+
+    item = response.get("Item") or {}
+    stored = item.get(attribute.attribute_name)
     if not isinstance(stored, Mapping):
-        return
+        return None
     created_at = stored.get("S")
     if not isinstance(created_at, str) or created_at == "":
-        return
-    try:
-        setattr(item, attribute.python_name, created_at)
-    except (AttributeError, TypeError):
-        ledger.record(item, created_at)
+        return None
+    return created_at
+
+
+def stored_lifecycle_values(
+    item: Any,
+    dynamodb_item: Mapping[str, Any],
+    attributes: Mapping[str, AttributeDefinition],
+) -> dict[str, Any]:
+    """The lifecycle values a write stored, keyed by model field name.
+
+    A frozen model cannot hold what the write stored, so ``put`` returns a value
+    that does: the caller keeps using the returned model instead of the one it
+    passed.
+    """
+    stored: dict[str, Any] = {}
+    for field_name, attr_def in attributes.items():
+        if "created_at" not in attr_def.roles and "updated_at" not in attr_def.roles:
+            continue
+        value = dynamodb_item.get(attr_def.attribute_name)
+        if isinstance(value, Mapping) and isinstance(value.get("S"), str):
+            stored[field_name] = value["S"]
+    return stored
+
+
+def _is_missing_table(err: Exception) -> bool:
+    response = getattr(err, "response", None)
+    if not isinstance(response, Mapping):
+        return False
+    error = response.get("Error")
+    if not isinstance(error, Mapping):
+        return False
+    return error.get("Code") == "ResourceNotFoundException"
