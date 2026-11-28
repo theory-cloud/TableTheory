@@ -1,0 +1,71 @@
+version: 1
+
+# Shared, language-neutral conformance table for managed lifecycle timestamps.
+#
+# TableTheory writes `created_at` and `updated_at` for a model that opts in with
+# the `created_at` / `updated_at` tag (Go `theorydb:"created_at"`, TypeScript
+# `roles: ['created_at']`, Python `roles=[Role.CREATED_AT]`). Opting in is the
+# only way in: a field that merely *looks* like a timestamp is never touched.
+#
+# Three rules this table pins, in one place, for every runtime:
+#
+#   * a field that is not opted in is never rewritten;
+#   * the managed creation time is written once — a later write of an item that
+#     already carries one keeps it, so created_at never follows the last write;
+#   * the managed update time advances on every write.
+#
+# Each runtime asserts its own column through its own writer seam. The scenario
+# is a real round trip — put, read back, put again, then update — because that
+# is the sequence in which a restamped creation time loses data: the caller
+# holds the value the first write stored and the second write overwrote it.
+
+name: lifecycle-timestamps
+description: >
+  Managed lifecycle timestamps are explicit opt-in, written once at creation and
+  advanced on every write, under a shared clock whose reads the scenario counts.
+
+runtimes: [go, ts, py]
+
+# The concrete timestamps the scenario injects. An advancing clock returns
+# `advancing_first` on the first read, `advancing_second` on the next, and
+# `advancing_third` on the one after that, so each write in the round trip
+# observes its own instant. `caller_supplied` is what a model that owns its own creation-time column
+# puts in the field itself.
+stamps:
+  advancing_first: "2026-01-02T03:04:05.000000001Z"
+  advancing_second: "2026-01-02T03:04:06.000000002Z"
+  advancing_third: "2026-01-02T03:04:07.000000003Z"
+  caller_supplied: "2020-05-06T07:08:09.101112131Z"
+
+# The complete set of expectation values.
+#   stamp_first / stamp_second — the stored value equals that scenario stamp
+#     verbatim.
+#   caller_supplied — the stored value is the value the model supplied, not a
+#     value the runtime invented.
+#   moved_on — the stored value differs from the value the previous write left,
+#     i.e. the attribute advanced. The exact instant is not pinned because the
+#     writer path may read the injected clock or its own.
+expectations: [stamp_first, stamp_second, caller_supplied, moved_on]
+
+# Every fact a runtime column must satisfy. Adding or renaming a fact is a
+# contract change: all three runtimes, this table and the fixture pin move
+# together.
+facts:
+  # The first write of a fresh item is its creation, so both managed fields come
+  # from the same clock read.
+  created_at_after_first_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  updated_at_after_first_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+
+  # The second write carries the creation time the first write stored. It must
+  # survive: this is the fact that was violated when the runtime restamped
+  # created_at on every put.
+  created_at_after_second_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  updated_at_after_second_put: {go: stamp_second, ts: stamp_second, py: stamp_second}
+
+  # An update advances the update time and leaves the creation time alone.
+  created_at_after_update: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  updated_at_after_update: {go: moved_on, ts: moved_on, py: moved_on}
+
+  # A time-valued column that was never opted in belongs to the model: the
+  # runtime stores what the model holds and never invents a timestamp for it.
+  not_opted_in_created_at_after_put: {go: caller_supplied, ts: caller_supplied, py: caller_supplied}

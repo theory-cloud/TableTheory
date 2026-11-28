@@ -38,6 +38,12 @@ CANCELLATION_PATH = (
     / "01-transaction-cancellation.yml"
 )
 LIFECYCLE_PATH = REPO_ROOT / "contract-tests" / "serialization" / "lifecycle-clocks.yml"
+LIFECYCLE_TIMESTAMPS_PATH = (
+    REPO_ROOT / "contract-tests" / "serialization" / "lifecycle-timestamps.yml"
+)
+ATOMIC_PRIMITIVES_PATH = (
+    REPO_ROOT / "contract-tests" / "serialization" / "atomic-primitives.yml"
+)
 
 # The vocabulary and shape both fixtures must keep. These are the contract the
 # three runtimes are written against; widening them is a deliberate change that
@@ -96,6 +102,50 @@ OPTIONAL_LIFECYCLE_ROW_KEYS = {"put_equals_transact_write"}
 # Every runtime's consumer of each fixture, and the fixture name it must
 # reference. A runtime that stops reading its fixture drops out of the contract
 # silently; this pin makes that a hard failure.
+# The managed-timestamp table pins opt-in stamping: created_at is written once,
+# updated_at advances, and a column that was not opted in is never touched.
+# Renaming or dropping a fact is a contract change that must update every runtime
+# and this pin together.
+EXPECTED_LIFECYCLE_TIMESTAMPS_NAME = "lifecycle-timestamps"
+EXPECTED_LIFECYCLE_TIMESTAMPS_STAMPS = [
+    "advancing_first",
+    "advancing_second",
+    "advancing_third",
+    "caller_supplied",
+]
+EXPECTED_LIFECYCLE_TIMESTAMPS_EXPECTATIONS = {
+    "stamp_first",
+    "stamp_second",
+    "caller_supplied",
+    "moved_on",
+}
+EXPECTED_LIFECYCLE_TIMESTAMPS_FACTS = [
+    "created_at_after_first_put",
+    "created_at_after_second_put",
+    "created_at_after_update",
+    "not_opted_in_created_at_after_put",
+    "updated_at_after_first_put",
+    "updated_at_after_second_put",
+    "updated_at_after_update",
+]
+
+# The atomic-primitives table pins the two single-item primitives every runtime
+# must implement identically.
+EXPECTED_ATOMIC_NAME = "atomic-primitives"
+EXPECTED_ATOMIC_PRIMITIVES = ["advance", "increment"]
+EXPECTED_ATOMIC_EXPECTATIONS = {"true", "false"}
+EXPECTED_ATOMIC_FACTS = [
+    "advance_backwards_keeps_the_higher_value",
+    "advance_backwards_reports_not_advanced",
+    "advance_equal_reports_not_advanced",
+    "advance_forward_reports_advanced",
+    "advance_from_absent_reports_advanced",
+    "increment_accepts_a_negative_operand",
+    "increment_accumulates",
+    "increment_fresh_item_reports_operand",
+    "increment_reports_the_written_value",
+]
+
 CONSUMERS = [
     ("go", TABLE_PATH.name, "pkg/marshal/preflight_conformance_test.go"),
     ("ts", TABLE_PATH.name, "ts/test/unit/preflight-conformance.test.ts"),
@@ -129,6 +179,36 @@ CONSUMERS = [
         "py",
         LIFECYCLE_PATH.name,
         "py/tests/unit/test_lifecycle_clock_conformance.py",
+    ),
+    (
+        "go",
+        LIFECYCLE_TIMESTAMPS_PATH.name,
+        "pkg/query/lifecycle_timestamps_conformance_test.go",
+    ),
+    (
+        "ts",
+        LIFECYCLE_TIMESTAMPS_PATH.name,
+        "ts/test/unit/lifecycle-timestamps-conformance.test.ts",
+    ),
+    (
+        "py",
+        LIFECYCLE_TIMESTAMPS_PATH.name,
+        "py/tests/unit/test_lifecycle_timestamps_conformance.py",
+    ),
+    (
+        "go",
+        ATOMIC_PRIMITIVES_PATH.name,
+        "internal/theorydb/atomic_conformance_test.go",
+    ),
+    (
+        "ts",
+        ATOMIC_PRIMITIVES_PATH.name,
+        "ts/test/unit/atomic-primitives-conformance.test.ts",
+    ),
+    (
+        "py",
+        ATOMIC_PRIMITIVES_PATH.name,
+        "py/tests/unit/test_atomic_primitives_conformance.py",
     ),
 ]
 
@@ -351,6 +431,115 @@ def check_lifecycle_table(problems: list[str]) -> None:
     print(f"cross-runtime-fixtures: lifecycle modes={len(modes)}")
 
 
+def check_lifecycle_timestamps_table(problems: list[str]) -> None:
+    fixture = load_yaml(LIFECYCLE_TIMESTAMPS_PATH)
+    if not isinstance(fixture, dict):
+        problems.append(f"{LIFECYCLE_TIMESTAMPS_PATH.name}: not a mapping")
+        return
+
+    if fixture.get("version") != 1:
+        problems.append(f"{LIFECYCLE_TIMESTAMPS_PATH.name}: version must be 1")
+    if fixture.get("name") != EXPECTED_LIFECYCLE_TIMESTAMPS_NAME:
+        problems.append(
+            f"{LIFECYCLE_TIMESTAMPS_PATH.name}: name must be "
+            f"{EXPECTED_LIFECYCLE_TIMESTAMPS_NAME}"
+        )
+    if fixture.get("runtimes") != EXPECTED_RUNTIMES:
+        problems.append(f"{LIFECYCLE_TIMESTAMPS_PATH.name}: runtimes must be {EXPECTED_RUNTIMES}")
+
+    stamps = fixture.get("stamps")
+    if not isinstance(stamps, dict) or sorted(stamps) != EXPECTED_LIFECYCLE_TIMESTAMPS_STAMPS:
+        problems.append(
+            f"{LIFECYCLE_TIMESTAMPS_PATH.name}: stamps must be "
+            f"{EXPECTED_LIFECYCLE_TIMESTAMPS_STAMPS}, got {stamps!r}"
+        )
+
+    expectations = fixture.get("expectations")
+    if (
+        not isinstance(expectations, list)
+        or set(expectations) != EXPECTED_LIFECYCLE_TIMESTAMPS_EXPECTATIONS
+    ):
+        problems.append(
+            f"{LIFECYCLE_TIMESTAMPS_PATH.name}: expectations must be "
+            f"{sorted(EXPECTED_LIFECYCLE_TIMESTAMPS_EXPECTATIONS)}, got {expectations!r}"
+        )
+
+    problems.extend(
+        _check_fact_columns(
+            LIFECYCLE_TIMESTAMPS_PATH.name,
+            fixture.get("facts"),
+            EXPECTED_LIFECYCLE_TIMESTAMPS_FACTS,
+            EXPECTED_LIFECYCLE_TIMESTAMPS_EXPECTATIONS,
+        )
+    )
+    print(
+        f"cross-runtime-fixtures: lifecycle-timestamps facts="
+        f"{len(EXPECTED_LIFECYCLE_TIMESTAMPS_FACTS)}"
+    )
+
+
+def check_atomic_primitives_table(problems: list[str]) -> None:
+    fixture = load_yaml(ATOMIC_PRIMITIVES_PATH)
+    if not isinstance(fixture, dict):
+        problems.append(f"{ATOMIC_PRIMITIVES_PATH.name}: not a mapping")
+        return
+
+    if fixture.get("version") != 1:
+        problems.append(f"{ATOMIC_PRIMITIVES_PATH.name}: version must be 1")
+    if fixture.get("name") != EXPECTED_ATOMIC_NAME:
+        problems.append(f"{ATOMIC_PRIMITIVES_PATH.name}: name must be {EXPECTED_ATOMIC_NAME}")
+    if fixture.get("runtimes") != EXPECTED_RUNTIMES:
+        problems.append(f"{ATOMIC_PRIMITIVES_PATH.name}: runtimes must be {EXPECTED_RUNTIMES}")
+
+    primitives = fixture.get("primitives")
+    if not isinstance(primitives, list) or sorted(primitives) != EXPECTED_ATOMIC_PRIMITIVES:
+        problems.append(
+            f"{ATOMIC_PRIMITIVES_PATH.name}: primitives must be "
+            f"{EXPECTED_ATOMIC_PRIMITIVES}, got {primitives!r}"
+        )
+
+    problems.extend(
+        _check_fact_columns(
+            ATOMIC_PRIMITIVES_PATH.name,
+            fixture.get("facts"),
+            EXPECTED_ATOMIC_FACTS,
+            EXPECTED_ATOMIC_EXPECTATIONS,
+        )
+    )
+    print(f"cross-runtime-fixtures: atomic-primitives facts={len(EXPECTED_ATOMIC_FACTS)}")
+
+
+def _check_fact_columns(
+    fixture_name: str,
+    facts: Any,
+    expected_facts: list[str],
+    expected_values: Any,
+) -> list[str]:
+    """Pin one fact per runtime column, with no missing and no extra fact."""
+    problems: list[str] = []
+    if not isinstance(facts, dict):
+        problems.append(f"{fixture_name}: facts must be a mapping")
+        return problems
+
+    if sorted(facts) != expected_facts:
+        problems.append(
+            f"{fixture_name}: facts changed; expected {expected_facts}, got {sorted(facts)}"
+        )
+
+    for fact, column in facts.items():
+        if not isinstance(column, dict) or sorted(column) != sorted(EXPECTED_RUNTIMES):
+            problems.append(f"{fixture_name}/{fact}: must have exactly {EXPECTED_RUNTIMES}")
+            continue
+        for runtime in EXPECTED_RUNTIMES:
+            value = column[runtime]
+            if not isinstance(value, str) or value not in expected_values:
+                problems.append(
+                    f"{fixture_name}/{fact}/{runtime}: {value!r} is not one of "
+                    f"{sorted(expected_values)}"
+                )
+    return problems
+
+
 def check_consumers(problems: list[str]) -> None:
     for runtime, fixture_name, rel_path in CONSUMERS:
         path = REPO_ROOT / rel_path
@@ -369,6 +558,8 @@ def main() -> int:
     check_serialization_table(problems)
     check_cancellation_fixture(problems)
     check_lifecycle_table(problems)
+    check_lifecycle_timestamps_table(problems)
+    check_atomic_primitives_table(problems)
     check_consumers(problems)
 
     if problems:
