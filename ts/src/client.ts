@@ -809,7 +809,10 @@ export class TheorydbClient<
     // batch stored can be written back once the request is durable.
     const putValues = new Map<
       WriteRequest,
-      { item: Record<string, unknown>; marshaled: Record<string, AttributeValue> }
+      {
+        item: Record<string, unknown>;
+        marshaled: Record<string, AttributeValue>;
+      }
     >();
 
     for (const item of req.puts ?? []) {
