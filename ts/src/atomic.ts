@@ -97,6 +97,30 @@ export function resolveAtomicTarget(
   };
 }
 
+/**
+ * Refuse an operand that is not an integer before the request is built.
+ *
+ * ADD and the floor comparison are defined on numbers, so a fractional operand is
+ * a perfectly type-valid `number` that would perform a durable write and only
+ * then be refused when the result is read back as an integer. That is a reported
+ * failure with a landed write, and a retry double-applies it. Go refuses by type
+ * (`int64`) and Python refuses before the request, so this is the TypeScript side
+ * of the same rule: the operand is checked, and nothing is sent.
+ */
+function assertIntegerOperand(
+  operand: number,
+  label: string,
+  primitive: string,
+  attribute: string,
+): void {
+  if (!Number.isInteger(operand)) {
+    throw new TheorydbError(
+      'ErrInvalidModel',
+      `${primitive} ${attribute}: ${label} must be an integer, got ${String(operand)}`,
+    );
+  }
+}
+
 function assertNumericAttribute(schema: AttributeSchema): void {
   if (schema.type !== 'N') {
     throw new TheorydbError(
@@ -123,6 +147,7 @@ export async function incrementAttribute(
   by: number,
 ): Promise<number> {
   const target = resolveAtomicTarget(model, key, attribute);
+  assertIntegerOperand(by, 'by', 'increment', target.attribute);
 
   const out = await ddb.send(
     new UpdateItemCommand({
@@ -158,6 +183,7 @@ export async function advanceAttribute(
   value: number,
 ): Promise<AdvanceResult> {
   const target = resolveAtomicTarget(model, key, attribute);
+  assertIntegerOperand(value, 'value', 'advance', target.attribute);
 
   try {
     const out = await ddb.send(

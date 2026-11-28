@@ -205,3 +205,42 @@ void test('atomic primitives refuse attributes they must not rewrite', async () 
     'increment must refuse a non-numeric attribute',
   );
 });
+
+// A fractional operand is a type-valid `number`, so the runtime has to refuse it
+// itself. Go refuses by type (`int64`); Python refuses before the request. This
+// pins the TypeScript side: nothing is sent, so nothing durable happens, and a
+// retry cannot double-apply a write the caller was told had failed.
+void test('a non-integer operand is refused before the write', async () => {
+  const { client, fake } = createStatefulDynamoDBClient();
+  const theorydb = new TheorydbClient(client).register(AtomicPrimitives);
+  const key = { PK: 'OPERAND', SK: 'STATE' };
+
+  await assert.rejects(
+    theorydb.increment('AtomicPrimitives', key, 'counter', 0.5),
+    /must be an integer/,
+    'increment must refuse a fractional by',
+  );
+  await assert.rejects(
+    theorydb.advance('AtomicPrimitives', key, 'floor', 10.5),
+    /must be an integer/,
+    'advance must refuse a fractional value',
+  );
+  await assert.rejects(
+    theorydb.increment('AtomicPrimitives', key, 'counter', Number.NaN),
+    /must be an integer/,
+    'increment must refuse a non-finite by',
+  );
+
+  assert.equal(
+    fake.items('atomic_primitives').length,
+    0,
+    'a refused operand must not reach the table',
+  );
+
+  // A legal operand still works on the same key.
+  assert.equal(
+    await theorydb.increment('AtomicPrimitives', key, 'counter', 2),
+    2,
+    'the primitive still serves an integer operand',
+  );
+});
