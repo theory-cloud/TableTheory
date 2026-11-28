@@ -26,6 +26,11 @@ import {
   type RetryOptions,
 } from './batch.js';
 import {
+  advanceAttribute,
+  incrementAttribute,
+  type AdvanceResult,
+} from './atomic.js';
+import {
   mapDynamoError,
   type DynamoErrorMappingOptions,
 } from './dynamo-error.js';
@@ -191,6 +196,28 @@ export class ModelRepository<
 
   updateBuilder(key: ModelKey<TItem>): UpdateBuilder {
     return this.client.updateBuilder(this.modelDef.name, key);
+  }
+
+  /**
+   * Atomically add `by` to `attribute` and return the value the write produced.
+   *
+   * One UpdateItem with ADD, so concurrent increments cannot lose each other,
+   * and an absent attribute is a counter at zero.
+   */
+  increment(key: ModelKey<TItem>, attribute: string, by = 1): Promise<number> {
+    return this.client.increment(this.modelDef.name, key, attribute, by);
+  }
+
+  /**
+   * Move `attribute` to `value` only when that moves it forward. A value that
+   * would not move it reports `advanced: false` instead of failing.
+   */
+  advance(
+    key: ModelKey<TItem>,
+    attribute: string,
+    value: number,
+  ): Promise<AdvanceResult> {
+    return this.client.advance(this.modelDef.name, key, attribute, value);
   }
 }
 
@@ -598,6 +625,68 @@ export class TheorydbClient<
       await this.ddb.send(cmd, this.sendOptions);
     } catch (err) {
       throw this.mapError(err, { versionConflict: true });
+    }
+  }
+
+  /**
+   * Atomically add `by` to `attribute` on the item identified by `key` and
+   * return the value the write produced.
+   *
+   * The whole addition is one UpdateItem with ADD and ReturnValues UPDATED_NEW,
+   * so there is no read-modify-write and concurrent increments cannot lose each
+   * other. An absent attribute is a counter at zero, so the first increment of
+   * a fresh item yields `by`; the item need not exist.
+   */
+  async increment(
+    modelName: string,
+    key: Record<string, unknown>,
+    attribute: string,
+    by = 1,
+  ): Promise<number> {
+    const model = this.requireModel(modelName);
+    assertMutableWritePolicy(model, 'increment');
+    try {
+      return await incrementAttribute(
+        this.ddb,
+        this.sendOptions,
+        model,
+        key,
+        attribute,
+        by,
+      );
+    } catch (err) {
+      throw this.mapError(err);
+    }
+  }
+
+  /**
+   * Move `attribute` to `value` only when that moves it forward, and report
+   * whether this call moved it.
+   *
+   * The write is conditional on the attribute being absent or smaller, so a
+   * concurrent writer that already moved it further makes this a no-op instead
+   * of a regression. A no-op returns `advanced: false` with the value the
+   * attribute holds; it is never an error.
+   */
+  async advance(
+    modelName: string,
+    key: Record<string, unknown>,
+    attribute: string,
+    value: number,
+  ): Promise<AdvanceResult> {
+    const model = this.requireModel(modelName);
+    assertMutableWritePolicy(model, 'advance');
+    try {
+      return await advanceAttribute(
+        this.ddb,
+        this.sendOptions,
+        model,
+        key,
+        attribute,
+        value,
+      );
+    } catch (err) {
+      throw this.mapError(err);
     }
   }
 

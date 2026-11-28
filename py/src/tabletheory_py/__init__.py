@@ -238,6 +238,10 @@ def __getattr__(name: str) -> Any:
         from .table import Table
 
         return {"DynamoDBClientProtocol": DynamoDBClientProtocol, "Table": Table}[name]
+    if name in {"AdvanceResult", "AtomicPrimitives"}:
+        from . import atomic
+
+        return {"AdvanceResult": atomic.AdvanceResult, "AtomicPrimitives": atomic.AtomicPrimitives}[name]
     if name == "StatefulDynamoDBClient":
         from .fakedb import StatefulDynamoDBClient
 
@@ -424,6 +428,8 @@ __all__ = [
     "TransactionConflictError",
     "ThrottledError",
     "CancellationReason",
+    "AdvanceResult",
+    "AtomicPrimitives",
     "Table",
     "ValidationError",
     "VersionConflictError",

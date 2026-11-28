@@ -9,6 +9,7 @@ package tabletheory
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -37,6 +38,8 @@ type (
 	BatchGetOptions   = core.BatchGetOptions
 	KeyPair           = core.KeyPair
 	TypedExtendedDB   = core.TypedExtendedDB
+	AtomicCounter     = core.AtomicCounter
+	AdvanceResult     = core.AdvanceResult
 )
 
 // Re-export AutoMigrate options for convenience.
@@ -88,6 +91,42 @@ func NewTypedKey[T any](partitionKey any, sortKey ...any) typed.Key[T] {
 
 func DefaultBatchGetOptions() *core.BatchGetOptions {
 	return internaltheorydb.DefaultBatchGetOptions()
+}
+
+// Increment atomically adds by to attribute on the item identified by model's
+// primary key and returns the value the write produced.
+//
+// This is the ergonomic entry point for core.AtomicCounter, which is a separate
+// interface so adding it never widened core.DB. An absent attribute is a
+// counter that has not been incremented yet, so the first increment of a fresh
+// item yields by. DynamoDB performs the addition in one UpdateItem, so
+// concurrent increments cannot lose each other.
+//
+//	next, err := tabletheory.Increment(ctx, db, &session{PK: "T1", SK: "seq"}, "counter", 1)
+func Increment(ctx context.Context, db core.DB, model any, attribute string, by int64) (int64, error) {
+	counter, ok := db.(core.AtomicCounter)
+	if !ok || counter == nil {
+		return 0, fmt.Errorf("increment: database of type %T does not implement core.AtomicCounter", db)
+	}
+	return counter.Increment(ctx, model, attribute, by)
+}
+
+// Advance moves attribute to value only when that moves it forward, and reports
+// whether this call moved it.
+//
+// It is the ergonomic entry point for core.AtomicCounter. A retention floor
+// advanced from several writers converges on the highest value any of them
+// proposed and never moves backwards: a call that would not move the attribute
+// reports Advanced=false instead of failing.
+//
+//	floor, err := tabletheory.Advance(ctx, db, &tenant{PK: "T1", SK: "retention"}, "floor", 100)
+//	if floor.Advanced { /* this call moved the floor to floor.Value */ }
+func Advance(ctx context.Context, db core.DB, model any, attribute string, value int64) (core.AdvanceResult, error) {
+	counter, ok := db.(core.AtomicCounter)
+	if !ok || counter == nil {
+		return core.AdvanceResult{}, fmt.Errorf("advance: database of type %T does not implement core.AtomicCounter", db)
+	}
+	return counter.Advance(ctx, model, attribute, value)
 }
 
 func Condition(field, operator string, value any) core.TransactCondition {

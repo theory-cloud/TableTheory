@@ -117,6 +117,39 @@ type TransactGetResult struct {
 	Found bool
 }
 
+// AdvanceResult reports the outcome of one Advance call.
+type AdvanceResult struct {
+	// Advanced reports whether this call moved the attribute forward. A
+	// concurrent writer that already moved it further makes this false.
+	Advanced bool
+	// Value is the value the attribute holds after the call: the value this
+	// call wrote when Advanced is true, and the value the attribute already
+	// held when it is false.
+	Value int64
+}
+
+// AtomicCounter is an additive extension interface for the two single-item,
+// single-attribute atomic primitives: a per-partition sequence and a monotonic
+// retention floor.
+//
+// It is intentionally separate from DB and ExtendedDB so existing mocks and
+// implementations of those exported interfaces remain source-compatible, in the
+// same way TransactGetter is. Both operations are one UpdateItem each and never
+// read-modify-write, so they stay correct under concurrency.
+type AtomicCounter interface {
+	// Increment atomically adds by to attribute on the item identified by
+	// model's primary key and returns the value the write produced. An absent
+	// attribute is a counter that has not been incremented yet, so the first
+	// increment of a fresh item yields by.
+	Increment(ctx context.Context, model any, attribute string, by int64) (int64, error)
+
+	// Advance moves attribute to value only when that moves it forward.
+	// Advancing to a value that is not greater than the stored one is a no-op
+	// that reports Advanced=false, never an error, so a retention floor can be
+	// advanced from any number of writers and never moves backwards.
+	Advance(ctx context.Context, model any, attribute string, value int64) (AdvanceResult, error)
+}
+
 // TransactionBuilder defines the fluent DSL for composing DynamoDB transactions
 type TransactionBuilder interface {
 	// Put adds a put (upsert) operation

@@ -14,11 +14,13 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
 from . import aws_errors as _aws_errors
+from .atomic import AtomicPrimitives
 from .attr_types import (
     _coerce_value,
     decode_json_field_from_storage,
     resolve_attribute_storage_type,
 )
+from .chunking import chunked as _chunked
 from .encryption_support import (
     decrypt_attr_value,
     record_binding_from_item,
@@ -113,13 +115,7 @@ def _now_rfc3339_nano() -> str:
     return now.strftime("%Y-%m-%dT%H:%M:%S") + f".{now.microsecond:06d}000Z"
 
 
-def _chunked[T](items: Sequence[T], size: int) -> Sequence[Sequence[T]]:
-    if size <= 0:
-        raise ValueError("size must be > 0")
-    return [items[i : i + size] for i in range(0, len(items), size)]
-
-
-class Table[T]:
+class Table[T](AtomicPrimitives):
     def __init__(
         self,
         model: ModelDefinition[T],
