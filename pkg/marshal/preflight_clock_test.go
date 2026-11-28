@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
 	customerrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 	"github.com/theory-cloud/tabletheory/v7/pkg/marshal"
 )
@@ -85,4 +87,44 @@ func TestMarshalItemForWriterPathWithClockIsStillAClockComparison(t *testing.T) 
 	require.NoError(t, err)
 	assert.NotEqual(t, capturedPut, gotPut,
 		"a preflight must report the bytes its own clock produces, not claim a match it cannot support")
+}
+
+// TestMarshalItemForWriterPathTransactWriteKeepsACarriedCreationTime proves the
+// transactional preflight applies the writer's whole lifecycle rule, not just the
+// clock: a value that supplies its own creation time stores it verbatim.
+func TestMarshalItemForWriterPathTransactWriteKeepsACarriedCreationTime(t *testing.T) {
+	metadata := preflightMetadata(t, newLifecycleClocksItem())
+	carried := parseLifecycleStamp(t, "2020-05-06T07:08:09.101112131Z")
+
+	value := newLifecycleClocksItem()
+	value.CreatedAt = carried
+
+	item, err := marshal.MarshalItemForWriterPathWithOptions(
+		value, metadata, marshal.ItemWriterPathTransactWrite,
+		marshal.PreflightOptions{Now: staticClock(t, clockTaskFixed)},
+	)
+	require.NoError(t, err)
+
+	stored, ok := item["createdAt"].(*types.AttributeValueMemberS)
+	require.True(t, ok, "the preflight must render the creation time as a string")
+	assert.Equal(t, carried.Format(time.RFC3339Nano), stored.Value,
+		"a value that supplies its own creation time is stored verbatim")
+
+	update, ok := item["updatedAt"].(*types.AttributeValueMemberS)
+	require.True(t, ok)
+	assert.Equal(t, clockTaskFixed, update.Value,
+		"the update time takes the writer's clock even when the creation time is carried")
+}
+
+// TestMarshalItemForWriterPathTransactWriteReportsAModelItCannotRead is the
+// negative control for the lifecycle stamp: a model the metadata does not
+// describe is reported rather than dereferenced.
+func TestMarshalItemForWriterPathTransactWriteReportsAModelItCannotRead(t *testing.T) {
+	metadata := preflightMetadata(t, newLifecycleClocksItem())
+
+	_, err := marshal.MarshalItemForWriterPathWithOptions(
+		42, metadata, marshal.ItemWriterPathTransactWrite,
+		marshal.PreflightOptions{Now: staticClock(t, clockTaskFixed)},
+	)
+	require.Error(t, err)
 }

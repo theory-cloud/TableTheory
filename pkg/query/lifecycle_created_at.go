@@ -11,6 +11,7 @@ import (
 
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
 
 // resolveStoredCreatedAt gives a managed write the creation time the item
@@ -113,8 +114,8 @@ func carriedCreatedAt(model any, indexPath []int) (time.Time, bool) {
 		return time.Time{}, false
 	}
 
-	field := modelValue.FieldByIndex(indexPath)
-	if field.Type() != reflect.TypeOf(time.Time{}) {
+	field, ok := fieldAtIndexPath(modelValue, indexPath)
+	if !ok || field.Type() != reflect.TypeOf(time.Time{}) {
 		return time.Time{}, false
 	}
 	carried, ok := field.Interface().(time.Time)
@@ -122,6 +123,24 @@ func carriedCreatedAt(model any, indexPath []int) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return carried, true
+}
+
+// fieldAtIndexPath resolves a metadata field path on a model value, and false
+// when the path does not resolve on that value. A model whose metadata was
+// registered for another type must be reported rather than dereferenced.
+func fieldAtIndexPath(modelValue reflect.Value, indexPath []int) (reflect.Value, bool) {
+	if len(indexPath) == 0 {
+		return reflect.Value{}, false
+	}
+
+	field := modelValue
+	for _, index := range indexPath {
+		if field.Kind() != reflect.Struct || index < 0 || index >= field.NumField() {
+			return reflect.Value{}, false
+		}
+		field = field.Field(index)
+	}
+	return field, true
 }
 
 // primaryKeyFromItem reads the primary key of the item a write is about to
@@ -183,17 +202,23 @@ func (q *Query) recordStoredTimestamps(model any, item map[string]types.Attribut
 	}
 
 	for _, fieldMeta := range q.rawMetadata.Fields {
-		if fieldMeta == nil || (!fieldMeta.IsCreatedAt && !fieldMeta.IsUpdatedAt) {
-			continue
-		}
+		setStoredTimestamp(modelValue, item, fieldMeta)
+	}
+}
 
-		field := modelValue.FieldByIndex(fieldMeta.IndexPath)
-		if !field.CanSet() || field.Type() != reflect.TypeOf(time.Time{}) {
-			continue
-		}
-		if stored, ok := lifecycleTimeInItem(item, fieldMeta.DBName); ok {
-			field.Set(reflect.ValueOf(stored))
-		}
+// setStoredTimestamp reports one managed lifecycle value the write stored back
+// into the model value, when the value has a settable time field for it.
+func setStoredTimestamp(modelValue reflect.Value, item map[string]types.AttributeValue, fieldMeta *model.FieldMetadata) {
+	if fieldMeta == nil || (!fieldMeta.IsCreatedAt && !fieldMeta.IsUpdatedAt) {
+		return
+	}
+
+	field, ok := fieldAtIndexPath(modelValue, fieldMeta.IndexPath)
+	if !ok || !field.CanSet() || field.Type() != reflect.TypeOf(time.Time{}) {
+		return
+	}
+	if stored, ok := lifecycleTimeInItem(item, fieldMeta.DBName); ok {
+		field.Set(reflect.ValueOf(stored))
 	}
 }
 
