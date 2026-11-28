@@ -121,13 +121,13 @@ EXPECTED_LIFECYCLE_TIMESTAMPS_EXPECTATIONS = {
 }
 EXPECTED_LIFECYCLE_TIMESTAMPS_FACTS = [
     "created_at_after_first_put",
-    "created_at_after_second_put",
     "created_at_after_same_value_second_put",
     "created_at_after_same_value_update",
+    "created_at_after_second_put",
     "created_at_after_update",
-    "updated_at_after_same_value_second_put",
     "not_opted_in_created_at_after_put",
     "updated_at_after_first_put",
+    "updated_at_after_same_value_second_put",
     "updated_at_after_second_put",
     "updated_at_after_update",
 ]
