@@ -212,3 +212,73 @@ func TestSharedLifecycleTimestampsTableGoColumn(t *testing.T) {
 			"the owning model reads its own value back unchanged")
 	})
 }
+
+// managedTimestampsRepeatedItem is the same opted-in shape on a table of its
+// own, so the same-value journey below observes exactly one stored item.
+//
+//nolint:govet // Field order mirrors the production model shape.
+type managedTimestampsRepeatedItem struct {
+	PK        string    `theorydb:"pk,attr:PK" json:"PK"`
+	SK        string    `theorydb:"sk,attr:SK" json:"SK"`
+	Nickname  string    `theorydb:"attr:nickname,omitempty" json:"nickname,omitempty"`
+	CreatedAt time.Time `theorydb:"created_at,attr:createdAt" json:"createdAt"`
+	UpdatedAt time.Time `theorydb:"updated_at,attr:updatedAt" json:"updatedAt"`
+}
+
+func (managedTimestampsRepeatedItem) TableName() string { return "lifecycle_timestamps_repeated" }
+
+// TestSharedLifecycleTimestampsTableGoColumnSameValueRepeated asserts the Go
+// column of the half of the managed-timestamp contract that pinned two writes of
+// the *same model value*, with no read in between.
+//
+// A read-modify-write round trip passes even when a runtime restamps, because
+// the caller hands the stored creation time back. The documented journey that
+// does not: build a value, write it, write the same value again (a retry, or a
+// later mutation), then update it. The creation time must not move.
+func TestSharedLifecycleTimestampsTableGoColumnSameValueRepeated(t *testing.T) {
+	fixture := loadLifecycleTimestamps(t)
+
+	want := func(fact string) string {
+		t.Helper()
+		column, ok := fixture.Facts[fact]
+		require.True(t, ok, "the shared table must declare fact %q", fact)
+		value, ok := column["go"]
+		require.True(t, ok, "fact %q declares no go expectation", fact)
+		return value
+	}
+
+	clock := lifecycleTimestampsClock(t, fixture)
+	fake := fakedb.New()
+	db, err := tabletheory.NewWithClient(session.Config{Region: "us-east-1", Now: clock.Now}, fake)
+	require.NoError(t, err)
+
+	stored := func(attribute string) types.AttributeValue {
+		t.Helper()
+		items := fake.Items("lifecycle_timestamps_repeated")
+		require.Len(t, items, 1, "the fake must have stored exactly one item")
+		return items[0][attribute]
+	}
+
+	value := &managedTimestampsRepeatedItem{PK: "TIMESTAMP#SAME", SK: "STATE", Nickname: "v0"}
+	require.NoError(t, db.Model(value).CreateOrUpdate())
+
+	// Reuse the value: no re-read, no re-supplied creation time.
+	value.Nickname = "v1"
+	require.NoError(t, db.Model(value).CreateOrUpdate())
+	assert.Equal(t, want("created_at_after_same_value_second_put"),
+		lifecycleTimestampsToken(stored("createdAt"), "", fixture.Stamps),
+		"createdAt after writing the same value twice must still be the creation time")
+	assert.Equal(t, want("updated_at_after_same_value_second_put"),
+		lifecycleTimestampsToken(stored("updatedAt"), "", fixture.Stamps),
+		"updatedAt must advance on the second write of the same value")
+
+	// And an update leaves the creation time alone.
+	value.Nickname = "v2"
+	require.NoError(t, db.Model(value).Update("nickname"))
+	assert.Equal(t, want("created_at_after_same_value_update"),
+		lifecycleTimestampsToken(stored("createdAt"), "", fixture.Stamps),
+		"the update must not touch createdAt")
+	assert.Equal(t, want("updated_at_after_update"),
+		lifecycleTimestampsToken(stored("updatedAt"), fixture.Stamps["advancing_second"], fixture.Stamps),
+		"the update must advance updatedAt")
+}

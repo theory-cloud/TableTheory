@@ -119,12 +119,18 @@ high-level guarded update shape.
 A DynamoDB `PutItem` replaces the whole item, so a write cannot observe the
 creation time it is about to overwrite. The runtime therefore stamps
 `created_at` from the clock only when the model being written carries no
-creation time, and records what it wrote back into the model. That makes the
-common shapes write-once:
+creation time, and records what it wrote:
+Go writes the stored value back into the model struct and TypeScript into the
+caller's object. A Python model is often a frozen dataclass, which the runtime
+never mutates: it writes the value back only when the model accepts it and
+otherwise remembers the stamp for that model value, so replaying the same value
+keeps its creation time without the model becoming mutable.
+That makes the common shapes write-once:
 
 - write a fresh model, read it back, modify it, write it again — the creation
   time survives;
-- reuse the same model value across writes — the creation time survives;
+- reuse the same model value across writes, with no read in between — the
+  creation time survives, in every runtime;
 - use the conditional create (`Create()` / `ifNotExists`), which fails when the
   item already exists, when write-once must be guaranteed rather than observed.
 

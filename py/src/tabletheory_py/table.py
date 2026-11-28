@@ -33,6 +33,7 @@ from .errors import (
     NotFoundError,
     ValidationError,
 )
+from .lifecycle import CreatedAtLedger
 from .model import AttributeDefinition, ModelDefinition
 from .protocols import DynamoDBClientProtocol as DynamoDBClientProtocol
 from .query import (
@@ -145,6 +146,7 @@ class Table[T](AtomicPrimitives):
         self._now = now or _now_rfc3339_nano
         self._serializer = TypeSerializer()
         self._deserializer = TypeDeserializer()
+        self._created_at_ledger = CreatedAtLedger()
 
         if any(attr.encrypted for attr in self._model.attributes.values()):
             if not self._kms_key_arn:
@@ -173,6 +175,9 @@ class Table[T](AtomicPrimitives):
             redact_item_images=self._redact_item_images,
         )
         derived._client = _aws_errors.redacting_client(client, self._redact_item_images)
+        # The derived handle writes the same items, so it shares the record of
+        # the creation times this table stored.
+        derived._created_at_ledger = self._created_at_ledger
         return derived
 
     def _attribute_storage_type(self, attr_def: AttributeDefinition) -> str:
@@ -784,8 +789,11 @@ class Table[T](AtomicPrimitives):
             assert_mutable_write_policy(self._model, "batch delete")
 
         requests: list[dict[str, Any]] = []
+        written: list[tuple[T, dict[str, Any]]] = []
         for item in puts:
-            requests.append({"PutRequest": {"Item": self._to_item(item)}})
+            put_item = self._to_item(item)
+            written.append((item, put_item))
+            requests.append({"PutRequest": {"Item": put_item}})
 
         for key in deletes:
             if self._model.sk is None:
@@ -823,6 +831,10 @@ class Table[T](AtomicPrimitives):
                     if sleep is not None:
                         sleep(_backoff_seconds(attempts))
 
+        # The batch is durable, so record the creation time each put stored.
+        for written_item, written_map in written:
+            self._record_lifecycle(written_item, written_map)
+
     def transact_get(self, keys: Sequence[Any], *, projection: list[str] | None = None) -> list[T | None]:
         return _transact_get(self, keys, projection=projection)
 
@@ -833,9 +845,12 @@ class Table[T](AtomicPrimitives):
             raise ValidationError("a transaction supports at most 100 actions")
 
         transact_items: list[dict[str, Any]] = []
+        written: list[tuple[T, dict[str, Any]]] = []
         for action in actions:
             if isinstance(action, TransactPut):
-                req: dict[str, Any] = {"TableName": self._table_name, "Item": self._to_item(action.item)}
+                put_item = self._to_item(action.item)
+                written.append((action.item, put_item))
+                req: dict[str, Any] = {"TableName": self._table_name, "Item": put_item}
                 if action.condition_expression:
                     req["ConditionExpression"] = action.condition_expression
                 if action.expression_attribute_names:
@@ -901,6 +916,10 @@ class Table[T](AtomicPrimitives):
         except ClientError as err:  # pragma: no cover
             raise _aws_errors.map_transaction_error(err) from err
 
+        # The transaction committed, so record the creation time each put stored.
+        for written_item, written_map in written:
+            self._record_lifecycle(written_item, written_map)
+
     def put(
         self,
         item: T,
@@ -920,6 +939,7 @@ class Table[T](AtomicPrimitives):
                 req["ExpressionAttributeValues"] = self._serialize_values(expression_attribute_values)
             apply_write_once_create_condition(self._model, req)
             self._client.put_item(**req)
+            self._record_lifecycle(item, dynamodb_item)
         except ClientError as err:  # pragma: no cover (depends on AWS error shapes)
             raise _aws_errors.map_client_error(err) from err
 
@@ -1220,10 +1240,20 @@ class Table[T](AtomicPrimitives):
             value = getattr(item, field_name)
             is_created_at = "created_at" in attr_def.roles
             if is_created_at or "updated_at" in attr_def.roles:
-                # A creation time the item already carries survives the write.
-                if not is_created_at or _is_empty(value):
+                if not is_created_at:
                     now = self._now() if now is None else now
                     value = now
+                elif _is_empty(value):
+                    # A creation time the item already carries survives the
+                    # write. So does the one this table stored for this value:
+                    # a model that cannot hold the stamp itself (a frozen
+                    # dataclass) is remembered here instead.
+                    carried = self._created_at_ledger.get(item)
+                    if carried is not None:
+                        value = carried
+                    else:
+                        now = self._now() if now is None else now
+                        value = now
             elif "version" in attr_def.roles and _is_empty(value):
                 value = 0
             if attr_def.omitempty and _is_empty(value):
@@ -1240,6 +1270,31 @@ class Table[T](AtomicPrimitives):
             raise ValidationError("missing sk")
 
         return out
+
+    def _record_lifecycle(self, item: T, dynamodb_item: Mapping[str, Any]) -> None:
+        """Record the creation time this write stored for ``item``.
+
+        Go writes the stored value back into the model struct and TypeScript into
+        the caller's object, so a second write of the same model value carries the
+        creation time instead of taking the clock. A Python model may be a frozen
+        dataclass, which the runtime must never mutate, so the value is written
+        back only when the model accepts it and is otherwise remembered in this
+        table's ledger — which ``_to_item`` consults on the next write of the same
+        value.
+        """
+        created_at_attr = self._attribute_by_role("created_at")
+        if created_at_attr is None:
+            return
+        stored = dynamodb_item.get(created_at_attr.attribute_name)
+        if not isinstance(stored, Mapping):
+            return
+        created_at = stored.get("S")
+        if not isinstance(created_at, str) or created_at == "":
+            return
+        try:
+            setattr(item, created_at_attr.python_name, created_at)
+        except (AttributeError, TypeError):
+            self._created_at_ledger.record(item, created_at)
 
     def _attribute_by_role(self, role: str) -> AttributeDefinition | None:
         for attr_def in self._model.attributes.values():

@@ -16,6 +16,7 @@ from tabletheory_py import (
 
 _TABLE_NAME = "lifecycle_timestamps"
 _OWNED_TABLE_NAME = "lifecycle_timestamps_owned"
+_REPEATED_TABLE_NAME = "lifecycle_timestamps_repeated"
 
 # The shared managed-timestamp table the Go, TypeScript and Python suites all
 # consume. Repo root is three levels up from py/tests/unit.
@@ -27,6 +28,17 @@ _TIMESTAMPS_TABLE_PATH = (
 @dataclass(frozen=True)
 class ManagedTimestampsItem:
     """A model that opts in with the explicit roles. Nothing is name-inferred."""
+
+    pk: str = theorydb_field(name="PK", roles=["pk"])
+    sk: str = theorydb_field(name="SK", roles=["sk"])
+    nickname: str = theorydb_field(name="nickname", omitempty=True, default="")
+    created_at: str = theorydb_field(name="createdAt", roles=["created_at"], default="")
+    updated_at: str = theorydb_field(name="updatedAt", roles=["updated_at"], default="")
+
+
+@dataclass(frozen=True)
+class RepeatedManagedTimestampsItem:
+    """The same opted-in shape on a table of its own, for the same-value journey."""
 
     pk: str = theorydb_field(name="PK", roles=["pk"])
     sk: str = theorydb_field(name="SK", roles=["sk"])
@@ -178,3 +190,53 @@ def test_shared_managed_timestamp_table_python_column() -> None:
     assert reloaded.created_at == stamps["caller_supplied"], (
         "the owning model reads its own value back unchanged"
     )
+
+
+def test_shared_managed_timestamp_table_python_same_value_column() -> None:
+    """The half of the contract a read-back round trip cannot see.
+
+    A frozen model cannot hold the creation time the runtime stored, so a
+    read-modify-write journey passes even when the runtime restamps: the caller
+    hands the stored value back. This is the journey that catches a restamp —
+    build a value, put it, put the *same value* again with no read in between,
+    then update it. The creation time must not move, and the model stays frozen.
+    """
+    fixture = _load_fixture()
+    stamps = fixture["stamps"]
+
+    client = StatefulDynamoDBClient()
+    table: Table[RepeatedManagedTimestampsItem] = Table(
+        ModelDefinition.from_dataclass(RepeatedManagedTimestampsItem, table_name=_REPEATED_TABLE_NAME),
+        client=client,
+        now=_scenario_clock(stamps),
+    )
+
+    def stored() -> dict[str, Any]:
+        items = client.items(_REPEATED_TABLE_NAME)
+        assert len(items) == 1, "the fake must have stored exactly one item"
+        return items[0]
+
+    value = RepeatedManagedTimestampsItem(pk="TIMESTAMP#SAME", sk="STATE", nickname="v0")
+    table.put(value)
+    assert _timestamp_token(stored().get("createdAt"), None, stamps) == _want(
+        fixture, "created_at_after_same_value_second_put"
+    ), "the creating write must store the creation time"
+
+    # Replay the documented frozen model: no read, no re-supplied creation time.
+    table.put(value)
+    assert value.created_at == "", "the runtime must not mutate a frozen model"
+    assert _timestamp_token(stored().get("createdAt"), None, stamps) == _want(
+        fixture, "created_at_after_same_value_second_put"
+    ), "writing the same value twice must keep the creation time"
+    assert _timestamp_token(stored().get("updatedAt"), None, stamps) == _want(
+        fixture, "updated_at_after_same_value_second_put"
+    ), "updatedAt must advance on the second write of the same value"
+
+    # The update that follows leaves the creation time alone.
+    table.update(value.pk, value.sk, {"nickname": "v2"})
+    assert _timestamp_token(stored().get("createdAt"), None, stamps) == _want(
+        fixture, "created_at_after_same_value_update"
+    ), "the update must not touch createdAt"
+    assert _timestamp_token(stored().get("updatedAt"), stamps["advancing_second"], stamps) == _want(
+        fixture, "updated_at_after_update"
+    ), "the update must advance updatedAt"

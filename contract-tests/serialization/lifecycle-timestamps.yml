@@ -62,9 +62,18 @@ facts:
   created_at_after_second_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
   updated_at_after_second_put: {go: stamp_second, ts: stamp_second, py: stamp_second}
 
+  # The same model value written twice, with no read in between. A read-back
+  # round trip passes even when a runtime restamps, because the caller hands the
+  # stored creation time back; this is the journey that catches a restamp.
+  created_at_after_same_value_second_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  updated_at_after_same_value_second_put: {go: stamp_second, ts: stamp_second, py: stamp_second}
+
   # An update advances the update time and leaves the creation time alone.
   created_at_after_update: {go: stamp_first, ts: stamp_first, py: stamp_first}
   updated_at_after_update: {go: moved_on, ts: moved_on, py: moved_on}
+
+  # The same value's creation time survives the update that follows, too.
+  created_at_after_same_value_update: {go: stamp_first, ts: stamp_first, py: stamp_first}
 
   # A time-valued column that was never opted in belongs to the model: the
   # runtime stores what the model holds and never invents a timestamp for it.

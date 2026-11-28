@@ -229,3 +229,97 @@ void test('shared managed-timestamp table: TypeScript column', async () => {
     'the owning model reads its own value back unchanged',
   );
 });
+
+// The same opted-in shape on a table of its own, so the same-value journey
+// below observes exactly one stored item.
+const ManagedTimestampsRepeated = defineModel({
+  name: 'ManagedTimestampsRepeated',
+  table: { name: 'lifecycle_timestamps_repeated' },
+  keys: {
+    partition: { attribute: 'PK', type: 'S' },
+    sort: { attribute: 'SK', type: 'S' },
+  },
+  attributes: [
+    { attribute: 'PK', type: 'S', roles: ['pk'] },
+    { attribute: 'SK', type: 'S', roles: ['sk'] },
+    { attribute: 'nickname', type: 'S', optional: true, omit_empty: true },
+    { attribute: 'createdAt', type: 'S', roles: ['created_at'] },
+    { attribute: 'updatedAt', type: 'S', roles: ['updated_at'] },
+    { attribute: 'version', type: 'N', roles: ['version'] },
+  ],
+});
+
+// The half of the contract the read-back round trip cannot see: the same model
+// value written twice, with no read in between, and then updated. A runtime that
+// restamps passes the read-back journey — the caller hands the stored creation
+// time back — and fails this one.
+void test('shared managed-timestamp table: TypeScript same-value column', async () => {
+  const table = loadLifecycleTimestamps();
+
+  const { client, fake } = createStatefulDynamoDBClient();
+  const theorydb = new TheorydbClient(client, {
+    now: scenarioClock(table.stamps),
+  }).register(ManagedTimestampsRepeated);
+
+  const value: Record<string, unknown> = {
+    PK: 'TIMESTAMP#SAME',
+    SK: 'STATE',
+    nickname: 'v0',
+    version: 0,
+  };
+
+  await theorydb.save('ManagedTimestampsRepeated', value);
+  assert.equal(
+    timestampToken(
+      requireOne(fake.items('lifecycle_timestamps_repeated')).createdAt,
+      undefined,
+      table.stamps,
+    ),
+    want(table, 'created_at_after_same_value_second_put'),
+    'the creating write must store the creation time',
+  );
+
+  // Reuse the value: no read, no re-supplied creation time.
+  value.nickname = 'v1';
+  await theorydb.save('ManagedTimestampsRepeated', value);
+  assert.equal(
+    timestampToken(
+      requireOne(fake.items('lifecycle_timestamps_repeated')).createdAt,
+      undefined,
+      table.stamps,
+    ),
+    want(table, 'created_at_after_same_value_second_put'),
+    'writing the same value twice must keep the creation time',
+  );
+  assert.equal(
+    timestampToken(
+      requireOne(fake.items('lifecycle_timestamps_repeated')).updatedAt,
+      undefined,
+      table.stamps,
+    ),
+    want(table, 'updated_at_after_same_value_second_put'),
+    'updatedAt must advance on the second write of the same value',
+  );
+
+  // The update that follows leaves the creation time alone.
+  value.nickname = 'v2';
+  await theorydb.update('ManagedTimestampsRepeated', value, ['nickname']);
+  assert.equal(
+    timestampToken(
+      requireOne(fake.items('lifecycle_timestamps_repeated')).createdAt,
+      undefined,
+      table.stamps,
+    ),
+    want(table, 'created_at_after_same_value_update'),
+    'the update must not touch createdAt',
+  );
+  assert.equal(
+    timestampToken(
+      requireOne(fake.items('lifecycle_timestamps_repeated')).updatedAt,
+      table.stamps.advancing_second,
+      table.stamps,
+    ),
+    want(table, 'updated_at_after_update'),
+    'the update must advance updatedAt',
+  );
+});

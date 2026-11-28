@@ -109,6 +109,33 @@ export function createdAtAttribute(
   return { S: now };
 }
 
+/**
+ * Record the lifecycle values a write stored back into the caller's value.
+ *
+ * `createdAtAttribute` keeps a creation time the value already carries, so the
+ * creation time is written once — but only once the caller holds it. Without
+ * this, a second write of the *same* value carries no creation time and takes
+ * the clock, which is the restamp this role exists to prevent: a retried or
+ * reused object would silently move an item's creation time. Go does the same
+ * thing by writing the stored value back into the model struct.
+ *
+ * Only the managed lifecycle roles are touched, and only from an `S` value the
+ * write actually produced, so a caller-owned column is never changed here.
+ */
+export function applyLifecycleAttributes(
+  model: Model,
+  item: Record<string, unknown>,
+  marshaled: Record<string, AttributeValue>,
+): void {
+  for (const attribute of [model.roles.createdAt, model.roles.updatedAt]) {
+    if (attribute === undefined || attribute === '') continue;
+    const stored = marshaled[attribute];
+    if (stored === undefined || !('S' in stored)) continue;
+    if (stored.S === undefined) continue;
+    item[attribute] = stored.S;
+  }
+}
+
 export function marshalPutItem(
   model: Model,
   item: Record<string, unknown>,

@@ -43,6 +43,7 @@ import type {
 } from './model.js';
 import type { SendOptions } from './send-options.js';
 import {
+  applyLifecycleAttributes,
   isEmptyAttribute,
   marshalKey,
   marshalPutItem,
@@ -424,6 +425,9 @@ export class TheorydbClient<
     } catch (err) {
       throw this.mapError(err);
     }
+
+    // The write landed, so the caller's value holds the creation time it stored.
+    applyLifecycleAttributes(model, item, putItem);
   }
 
   async save(modelName: string, item: Record<string, unknown>): Promise<void> {
@@ -453,6 +457,9 @@ export class TheorydbClient<
     } catch (err) {
       throw this.mapError(err);
     }
+
+    // Reusing this value must keep its creation time; see the helper.
+    applyLifecycleAttributes(model, item, putItem);
   }
 
   async get(
@@ -798,16 +805,24 @@ export class TheorydbClient<
 
     const now = this.now();
     const writeRequests: WriteRequest[] = [];
+    // The caller's value behind each put request, so the creation time this
+    // batch stored can be written back once the request is durable.
+    const putValues = new Map<
+      WriteRequest,
+      { item: Record<string, unknown>; marshaled: Record<string, AttributeValue> }
+    >();
 
     for (const item of req.puts ?? []) {
       const marshaledItem = provider
         ? await marshalPutItemEncrypted(model, item, provider, { now })
         : marshalPutItem(model, item, { now });
-      writeRequests.push({
+      const request: WriteRequest = {
         PutRequest: {
           Item: marshaledItem,
         },
-      });
+      };
+      putValues.set(request, { item, marshaled: marshaledItem });
+      writeRequests.push(request);
     }
 
     for (const key of req.deletes ?? []) {
@@ -835,6 +850,11 @@ export class TheorydbClient<
 
         const next = resp.UnprocessedItems?.[model.tableName] ?? [];
         if (next.length === 0) {
+          // Everything in this chunk is durable: record what it stored.
+          for (const accepted of pending) {
+            const put = putValues.get(accepted);
+            if (put) applyLifecycleAttributes(model, put.item, put.marshaled);
+          }
           pending = [];
           break;
         }
@@ -918,6 +938,13 @@ export class TheorydbClient<
     }
 
     const transactItems: TransactWriteItem[] = [];
+    // The caller's value behind each put action, so the creation time the
+    // committed transaction stored can be written back.
+    const putValues: Array<{
+      model: Model;
+      item: Record<string, unknown>;
+      marshaled: Record<string, AttributeValue>;
+    }> = [];
 
     for (const a of actions) {
       const model = this.requireModel(a.model);
@@ -932,6 +959,7 @@ export class TheorydbClient<
                 now: this.now(),
               })
             : marshalPutItem(model, a.item, { now: this.now() });
+          putValues.push({ model, item: a.item, marshaled: item });
           const put: Put = {
             TableName: model.tableName,
             Item: item,
@@ -1044,6 +1072,11 @@ export class TheorydbClient<
       );
     } catch (err) {
       throw this.mapError(err);
+    }
+
+    // The transaction committed, so each put value holds what it stored.
+    for (const put of putValues) {
+      applyLifecycleAttributes(put.model, put.item, put.marshaled);
     }
   }
 
