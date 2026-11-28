@@ -103,6 +103,26 @@ read performed *after* the condition failed. The read only reports: DynamoDB
 already made the decision atomically inside the conditional write, so the read
 never participates in it.
 
+## A whole-item write replaces the counter
+
+::: warning
+Both primitives change **one attribute of one item**. A `PutItem` replaces the
+**whole item**, so a whole-item write on that same item drops the counter or the
+floor unless the value it writes already carries the current one. Increment 50
+times while an ordinary upsert of the same row writes a copy that predates the
+counter, and the counter is gone.
+
+Keep counters and floors on their own item, or write the rest of that item with
+`UpdateItem` (a model-shaped update with explicit fields) so the attribute the
+primitive owns is never part of a replacement.
+:::
+
+This is DynamoDB's replace semantics, not a TableTheory choice. `PutItem` has
+nothing to merge with, so a read immediately before the put does not close the
+race either: an increment landing between the read and the put is lost by both
+shapes. Only an `UpdateItem` — which merges, and which fails closed under a
+version or condition guard — leaves the counter alone.
+
 ## Contract
 
 The two primitives are pinned across all three runtimes by
