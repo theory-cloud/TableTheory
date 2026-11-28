@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-typescript-deps.sh"
       ],
-      "durationSeconds": 1.1,
+      "durationSeconds": 0.945,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-28T19:02:49Z",
+      "finishedAt": "2026-11-28T21:08:57Z",
       "id": "ts-deps",
-      "inputsDigest": "sha256:f1554393595e7449f08a29830976cffe00e762bdfe3867e17b2bea534d66a6a6",
-      "logDigest": "sha256:2f333a2b4cf747bb43f7bba9b1a783a6fab19b93a0e8e76201ae257c1951e948",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-deps-20261128T190248Z-31905.log",
+      "inputsDigest": "sha256:3da0af50aa6d17a7aa22865be9e41696206d24881630bd05a269ca449ff74715",
+      "logDigest": "sha256:7949f8c2eea68d79a583880a6bbf3e7053db97de48453804338655ace27deecf",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-deps-20261128T210856Z-71506.log",
       "reused": false,
-      "startedAt": "2026-11-28T19:02:48Z"
+      "startedAt": "2026-11-28T21:08:56Z"
     },
     {
       "argv": [
@@ -24,16 +24,16 @@
         "run",
         "check"
       ],
-      "durationSeconds": 10.985,
+      "durationSeconds": 8.762,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-28T19:03:00Z",
+      "finishedAt": "2026-11-28T21:09:05Z",
       "id": "ts-check",
-      "inputsDigest": "sha256:251b411f92050a01f4e810324cbee32850aee151a9b3b8a25bcc9eb8d1dc2534",
-      "logDigest": "sha256:2c05c8e521422764f5e2c4bf35e4b9e28783fbeae9034cc59e1b68ee43d3d83e",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-check-20261128T190249Z-31905.log",
+      "inputsDigest": "sha256:3f0ca0401e8437e514b96cf4a5a63c8af661277dec3f0650f99f42c81ba6b5fb",
+      "logDigest": "sha256:b17cb2b2ade05fde22c696938a8a2e1935d4ff80b2189b77872b8ee12f4f2027",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-check-20261128T210857Z-71506.log",
       "reused": false,
-      "startedAt": "2026-11-28T19:02:49Z"
+      "startedAt": "2026-11-28T21:08:57Z"
     },
     {
       "argv": [
@@ -45,16 +45,16 @@
         "unit",
         "--record-only"
       ],
-      "durationSeconds": 7.084,
+      "durationSeconds": 6.159,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-28T19:03:07Z",
+      "finishedAt": "2026-11-28T21:09:11Z",
       "id": "ts-coverage",
-      "inputsDigest": "sha256:4b9cb1672acc677267a475e5287e945ca548eab83d29976b462ed013d4e10318",
-      "logDigest": "sha256:39ae45ae53e8064ccc8b69da836ce0c9dff5b28b8e9ce9c3cfe0f7616ec9bea3",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-coverage-20261128T190300Z-31905.log",
+      "inputsDigest": "sha256:7bf9f6a0d4e37348795379706a5b70c75b8421619f5ad6e50fa3319ae129976f",
+      "logDigest": "sha256:7af4b0efd14b8e91204bbdee7858d2793f00f5e1c4cd31614ebd4d976bd328ce",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-coverage-20261128T210905Z-71506.log",
       "reused": false,
-      "startedAt": "2026-11-28T19:03:00Z"
+      "startedAt": "2026-11-28T21:09:05Z"
     },
     {
       "argv": [
@@ -64,16 +64,16 @@
         "run",
         "test:integration"
       ],
-      "durationSeconds": 0.46,
+      "durationSeconds": 0.431,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-28T19:03:08Z",
+      "finishedAt": "2026-11-28T21:09:12Z",
       "id": "ts-integration",
-      "inputsDigest": "sha256:9fcdad09839e183da0b50298bdfbf18cce56ba06f74285936d2acd6d8507edae",
+      "inputsDigest": "sha256:99fd86985949cacc36216673e7be988051e6db376f39bfb524b157384e3d348a",
       "logDigest": "sha256:8007fbde3518ee57a5e6944ce1bacc74c65f5a649a18c19ad771c892dd573434",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-integration-20261128T190307Z-31905.log",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-integration-20261128T210911Z-71506.log",
       "reused": false,
-      "startedAt": "2026-11-28T19:03:07Z"
+      "startedAt": "2026-11-28T21:09:11Z"
     },
     {
       "argv": [
@@ -82,16 +82,16 @@
         "--language",
         "ts"
       ],
-      "durationSeconds": 2.584,
+      "durationSeconds": 1.813,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-28T19:03:10Z",
+      "finishedAt": "2026-11-28T21:09:14Z",
       "id": "ts-consumer-install",
-      "inputsDigest": "sha256:e07c768f16db95f66267b289466a35d7ab0195e06d4d27d3f7e25eae4770e82f",
-      "logDigest": "sha256:e6886c4d943a60c7af7fe40b86c8e09ec9f92258e3dc8597c8539e0bd626804c",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-consumer-install-20261128T190308Z-31905.log",
+      "inputsDigest": "sha256:a0e8c75169741ad5e15d540b91b4a00d5f1e7cdec0fac98a6451a7ed13bc2911",
+      "logDigest": "sha256:69156a1fa986a535a692f626c2c32394e1e4882569009865b3dfc0e6f64b0e06",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-consumer-install-20261128T210912Z-71506.log",
       "reused": false,
-      "startedAt": "2026-11-28T19:03:08Z"
+      "startedAt": "2026-11-28T21:09:12Z"
     }
   ],
   "consumed": [],
@@ -113,7 +113,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-11-28T19:03:10Z",
+  "recordedAt": "2026-11-28T21:09:14Z",
   "releaseOnly": {
     "digest": "sha256:b335d53d5cf0d24b9539914ccf68e07adfd9d346f2125b908f35518df3cd63bd",
     "fileCount": 2,
@@ -123,7 +123,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:3d2b67fa346f0097bd0b98c7c74ce6f0f5250e57565ebea8a4e11c89ad449e57",
+    "digest": "sha256:69cb193259eee896b6348c4eb095b2d513c9cf296380bb0ebc4172366b5c9380",
     "fileCount": 131,
     "paths": [
       "ts/",
@@ -137,8 +137,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:773b262c77d0abe1deca799e6a7c24d55c09aa6f6fc12d7b1dd16d76e1f05150",
-    "fileCount": 1323
+    "digest": "sha256:6a0e061fef803d856de79c1263a581fc1ed56d81912e30a4c93f6eecd924ba49",
+    "fileCount": 1326
   },
   "verdict": "PASS"
 }
