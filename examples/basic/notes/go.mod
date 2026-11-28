@@ -1,4 +1,4 @@
-module github.com/theory-cloud/tabletheory/v6/examples/basic/notes
+module github.com/theory-cloud/tabletheory/v7/examples/basic/notes
 
 go 1.27
 
@@ -8,7 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.21
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
 	github.com/google/uuid v1.6.0
-	github.com/theory-cloud/tabletheory/v6 v6.1.1
+	github.com/theory-cloud/tabletheory/v7 v7.0.0
 )
 
 require (
@@ -30,4 +30,4 @@ require (
 	github.com/aws/smithy-go v1.28.9 // indirect
 )
 
-replace github.com/theory-cloud/tabletheory/v6 => ../../..
+replace github.com/theory-cloud/tabletheory/v7 => ../../..

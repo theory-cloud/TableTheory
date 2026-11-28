@@ -93,13 +93,60 @@ export function marshalKey(
   return out;
 }
 
-export function marshalPutItem(
+/**
+ * Render the managed `created_at` attribute for one write.
+ *
+ * The write clock stamps the attribute only when the item does not already
+ * carry a creation time, so a later write never restamps an item it did not
+ * create. A caller that supplies a value keeps it verbatim — that is the
+ * difference between a managed timestamp and a column the runtime rewrites.
+ */
+export function createdAtAttribute(
+  carried: unknown,
+  now: string,
+): AttributeValue {
+  if (typeof carried === 'string' && carried !== '') return { S: carried };
+  return { S: now };
+}
+
+/**
+ * Record the lifecycle values a write stored back into the caller's value.
+ *
+ * `createdAtAttribute` keeps a creation time the value already carries, so the
+ * creation time is written once — but only once the caller holds it. Without
+ * this, a second write of the *same* value carries no creation time and takes
+ * the clock, which is the restamp this role exists to prevent: a retried or
+ * reused object would silently move an item's creation time. Go does the same
+ * thing by writing the stored value back into the model struct.
+ *
+ * Only the managed lifecycle roles are touched, and only from an `S` value the
+ * write actually produced, so a caller-owned column is never changed here.
+ */
+export function applyLifecycleAttributes(
   model: Model,
   item: Record<string, unknown>,
-  opts: { now?: string } = {},
-): Record<string, AttributeValue> {
-  const now = opts.now ?? nowRfc3339Nano();
+  marshaled: Record<string, AttributeValue>,
+): void {
+  for (const attribute of [model.roles.createdAt, model.roles.updatedAt]) {
+    if (attribute === undefined || attribute === '') continue;
+    const stored = marshaled[attribute];
+    if (stored === undefined || !('S' in stored)) continue;
+    if (stored.S === undefined) continue;
+    item[attribute] = stored.S;
+  }
+}
 
+/**
+ * Refuse an item whose attributes the model does not declare.
+ *
+ * A write validates its payload before it issues any request, so a value the
+ * model cannot represent is refused without touching the network — including
+ * without the creation-time read a managed write performs first.
+ */
+export function assertKnownAttributes(
+  model: Model,
+  item: Record<string, unknown>,
+): void {
   const knownAttributes = new Set(
     model.schema.attributes.map((a) => a.attribute),
   );
@@ -111,6 +158,16 @@ export function marshalPutItem(
       );
     }
   }
+}
+
+export function marshalPutItem(
+  model: Model,
+  item: Record<string, unknown>,
+  opts: { now?: string } = {},
+): Record<string, AttributeValue> {
+  const now = opts.now ?? nowRfc3339Nano();
+
+  assertKnownAttributes(model, item);
 
   const out: Record<string, AttributeValue> = {};
 
@@ -121,9 +178,10 @@ export function marshalPutItem(
     const name = attr.attribute;
     if (name === model.roles.pk || name === model.roles.sk) continue;
 
-    // Lifecycle fields.
+    // Lifecycle fields. A creation time the item already carries survives the
+    // write; only the write that is the creation takes the clock.
     if (name === model.roles.createdAt) {
-      out[name] = { S: now };
+      out[name] = createdAtAttribute(item[name], now);
       continue;
     }
     if (name === model.roles.updatedAt) {

@@ -121,7 +121,7 @@ Rules:
 
 - `session.Config.KMSKeyARN` is required for any model with encrypted fields (TableTheory fails closed if it is empty).
 - Encrypted fields cannot be used as `pk`, `sk`, or any GSI/LSI key.
-- Encrypted fields are not queryable/filterable (ciphertext is non-deterministic). Attempts are rejected with `errors.ErrEncryptedFieldNotQueryable` (from `github.com/theory-cloud/tabletheory/v6/pkg/errors`). If you need lookups, index a separate deterministic value (e.g., a hash).
+- Encrypted fields are not queryable/filterable (ciphertext is non-deterministic). Attempts are rejected with `errors.ErrEncryptedFieldNotQueryable` (from `github.com/theory-cloud/tabletheory/v7/pkg/errors`). If you need lookups, index a separate deterministic value (e.g., a hash).
 
 ```go
 type Customer struct {
@@ -189,6 +189,12 @@ These tags are treated specially by TableTheory:
 - `updated_at`
 - `version` (optimistic concurrency)
 - `ttl` (expiration)
+
+`created_at` and `updated_at` are **opt-in**: the runtime manages a timestamp
+only when the field carries the tag. A `time.Time` field that merely happens to
+be named `CreatedAt` or `UpdatedAt` is an ordinary attribute — the runtime stores
+whatever the model holds and never invents a value for it. Managed `created_at`
+is written once, by the write that creates the item; a later write preserves it.
 
 ```go
 type Record struct {

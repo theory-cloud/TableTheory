@@ -18,9 +18,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
-	pkgTypes "github.com/theory-cloud/tabletheory/v6/pkg/types"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	pkgTypes "github.com/theory-cloud/tabletheory/v7/pkg/types"
 )
 
 var (
@@ -88,8 +88,9 @@ type LambdaDB struct {
 // *LambdaDB result shadows the promoted interface method and silently drops
 // *LambdaDB out of core.ExtendedDB.
 var (
-	_ core.DB         = (*LambdaDB)(nil)
-	_ core.ExtendedDB = (*LambdaDB)(nil)
+	_ core.DB            = (*LambdaDB)(nil)
+	_ core.ExtendedDB    = (*LambdaDB)(nil)
+	_ core.AtomicCounter = (*LambdaDB)(nil)
 )
 
 const defaultLambdaDBTimeoutBuffer = time.Second
@@ -324,6 +325,51 @@ func (ldb *LambdaDB) withDB(db *DB) *LambdaDB {
 		lambdaMemoryMB: ldb.lambdaMemoryMB,
 		xrayEnabled:    ldb.xrayEnabled,
 	}
+}
+
+// Increment atomically adds by to attribute on the item identified by model's
+// primary key and returns the value the write produced.
+//
+// It forwards to the contained core.DB, so the Lambda handles — LambdaInit,
+// NewLambdaOptimized, and any handle WithLambdaTimeout derives — serve
+// core.AtomicCounter exactly like the DB they wrap. LambdaDB embeds
+// core.ExtendedDB, so without this declaration the promoted method set stops at
+// the embedded interface and a `handle.(core.AtomicCounter)` assertion against
+// the handle a Lambda function actually holds fails before any request is built.
+func (ldb *LambdaDB) Increment(ctx context.Context, model any, attribute string, by int64) (int64, error) {
+	counter, err := ldb.atomicCounter()
+	if err != nil {
+		return 0, err
+	}
+	return counter.Increment(ctx, model, attribute, by)
+}
+
+// Advance moves attribute to value only when that moves it forward, and reports
+// whether this call moved it. It forwards to the contained core.DB for the same
+// reason Increment does.
+func (ldb *LambdaDB) Advance(ctx context.Context, model any, attribute string, value int64) (core.AdvanceResult, error) {
+	counter, err := ldb.atomicCounter()
+	if err != nil {
+		return core.AdvanceResult{}, err
+	}
+	return counter.Advance(ctx, model, attribute, value)
+}
+
+// atomicCounter resolves the handle the primitives run against. The embedded
+// DB is the same instance the promoted DB methods already use, so the counters
+// address the table, client and endpoint every other operation on this handle
+// addresses.
+func (ldb *LambdaDB) atomicCounter() (core.AtomicCounter, error) {
+	if ldb == nil {
+		return nil, fmt.Errorf("lambda DB is not initialized")
+	}
+	if counter, ok := ldb.ExtendedDB.(core.AtomicCounter); ok && counter != nil {
+		return counter, nil
+	}
+	if ldb.db != nil {
+		return ldb.db, nil
+	}
+	return nil, fmt.Errorf("lambda DB is not initialized")
 }
 
 // OptimizeForMemory adjusts internal buffers based on available Lambda memory

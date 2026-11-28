@@ -1391,6 +1391,25 @@ def run_go_release_state(harness: Harness) -> str:
     return _expect_release_state(result.stdout, "examples/release-state")
 
 
+def run_go_atomic_primitives(harness: Harness) -> str:
+    result = harness.run(["go", "run", "./examples/atomic-primitives"])
+    expect_output(
+        result.stdout,
+        [
+            "timestamps: created_at_kept=true updated_at_advanced=true owned_at_kept=true",
+            "increment: sequence=[1 2 3]",
+            "advance: first=true backward_no_advance=true held=1767225600",
+            (
+                "OK: TableTheory opt-in timestamps, atomic increment and "
+                + "monotonic advance against DynamoDB Local"
+            ),
+        ],
+        "examples/atomic-primitives",
+    )
+    reject_output(result.stdout, ["FAIL", "panic"], "examples/atomic-primitives")
+    return "real PutItem/UpdateItem round trips: opt-in timestamps, atomic increment, monotonic advance"
+
+
 def run_ts_release_state(harness: Harness) -> str:
     tsx = ROOT / "ts" / "node_modules" / ".bin" / "tsx"
     result = harness.run([str(tsx), "ts/examples/release-state.ts"])
@@ -3618,6 +3637,7 @@ RUNNERS: dict[str, Callable[[Harness], str]] = {
     "go-typed-go": run_go_typed,
     "go-loose-examples": run_go_loose_examples,
     "go-release-state": run_go_release_state,
+    "go-atomic-primitives": run_go_atomic_primitives,
     "ts-release-state": run_ts_release_state,
     "py-release-state": run_py_release_state,
     "py-gsi-query": run_py_gsi_query,

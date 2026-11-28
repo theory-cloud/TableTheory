@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/errors"
-	"github.com/theory-cloud/tabletheory/v6/pkg/naming"
+	"github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/naming"
 )
 
 const (
@@ -531,6 +531,7 @@ func applySpecialFields(metadata *Metadata, fieldMeta *FieldMetadata) {
 	if fieldMeta.IsUpdatedAt {
 		metadata.UpdatedAtField = fieldMeta
 	}
+	warnImplicitLifecycleName(metadata, fieldMeta)
 }
 
 func applyFieldIndexes(metadata *Metadata, fieldMeta *FieldMetadata, indexMap map[string]*IndexSchema) error {
@@ -598,8 +599,6 @@ func parseFieldMetadata(field reflect.StructField, indexPath []int, convention n
 		IndexInfo: make(map[string]IndexRole),
 	}
 
-	applyImplicitTimestampTags(meta, field)
-
 	tag := field.Tag.Get("theorydb")
 	if tag == "" {
 		return meta, nil
@@ -627,16 +626,45 @@ func parseFieldMetadata(field reflect.StructField, indexPath []int, convention n
 	return meta, nil
 }
 
-func applyImplicitTimestampTags(meta *FieldMetadata, field reflect.StructField) {
-	if !isTimeField(field.Type) {
+// lifecycleNameNoLongerManages reports whether a field only looks like a
+// managed lifecycle timestamp: a time.Time field whose name matches the old
+// inference rule but which carries no explicit `created_at`/`updated_at` tag.
+//
+// Inference from the field name was removed because it silently rewrote
+// consumer data. A model that genuinely wants managed timestamps opts in with
+// the tag; a model that owns a column called CreatedAt keeps it.
+func lifecycleNameNoLongerManages(fieldMeta *FieldMetadata) string {
+	if fieldMeta == nil || fieldMeta.IsCreatedAt || fieldMeta.IsUpdatedAt {
+		return ""
+	}
+	if !isTimeField(fieldMeta.Type) {
+		return ""
+	}
+	switch {
+	case strings.EqualFold(fieldMeta.Name, "CreatedAt"):
+		return "created_at"
+	case strings.EqualFold(fieldMeta.Name, "UpdatedAt"):
+		return "updated_at"
+	default:
+		return ""
+	}
+}
+
+// warnImplicitLifecycleName records, for every model that relied on name-based
+// inference, the exact tag that restores the removed behavior on
+// metadata.Warnings. The warning is the migration signal: nothing about the
+// field's persistence changes silently, because the model can read why.
+func warnImplicitLifecycleName(metadata *Metadata, fieldMeta *FieldMetadata) {
+	role := lifecycleNameNoLongerManages(fieldMeta)
+	if role == "" {
 		return
 	}
-	if strings.EqualFold(field.Name, "CreatedAt") {
-		meta.IsCreatedAt = true
-	}
-	if strings.EqualFold(field.Name, "UpdatedAt") {
-		meta.IsUpdatedAt = true
-	}
+	metadata.addWarning(fmt.Sprintf(
+		"field %s is no longer an implicitly managed %s timestamp; add theorydb:%q (or rename the field) to opt in",
+		fieldMeta.Name,
+		role,
+		role,
+	))
 }
 
 func isTimeField(fieldType reflect.Type) bool {

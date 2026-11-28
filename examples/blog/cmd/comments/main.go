@@ -5,7 +5,7 @@ import (
 
 	"github.com/aws/aws-lambda-go/lambda"
 
-	"github.com/theory-cloud/tabletheory/v6/examples/blog/handlers"
+	"github.com/theory-cloud/tabletheory/v7/examples/blog/handlers"
 )
 
 func main() {

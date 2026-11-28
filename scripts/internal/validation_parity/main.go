@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/expr"
-	"github.com/theory-cloud/tabletheory/v6/pkg/validation"
+	"github.com/theory-cloud/tabletheory/v7/internal/expr"
+	"github.com/theory-cloud/tabletheory/v7/pkg/validation"
 )
 
 func main() {

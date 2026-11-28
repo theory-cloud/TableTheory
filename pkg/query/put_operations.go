@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 )
 
 // Create creates a new item and fails if its partition key already exists.
@@ -18,6 +18,13 @@ func (q *Query) Create() error {
 	item, err := q.marshalItem(q.model)
 	if err != nil {
 		return fmt.Errorf("failed to marshal item: %w", err)
+	}
+
+	// A write that carries no creation time asks the item for the one it
+	// stores, so the creation time is set once even when the value being
+	// written did not come from this runtime.
+	if resolveErr := q.resolveStoredCreatedAt(q.model, item); resolveErr != nil {
+		return resolveErr
 	}
 
 	// Build PutItem request
@@ -53,7 +60,7 @@ func (q *Query) Create() error {
 			}
 			return err
 		}
-		q.updateTimestampsInModel()
+		q.applyTimestampsFromItem(item)
 		return nil
 	}
 
@@ -77,6 +84,12 @@ func (q *Query) CreateOrUpdate() error {
 		return fmt.Errorf("failed to marshal item: %w", err)
 	}
 
+	// The same resolution as Create: the write, not the value, decides whether
+	// this put is the item's creation.
+	if resolveErr := q.resolveStoredCreatedAt(q.model, item); resolveErr != nil {
+		return resolveErr
+	}
+
 	// Compile the query for PutItem (without condition expression)
 	compiled := &core.CompiledQuery{
 		Operation: "PutItem",
@@ -88,7 +101,7 @@ func (q *Query) CreateOrUpdate() error {
 		if err := putExecutor.ExecutePutItem(compiled, item); err != nil {
 			return err
 		}
-		q.updateTimestampsInModel()
+		q.applyTimestampsFromItem(item)
 		return nil
 	}
 

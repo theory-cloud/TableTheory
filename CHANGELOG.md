@@ -51,8 +51,44 @@
   Python never had a counterpart. Semver decision: this removed-API change is release-major material and must not ship
   as a patch/minor.
 
+### Breaking Changes (v7)
+
+* **go:** managed lifecycle timestamps are now explicit opt-in. The Go runtime no longer infers `created_at` /
+  `updated_at` from a field *name*: a `time.Time` field called `CreatedAt` or `UpdatedAt` is an ordinary attribute
+  unless it carries `theorydb:"created_at"` / `theorydb:"updated_at"`. Previously every such field was stamped with the
+  write clock on every create/save, silently rewriting columns the application owned — which is why downstream products
+  renamed `CreatedAt` to `RowCreatedAt` to keep their data. Models that want managed timestamps add the tag; models that
+  own the column change nothing and may drop the rename. TypeScript (`roles: ['created_at']`) and Python
+  (`roles=[Role.CREATED_AT]`) never inferred from a name, so nothing changes there. Model registration now reports the
+  exact field and the tag that restores the old behaviour on `Metadata.Warnings`. See `docs/migration/v7.md`.
+  Semver decision: this is release-major material and must not ship as a patch/minor.
+
 ### Behavior Changes
 
+* **all runtimes:** managed `created_at` is written once *per item*, on every write path. The rule belongs to the
+  write, not to the value the caller holds: a write of an item that already stores a creation time keeps the stored
+  value for the original model, a modified copy, a reload, a rebuild from a literal, and a value that carries no
+  creation time at all. `put`, `create`/`save`, batch create, batch write and the transactional put all resolve the
+  stored creation time before they write (one small consistent read, projected to that attribute), so a repeated put,
+  a retried batch flush and a retried transaction no longer move an item's creation time; `updated_at` still advances
+  on every write. The resolved value is also recorded back into the caller's model where the runtime can mutate it (Go
+  structs, TypeScript objects). A managed write whose stored creation time cannot be read fails rather than inventing
+  one. See `docs/features/lifecycle-timestamps.md`.
+* **py:** `Table.put` and `Table.save` now return the model that carries what the write stored, so a frozen dataclass —
+  which the runtime must never mutate — has a way to hold the managed `created_at`/`updated_at` values. The return value
+  is additive: existing code that ignores it keeps working, and passing a value that carries no creation time is still
+  safe because the write resolves the stored one. This replaces the internal record that keyed managed values by
+  identity/equality, which silently lost unhashable frozen models (a dataclass with a dict field) and treated a
+  `dataclasses.replace` copy as a different value. See `docs/features/lifecycle-timestamps.md`.
+* **go:** the transactional put (`Transact().Put` / `Transact().Create` / `DB.TransactWrite`) now stamps the managed
+  lifecycle attributes, matching TypeScript and Python. Previously that path wrote the model's zero timestamps, so a
+  transactional put of an opted-in model stored `0001-01-01T00:00:00Z` as both `created_at` and `updated_at` — moving an
+  item's creation time to zero, and zeroing its update time. It now sets the creation time once (kept from the value the
+  model carries, otherwise resolved from the item) and advances `updated_at`. The delete/update/condition-check shapes,
+  and the type representation of the transactional writer (nil collections), are unchanged. The item preflight
+  (`MarshalItemForWriterPath`) follows: the transactional path now needs the writer's clock for a lifecycle model, and an
+  exact-equality claim between the two writer paths is a fixed-clock claim for every runtime. See
+  `docs/features/lifecycle-timestamps.md` and `contract-tests/serialization/lifecycle-clocks.yml`.
 * **ts, py:** `ensureTable` / `ensure_table` no longer enables TTL on a table that already exists. This matches Go's
   `DB.EnsureTable`, which is the reference: an existing table is left exactly as it is, with no `UpdateTimeToLive` or
   `DescribeTimeToLive` call. New tables are still created with TTL, and `createTable` / `create_table` still converges
@@ -66,6 +102,20 @@
 
 ### Features
 
+* add the two single-item atomic primitives in Go, TypeScript and Python, so a product never hand-writes them again:
+  `increment(key, attribute, by)` returns the value the write produced from one `UpdateItem` with `ADD` and
+  `ReturnValues UPDATED_NEW` (no read-modify-write; an absent attribute is a counter at zero), and
+  `advance(key, attribute, value)` moves an attribute only forward through a conditional `SET` guarded by
+  `attribute_not_exists(x) OR x < value`, reporting `Advanced=false` instead of failing when a concurrent writer already
+  moved it further. Both validate the attribute against the model and refuse keys, the version lock, managed lifecycle
+  timestamps, the TTL attribute, encrypted fields and non-numeric attributes. Go: `tabletheory.Increment` /
+  `tabletheory.Advance` over the additive `core.AtomicCounter` extension interface; TypeScript:
+  `TheorydbClient.increment` / `.advance` and the same on `db.model(...)`; Python: `Table.increment` / `Table.advance`
+  returning `AdvanceResult`. See `docs/features/atomic-primitives.md` and `examples/atomic-primitives`.
+* **contract:** pin the managed-timestamp rules and the atomic primitives in two new shared cross-runtime conformance
+  tables (`contract-tests/serialization/lifecycle-timestamps.yml` and `atomic-primitives.yml`), asserted for Go,
+  TypeScript and Python in the always-on cross-runtime gate and integrity-pinned by
+  `scripts/verify-cross-runtime-fixtures.py`.
 * **go:** add `NewWithClient` and a state-backed `pkg/testing/fakedb` consumer test fake
 * **contract:** validate the Go state-backed fake against the P0 contract corpus
 * **ts:** add a stateful DynamoDB `send()` fake to the public testkit
@@ -82,6 +132,10 @@
 
 ### Bug Fixes
 
+* **all runtimes:** a managed `created_at` is no longer restamped by every put, and a Go field named `CreatedAt` /
+  `UpdatedAt` without the timestamp tag is no longer overwritten by the runtime
+* **go:** record the exact lifecycle values a write stored back into the model, instead of a second clock sample taken
+  after the write, so a reused model reproduces the stored `created_at` byte-for-byte
 * **go:** refuse data-copying `AutoMigrateWithOptions` migrations that would write plaintext into a target
   `theorydb:"encrypted"` field, before any table is created or any row is copied, and encrypt plaintext through the
   configured session KMS key when one is present

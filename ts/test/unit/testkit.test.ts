@@ -101,6 +101,9 @@ void test('createMockDynamoDBClient matches handlers by command name', async () 
 void test('client now() injection drives createdAt/updatedAt + update :now', async () => {
   const mock = createMockDynamoDBClient();
 
+  // A managed write resolves the creation time it must keep before it writes;
+  // this mock answers as an item that does not exist yet.
+  mock.when(GetItemCommand, async () => ({ $metadata: {} }));
   mock.when(PutItemCommand, async () => ({ $metadata: {} }));
   mock.when(UpdateItemCommand, async () => ({ $metadata: {} }));
 
@@ -127,7 +130,7 @@ void test('client now() injection drives createdAt/updatedAt + update :now', asy
   }).register(model);
 
   await client.create('T', { PK: 'A', SK: 'B', name: 'v0' });
-  const putCall = mock.calls[0];
+  const putCall = mock.calls.find((cmd) => cmd instanceof PutItemCommand);
   assertInstanceOf(putCall, PutItemCommand);
 
   const putInput = putCall.input;
@@ -143,7 +146,7 @@ void test('client now() injection drives createdAt/updatedAt + update :now', asy
   await client.update('T', { PK: 'A', SK: 'B', name: 'v1', version: 0 }, [
     'name',
   ]);
-  const updateCall = mock.calls[1];
+  const updateCall = mock.calls.find((cmd) => cmd instanceof UpdateItemCommand);
   assertInstanceOf(updateCall, UpdateItemCommand);
 
   const updInput = updateCall.input;

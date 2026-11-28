@@ -10,8 +10,8 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/examples/blog/models"
-	"github.com/theory-cloud/tabletheory/v6/examples/blog/services"
+	"github.com/theory-cloud/tabletheory/v7/examples/blog/models"
+	"github.com/theory-cloud/tabletheory/v7/examples/blog/services"
 )
 
 func authorizerContext(authorID, role string) map[string]any {
