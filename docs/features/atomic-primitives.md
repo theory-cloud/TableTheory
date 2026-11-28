@@ -18,6 +18,12 @@ optimistic-lock `version`, a managed `created_at`/`updated_at`, the `ttl`
 attribute and any encrypted field are rejected before a request is built, and so
 is a non-numeric attribute.
 
+In Go both helpers take any `core.DB`, so every standard handle serves them: the
+`*tabletheory.DB` returned by `New`, and the `*tabletheory.LambdaDB` handles
+returned by `LambdaInit`, `NewLambdaOptimized` and `WithLambdaTimeout`. The
+counters run on the same client, table and endpoint as every other operation on
+that handle.
+
 ## increment
 
 Adds `by` and returns the value the write produced. An absent attribute is a
