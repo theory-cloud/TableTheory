@@ -1222,10 +1222,12 @@ class Table[T]:
         now: str | None = None
         for field_name, attr_def in self._model.attributes.items():
             value = getattr(item, field_name)
-            if "created_at" in attr_def.roles or "updated_at" in attr_def.roles:
-                if now is None:
-                    now = self._now()
-                value = now
+            is_created_at = "created_at" in attr_def.roles
+            if is_created_at or "updated_at" in attr_def.roles:
+                # A creation time the item already carries survives the write.
+                if not is_created_at or _is_empty(value):
+                    now = self._now() if now is None else now
+                    value = now
             elif "version" in attr_def.roles and _is_empty(value):
                 value = 0
             if attr_def.omitempty and _is_empty(value):

@@ -93,6 +93,22 @@ export function marshalKey(
   return out;
 }
 
+/**
+ * Render the managed `created_at` attribute for one write.
+ *
+ * The write clock stamps the attribute only when the item does not already
+ * carry a creation time, so a later write never restamps an item it did not
+ * create. A caller that supplies a value keeps it verbatim — that is the
+ * difference between a managed timestamp and a column the runtime rewrites.
+ */
+export function createdAtAttribute(
+  carried: unknown,
+  now: string,
+): AttributeValue {
+  if (typeof carried === 'string' && carried !== '') return { S: carried };
+  return { S: now };
+}
+
 export function marshalPutItem(
   model: Model,
   item: Record<string, unknown>,
@@ -121,9 +137,10 @@ export function marshalPutItem(
     const name = attr.attribute;
     if (name === model.roles.pk || name === model.roles.sk) continue;
 
-    // Lifecycle fields.
+    // Lifecycle fields. A creation time the item already carries survives the
+    // write; only the write that is the creation takes the clock.
     if (name === model.roles.createdAt) {
-      out[name] = { S: now };
+      out[name] = createdAtAttribute(item[name], now);
       continue;
     }
     if (name === model.roles.updatedAt) {

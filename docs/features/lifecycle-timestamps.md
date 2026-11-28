@@ -9,10 +9,21 @@ description: created_at and updated_at roles for lifecycle attributes across Go,
 identify the creation and last-update attributes in the model contract. Go,
 TypeScript, and Python populate these fields in their shared P0 write paths:
 
+- **opt-in only.** A field is managed when it carries the role — Go
+  `theorydb:"created_at"`, TypeScript `roles: ['created_at']`, Python
+  `roles=["created_at"]`. Nothing is inferred from a field or attribute name, so
+  a column that is *called* `CreatedAt` but was never opted in belongs to your
+  model and is stored exactly as you set it;
 - create/save writes populate `created_at` and `updated_at` with the same write
   timestamp;
+- **`created_at` is written once.** A write that carries a creation time keeps
+  it, so a read-modify-write round trip or a reused model never restamps the
+  item it did not create;
 - update writes preserve `created_at` and advance `updated_at`;
 - a failed conditional update does not advance `updated_at`.
+
+Removing name-based inference in Go was a breaking change with a migration note;
+see [the v7 migration guide](../migration/v7.md).
 
 The update rule includes model-shaped explicit-field transaction updates: Go
 `TransactionBuilder.Update`, TypeScript `item` + `fields` transaction actions,
@@ -103,11 +114,32 @@ high-level guarded update shape.
 
 `updated_at` does **not** influence the TTL attribute. TTL is computed from the field with the `ttl` role, independent of when the item was last touched. If you want "extend TTL on every write," update the TTL field explicitly in your write path.
 
+## Writing an item that already exists
+
+A DynamoDB `PutItem` replaces the whole item, so a write cannot observe the
+creation time it is about to overwrite. The runtime therefore stamps
+`created_at` from the clock only when the model being written carries no
+creation time, and records what it wrote back into the model. That makes the
+common shapes write-once:
+
+- write a fresh model, read it back, modify it, write it again — the creation
+  time survives;
+- reuse the same model value across writes — the creation time survives;
+- use the conditional create (`Create()` / `ifNotExists`), which fails when the
+  item already exists, when write-once must be guaranteed rather than observed.
+
+Constructing a *new* model with an empty `created_at` and putting it over an
+existing item **is** a creation as far as the runtime can tell. Read the item
+first when you mean to update it.
+
 ## Anti-patterns
 
 - **Don't set `created_at` or `updated_at` manually in high-level create/update paths.** The runtime owns
   lifecycle fields on those paths; caller-supplied lifecycle timestamp fields are rejected on update rather
   than written through.
+- **Don't rename a column to dodge the runtime.** A field named `CreatedAt` is not
+  managed unless you tag it; renaming to `RowCreatedAt` was only ever necessary
+  while inference existed.
 - **Don't rely on `created_at` for tie-breaking equal-version writes.** Use the version role; that's what it's for.
 
 ## Related

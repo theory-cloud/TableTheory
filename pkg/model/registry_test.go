@@ -275,6 +275,10 @@ func TestRegisterInvalidModel(t *testing.T) {
 	assert.Contains(t, err.Error(), "missing primary key")
 }
 
+// TestRegisterImplicitTimestampModel pins the retirement of name-based
+// lifecycle inference: a time-valued field whose *name* matches the retired rule
+// is an ordinary attribute, and registration says so instead of silently
+// rewriting the column on every write.
 func TestRegisterImplicitTimestampModel(t *testing.T) {
 	registry := model.NewRegistry()
 
@@ -284,13 +288,38 @@ func TestRegisterImplicitTimestampModel(t *testing.T) {
 	metadata, err := registry.GetMetadata(&ImplicitTimestampModel{})
 	require.NoError(t, err)
 
-	require.NotNil(t, metadata.CreatedAtField)
-	assert.Equal(t, "CreatedAt", metadata.CreatedAtField.Name)
-	assert.True(t, metadata.CreatedAtField.IsCreatedAt)
+	assert.Nil(t, metadata.CreatedAtField, "CreatedAt must not be implicitly managed")
+	assert.Nil(t, metadata.UpdatedAtField, "UpdatedAt must not be implicitly managed")
+	assert.False(t, metadata.Fields["CreatedAt"].IsCreatedAt)
+	assert.False(t, metadata.Fields["UpdatedAt"].IsUpdatedAt)
 
+	// The warning is the migration signal: it names the field and the exact tag
+	// that restores the removed behavior.
+	require.Len(t, metadata.Warnings, 2)
+	assert.Contains(t, metadata.Warnings[0], "field CreatedAt")
+	assert.Contains(t, metadata.Warnings[0], `theorydb:"created_at"`)
+	assert.Contains(t, metadata.Warnings[1], "field UpdatedAt")
+	assert.Contains(t, metadata.Warnings[1], `theorydb:"updated_at"`)
+}
+
+// TestRegisterExplicitTimestampModel pins the opt-in path: the tag is the only
+// way in, and an opted-in pair is managed with no warning.
+func TestRegisterExplicitTimestampModel(t *testing.T) {
+	type ExplicitTimestampModel struct {
+		CreatedAt time.Time `theorydb:"created_at"`
+		UpdatedAt time.Time `theorydb:"updated_at"`
+		ID        string    `theorydb:"pk"`
+	}
+
+	registry := model.NewRegistry()
+	require.NoError(t, registry.Register(&ExplicitTimestampModel{}))
+
+	metadata, err := registry.GetMetadata(&ExplicitTimestampModel{})
+	require.NoError(t, err)
+
+	require.NotNil(t, metadata.CreatedAtField)
 	require.NotNil(t, metadata.UpdatedAtField)
-	assert.Equal(t, "UpdatedAt", metadata.UpdatedAtField.Name)
-	assert.True(t, metadata.UpdatedAtField.IsUpdatedAt)
+	assert.Empty(t, metadata.Warnings)
 }
 
 func TestRegisterDuplicatePrimaryKey(t *testing.T) {

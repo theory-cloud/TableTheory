@@ -144,8 +144,13 @@ func (m *SafeMarshaler) marshalSafeStructFields(
 	for i := range fields {
 		fm := &fields[i]
 
-		if fm.isCreatedAt || fm.isUpdatedAt {
+		if fm.isUpdatedAt {
 			result[fm.dbName] = &types.AttributeValueMemberS{Value: nowStr}
+			continue
+		}
+
+		if fm.isCreatedAt {
+			result[fm.dbName] = createdTimestampValue(v.FieldByIndex(fm.fieldIndex), nowStr)
 			continue
 		}
 

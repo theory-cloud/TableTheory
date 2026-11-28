@@ -177,8 +177,14 @@ func nowTimestampIfNeeded(fields []fieldMarshaler, now func() time.Time) string 
 
 func (m *Marshaler) marshalStructFields(ptr unsafe.Pointer, fields []fieldMarshaler, result map[string]types.AttributeValue, nowStr string) error {
 	for _, fm := range fields {
-		if fm.isCreatedAt || fm.isUpdatedAt {
+		if fm.isUpdatedAt {
 			result[fm.dbName] = &types.AttributeValueMemberS{Value: nowStr}
+			continue
+		}
+
+		if fm.isCreatedAt {
+			createdAtValue := reflect.NewAt(fm.typ, unsafe.Add(ptr, fm.offset)).Elem() // #nosec G103 -- performance-critical marshaling uses verified field offsets
+			result[fm.dbName] = createdTimestampValue(createdAtValue, nowStr)
 			continue
 		}
 

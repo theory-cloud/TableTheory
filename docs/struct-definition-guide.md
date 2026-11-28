@@ -190,6 +190,12 @@ These tags are treated specially by TableTheory:
 - `version` (optimistic concurrency)
 - `ttl` (expiration)
 
+`created_at` and `updated_at` are **opt-in**: the runtime manages a timestamp
+only when the field carries the tag. A `time.Time` field that merely happens to
+be named `CreatedAt` or `UpdatedAt` is an ordinary attribute — the runtime stores
+whatever the model holds and never invents a value for it. Managed `created_at`
+is written once, by the write that creates the item; a later write preserves it.
+
 ```go
 type Record struct {
 	ID string `theorydb:"pk" json:"id"`

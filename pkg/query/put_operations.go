@@ -53,7 +53,7 @@ func (q *Query) Create() error {
 			}
 			return err
 		}
-		q.updateTimestampsInModel()
+		q.applyTimestampsFromItem(item)
 		return nil
 	}
 
@@ -88,7 +88,7 @@ func (q *Query) CreateOrUpdate() error {
 		if err := putExecutor.ExecutePutItem(compiled, item); err != nil {
 			return err
 		}
-		q.updateTimestampsInModel()
+		q.applyTimestampsFromItem(item)
 		return nil
 	}
 
