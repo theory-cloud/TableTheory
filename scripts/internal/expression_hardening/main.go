@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/expr"
+	"github.com/theory-cloud/tabletheory/v7/internal/expr"
 )
 
 func main() {

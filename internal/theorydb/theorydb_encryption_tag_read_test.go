@@ -13,9 +13,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/encryption"
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/internal/encryption"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
 
 type fakeKMS struct {

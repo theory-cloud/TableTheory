@@ -31,9 +31,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/scripts/local/internal/streams"
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/scripts/local/internal/streams"
 )
 
 const (

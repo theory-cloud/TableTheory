@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	tabletheory "github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
-	"github.com/theory-cloud/tabletheory/v6/pkg/testing/fakedb"
+	tabletheory "github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/pkg/testing/fakedb"
 )
 
 // lifecycleClocksPath is the shared lifecycle-clock table the Go, TypeScript

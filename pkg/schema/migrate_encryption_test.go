@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/encryption"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/internal/encryption"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
 
 type migrateEncryptionPlainSource struct {

@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 )
 
 // v6LambdaPayment is a minimal model for the LambdaDB interface test.

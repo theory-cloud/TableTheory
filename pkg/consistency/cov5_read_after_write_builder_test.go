@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	queryPkg "github.com/theory-cloud/tabletheory/v6/pkg/query"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	queryPkg "github.com/theory-cloud/tabletheory/v7/pkg/query"
 )
 
 type cov5ConsistencyMetadata struct{}

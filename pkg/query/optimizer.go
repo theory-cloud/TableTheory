@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/numutil"
+	"github.com/theory-cloud/tabletheory/v7/internal/numutil"
 )
 
 // QueryOptimizer provides query optimization capabilities

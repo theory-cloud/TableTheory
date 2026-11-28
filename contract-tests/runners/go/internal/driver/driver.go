@@ -25,13 +25,13 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	kmsTypes "github.com/aws/aws-sdk-go-v2/service/kms/types"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
-	"github.com/theory-cloud/tabletheory/v6/pkg/releasestate"
-	"github.com/theory-cloud/tabletheory/v6/pkg/schema"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
-	"github.com/theory-cloud/tabletheory/v6/pkg/testing/fakedb"
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/releasestate"
+	"github.com/theory-cloud/tabletheory/v7/pkg/schema"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/pkg/testing/fakedb"
 )
 
 type ErrorCode string

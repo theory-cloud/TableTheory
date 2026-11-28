@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 )
 
 func validDeployAuthorityItem() map[string]any {

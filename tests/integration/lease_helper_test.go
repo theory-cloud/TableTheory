@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/lease"
+	"github.com/theory-cloud/tabletheory/v7/pkg/lease"
 )
 
 var leaseContractTableName string

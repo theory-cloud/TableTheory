@@ -14,12 +14,12 @@ import (
 
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/rs/cors"
-	"github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/examples/multi-tenant/auth"
-	"github.com/theory-cloud/tabletheory/v6/examples/multi-tenant/handlers"
-	"github.com/theory-cloud/tabletheory/v6/examples/multi-tenant/models"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/handlers"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
 
 func main() {

@@ -18,7 +18,7 @@ make verify-api-reference
 
 ## Go packages
 
-### `github.com/theory-cloud/tabletheory/v6`
+### `github.com/theory-cloud/tabletheory/v7`
 
 ```go
 var WithBackupTable = schema.WithBackupTable ...
@@ -67,7 +67,7 @@ type MultiAccountDB = internaltheorydb.MultiAccountDB
 type TypedExtendedDB = core.TypedExtendedDB
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/core`
+### `github.com/theory-cloud/tabletheory/v7/pkg/core`
 
 ```go
 type AdvanceResult struct{ ... }
@@ -114,7 +114,7 @@ type UpdateResult struct{ ... }
 type WritePolicyProvider interface{ ... }
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/model`
+### `github.com/theory-cloud/tabletheory/v7/pkg/model`
 
 ```go
 type FieldMetadata struct{ ... }
@@ -132,7 +132,7 @@ type WritePolicyMode string
     const WritePolicyModeMutable WritePolicyMode = "mutable" ...
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/query`
+### `github.com/theory-cloud/tabletheory/v7/pkg/query`
 
 ```go
 func Between(lo, hi any) []any
@@ -190,7 +190,7 @@ type UpdateItemExecutor interface{ ... }
 type UpdateItemWithResultExecutor interface{ ... }
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/session`
+### `github.com/theory-cloud/tabletheory/v7/pkg/session`
 
 ```go
 type Config struct{ ... }
@@ -202,7 +202,7 @@ type Session struct{ ... }
     func NewSessionWithClient(cfg *Config, client DynamoDBAPI) (*Session, error)
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/types`
+### `github.com/theory-cloud/tabletheory/v7/pkg/types`
 
 ```go
 type Converter struct{ ... }
@@ -210,7 +210,7 @@ type Converter struct{ ... }
 type CustomConverter interface{ ... }
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/marshal`
+### `github.com/theory-cloud/tabletheory/v7/pkg/marshal`
 
 ```go
 func MarshalItemForWriterPath(model any, metadata *model.Metadata, path ItemWriterPath) (map[string]types.AttributeValue, error)
@@ -240,7 +240,7 @@ type SecurityStats struct{ ... }
     func GetSecurityStats() SecurityStats
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/transaction`
+### `github.com/theory-cloud/tabletheory/v7/pkg/transaction`
 
 ```go
 func TransactGet(ctx context.Context, sess *session.Session, registry *model.Registry, ...) ([]core.TransactGetResult, error)
@@ -250,7 +250,7 @@ type Transaction struct{ ... }
     func NewTransaction(session *session.Session, registry *model.Registry, ...) *Transaction
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/errors`
+### `github.com/theory-cloud/tabletheory/v7/pkg/errors`
 
 ```go
 var ErrItemNotFound = errors.New("item not found") ...
@@ -265,7 +265,7 @@ type TheorydbError struct{ ... }
 type TransactionError struct{ ... }
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/mocks`
+### `github.com/theory-cloud/tabletheory/v7/pkg/mocks`
 
 ```go
 func NewMockCreateTableOutput(tableName string) *dynamodb.CreateTableOutput
@@ -298,7 +298,7 @@ type UserService struct{ ... }
     func NewUserService(db core.DB) *UserService
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/typed`
+### `github.com/theory-cloud/tabletheory/v7/pkg/typed`
 
 ```go
 type Key[T any] struct{ ... }
@@ -308,7 +308,7 @@ type Model[T any] struct{ ... }
 type Query[T any] struct{ ... }
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/testing`
+### `github.com/theory-cloud/tabletheory/v7/pkg/testing`
 
 ```go
 type CommonScenarios struct{ ... }
@@ -331,7 +331,7 @@ type TestDB struct{ ... }
 type TestDBFactory struct{ ... }
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/testing/fakedb`
+### `github.com/theory-cloud/tabletheory/v7/pkg/testing/fakedb`
 
 ```go
 type Fake struct{ ... }
@@ -341,7 +341,7 @@ type Option func(*Fake)
     func WithDynamoDBTTLValidation() Option
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/schema`
+### `github.com/theory-cloud/tabletheory/v7/pkg/schema`
 
 ```go
 var ErrMigrationEncryptionRequired = errors.New("schema migration encryption required")
@@ -377,7 +377,7 @@ type TransformValidator struct{ ... }
     func NewTransformValidator(sourceMetadata, targetMetadata *model.Metadata) *TransformValidator
 ```
 
-### `github.com/theory-cloud/tabletheory/v6/pkg/dms`
+### `github.com/theory-cloud/tabletheory/v7/pkg/dms`
 
 ```go
 func AssertModelsEquivalent(got, want Model, opts CompareOptions) error

@@ -12,14 +12,14 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/anonymous"
-	"github.com/theory-cloud/tabletheory/v6/internal/expr"
-	"github.com/theory-cloud/tabletheory/v6/internal/fieldcodec"
-	"github.com/theory-cloud/tabletheory/v6/internal/numutil"
-	"github.com/theory-cloud/tabletheory/v6/internal/reflectutil"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
-	"github.com/theory-cloud/tabletheory/v6/pkg/naming"
-	pkgTypes "github.com/theory-cloud/tabletheory/v6/pkg/types"
+	"github.com/theory-cloud/tabletheory/v7/internal/anonymous"
+	"github.com/theory-cloud/tabletheory/v7/internal/expr"
+	"github.com/theory-cloud/tabletheory/v7/internal/fieldcodec"
+	"github.com/theory-cloud/tabletheory/v7/internal/numutil"
+	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/pkg/naming"
+	pkgTypes "github.com/theory-cloud/tabletheory/v7/pkg/types"
 )
 
 // Marshaler provides high-performance marshaling to DynamoDB AttributeValues

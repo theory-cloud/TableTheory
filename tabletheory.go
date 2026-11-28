@@ -2,7 +2,7 @@
 //
 // Import path:
 //
-//	import "github.com/theory-cloud/tabletheory/v6"
+//	import "github.com/theory-cloud/tabletheory/v7"
 //
 // Implementation lives in `internal/theorydb` so the repo root stays minimal.
 package tabletheory
@@ -14,11 +14,11 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	internaltheorydb "github.com/theory-cloud/tabletheory/v6/internal/theorydb"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/schema"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
-	"github.com/theory-cloud/tabletheory/v6/pkg/typed"
+	internaltheorydb "github.com/theory-cloud/tabletheory/v7/internal/theorydb"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/schema"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/pkg/typed"
 )
 
 type (

@@ -30,10 +30,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	payment "github.com/theory-cloud/tabletheory/v6/examples/payment"
-	"github.com/theory-cloud/tabletheory/v6/examples/payment/utils"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7"
+	payment "github.com/theory-cloud/tabletheory/v7/examples/payment"
+	"github.com/theory-cloud/tabletheory/v7/examples/payment/utils"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 )
 
 const (

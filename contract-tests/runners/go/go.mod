@@ -11,7 +11,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.1
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.0
 	github.com/stretchr/testify v1.12.1
-	github.com/theory-cloud/tabletheory/v6 v6.1.1
+	github.com/theory-cloud/tabletheory/v7 v7.0.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -35,4 +35,4 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 )
 
-replace github.com/theory-cloud/tabletheory/v6 => ../../..
+replace github.com/theory-cloud/tabletheory/v7 => ../../..

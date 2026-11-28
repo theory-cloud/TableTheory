@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/examples/blog/models"
+	"github.com/theory-cloud/tabletheory/v7/examples/blog/models"
 )
 
 func TestNotificationIntegration(t *testing.T) {

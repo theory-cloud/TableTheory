@@ -21,10 +21,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/theory-cloud/tabletheory/v6/examples/multi-tenant/handlers"
-	"github.com/theory-cloud/tabletheory/v6/examples/multi-tenant/models"
-	"github.com/theory-cloud/tabletheory/v6/internal/dynamodbprobe"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/handlers"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
+	"github.com/theory-cloud/tabletheory/v7/internal/dynamodbprobe"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 )
 
 // TestMain points the entrypoint's cached database handle at the local

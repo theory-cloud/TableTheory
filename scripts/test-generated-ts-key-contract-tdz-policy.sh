@@ -119,7 +119,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/keycontract"
+	"github.com/theory-cloud/tabletheory/v7/pkg/keycontract"
 )
 
 type fixtureRow struct {

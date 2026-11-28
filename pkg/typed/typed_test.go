@@ -7,11 +7,11 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
-	"github.com/theory-cloud/tabletheory/v6/pkg/mocks"
-	"github.com/theory-cloud/tabletheory/v6/pkg/query"
-	"github.com/theory-cloud/tabletheory/v6/pkg/typed"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/mocks"
+	"github.com/theory-cloud/tabletheory/v7/pkg/query"
+	"github.com/theory-cloud/tabletheory/v7/pkg/typed"
 )
 
 type typedUser struct {

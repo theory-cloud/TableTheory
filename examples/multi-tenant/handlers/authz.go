@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/theory-cloud/tabletheory/v6/examples/multi-tenant/models"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 )
 
 // callerOrgUser loads the authenticated caller's user row in the organization

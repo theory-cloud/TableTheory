@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
 
 // State is the example model. It shows the three shapes this example is about in
