@@ -233,6 +233,11 @@ export declare class TheorydbClient<TNumberMode extends NumberUnmarshalMode = 's
         ifNotExists?: boolean;
     }): Promise<void>;
     save(modelName: string, item: Record<string, unknown>): Promise<void>;
+    /**
+     * Resolve the creation time a managed write must store, from the item it
+     * targets. See `resolveStoredCreatedAt` for the rule every put path shares.
+     */
+    private resolveWriteLifecycle;
     get(modelName: string, key: Record<string, unknown>): Promise<Record<string, unknown>>;
     getOrNull(modelName: string, key: Record<string, unknown>): Promise<Record<string, unknown> | null>;
     update(modelName: string, item: Record<string, unknown>, fields: string[], opts?: WritePolicyOptions): Promise<void>;
