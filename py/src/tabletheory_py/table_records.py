@@ -1,0 +1,89 @@
+"""The item writer: one model value to one DynamoDB item.
+
+It lives beside ``table.py`` because the writer is the part of the table that
+every write path — put, save, batch put, transactional put — shares and the part
+the maintainability budget keeps out of the table module itself. ``Table`` keeps
+``_to_item`` as the entry point its consumers already call.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import fields, is_dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from .encryption_support import record_binding_from_item
+from .errors import ValidationError
+from .lifecycle import WriteClock
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from .table import Table
+
+
+def is_empty(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, datetime):
+        return (
+            value.year == datetime.min.year
+            and value.month == datetime.min.month
+            and value.day == datetime.min.day
+            and value.hour == 0
+            and value.minute == 0
+            and value.second == 0
+            and value.microsecond == 0
+        )
+    if value is False:
+        return True
+    if value == 0:
+        return True
+    if isinstance(value, (str, bytes, bytearray)) and len(value) == 0:
+        return True
+    if is_dataclass(value) and not isinstance(value, type):
+        return len(fields(value)) == 0
+    if isinstance(value, Mapping):
+        return len(value) == 0
+    if isinstance(value, (list, set, tuple)):
+        return len(value) == 0
+    return False
+
+
+def to_item(table: Table[Any], item: Any) -> dict[str, Any]:
+    """Serialize one model value to one DynamoDB item, stamping lifecycle roles.
+
+    ``created_at`` is written once: a value that carries one keeps it, and so does
+    a value this table already stored one for. ``updated_at`` takes this write's
+    clock. A role the model did not opt into is never touched.
+    """
+    if not is_dataclass(item):
+        raise ValidationError("item must be a dataclass instance")
+
+    binding = record_binding_from_item(table, item)
+    clock = WriteClock(table._now)
+
+    out: dict[str, Any] = {}
+    for field_name, attr_def in table._model.attributes.items():
+        value = getattr(item, field_name)
+        is_created_at = "created_at" in attr_def.roles
+        if is_created_at or "updated_at" in attr_def.roles:
+            if not is_created_at:
+                value = clock()
+            elif is_empty(value):
+                value = table._created_at_ledger.creation_time(item, clock)
+        elif "version" in attr_def.roles and is_empty(value):
+            value = 0
+        if attr_def.omitempty and is_empty(value):
+            continue
+        out[attr_def.attribute_name] = table._serialize_attr_value(
+            attr_def,
+            value,
+            binding=binding,
+        )
+
+    if table._model.pk.attribute_name not in out:
+        raise ValidationError("missing pk")
+    if table._model.sk is not None and table._model.sk.attribute_name not in out:
+        raise ValidationError("missing sk")
+
+    return out

@@ -4,7 +4,7 @@ import copy
 import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import MISSING, fields, is_dataclass
+from dataclasses import MISSING, fields
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -23,7 +23,6 @@ from .attr_types import (
 from .chunking import chunked as _chunked
 from .encryption_support import (
     decrypt_attr_value,
-    record_binding_from_item,
     record_binding_from_key,
     serialize_attr_value,
 )
@@ -33,7 +32,7 @@ from .errors import (
     NotFoundError,
     ValidationError,
 )
-from .lifecycle import CreatedAtLedger
+from .lifecycle import CreatedAtLedger, record_created_at
 from .model import AttributeDefinition, ModelDefinition
 from .protocols import DynamoDBClientProtocol as DynamoDBClientProtocol
 from .query import (
@@ -53,6 +52,8 @@ from .table_count import query_count as _query_count
 from .table_count import scan_count as _scan_count
 from .table_iterators import query_iter as _query_iter
 from .table_iterators import scan_iter as _scan_iter
+from .table_records import is_empty as _is_empty
+from .table_records import to_item as _to_item_record
 from .table_transact_get import transact_get as _transact_get
 from .transaction import (
     TransactConditionCheck,
@@ -74,34 +75,6 @@ if TYPE_CHECKING:
     from .encryption import RecordBinding
     from .optimizer import QueryShape, ScanShape
     from .update_builder import UpdateBuilder
-
-
-def _is_empty(value: Any) -> bool:
-    if value is None:
-        return True
-    if isinstance(value, datetime):
-        return (
-            value.year == datetime.min.year
-            and value.month == datetime.min.month
-            and value.day == datetime.min.day
-            and value.hour == 0
-            and value.minute == 0
-            and value.second == 0
-            and value.microsecond == 0
-        )
-    if value is False:
-        return True
-    if value == 0:
-        return True
-    if isinstance(value, (str, bytes, bytearray)) and len(value) == 0:
-        return True
-    if is_dataclass(value) and not isinstance(value, type):
-        return len(fields(value)) == 0
-    if isinstance(value, Mapping):
-        return len(value) == 0
-    if isinstance(value, (list, set, tuple)):
-        return len(value) == 0
-    return False
 
 
 def _backoff_seconds(attempt: int) -> float:
@@ -175,9 +148,7 @@ class Table[T](AtomicPrimitives):
             redact_item_images=self._redact_item_images,
         )
         derived._client = _aws_errors.redacting_client(client, self._redact_item_images)
-        # The derived handle writes the same items, so it shares the record of
-        # the creation times this table stored.
-        derived._created_at_ledger = self._created_at_ledger
+        derived._created_at_ledger = self._created_at_ledger  # same items, same record
         return derived
 
     def _attribute_storage_type(self, attr_def: AttributeDefinition) -> str:
@@ -1229,72 +1200,12 @@ class Table[T](AtomicPrimitives):
         return serialize_attr_value(self, attr_def, value, binding=binding)
 
     def _to_item(self, item: T) -> dict[str, Any]:
-        if not is_dataclass(item):
-            raise ValidationError("item must be a dataclass instance")
-
-        binding = record_binding_from_item(self, item)
-
-        out: dict[str, Any] = {}
-        now: str | None = None
-        for field_name, attr_def in self._model.attributes.items():
-            value = getattr(item, field_name)
-            is_created_at = "created_at" in attr_def.roles
-            if is_created_at or "updated_at" in attr_def.roles:
-                if not is_created_at:
-                    now = self._now() if now is None else now
-                    value = now
-                elif _is_empty(value):
-                    # A creation time the item already carries survives the
-                    # write. So does the one this table stored for this value:
-                    # a model that cannot hold the stamp itself (a frozen
-                    # dataclass) is remembered here instead.
-                    carried = self._created_at_ledger.get(item)
-                    if carried is not None:
-                        value = carried
-                    else:
-                        now = self._now() if now is None else now
-                        value = now
-            elif "version" in attr_def.roles and _is_empty(value):
-                value = 0
-            if attr_def.omitempty and _is_empty(value):
-                continue
-            out[attr_def.attribute_name] = self._serialize_attr_value(
-                attr_def,
-                value,
-                binding=binding,
-            )
-
-        if self._model.pk.attribute_name not in out:
-            raise ValidationError("missing pk")
-        if self._model.sk is not None and self._model.sk.attribute_name not in out:
-            raise ValidationError("missing sk")
-
-        return out
+        return _to_item_record(self, item)
 
     def _record_lifecycle(self, item: T, dynamodb_item: Mapping[str, Any]) -> None:
-        """Record the creation time this write stored for ``item``.
-
-        Go writes the stored value back into the model struct and TypeScript into
-        the caller's object, so a second write of the same model value carries the
-        creation time instead of taking the clock. A Python model may be a frozen
-        dataclass, which the runtime must never mutate, so the value is written
-        back only when the model accepts it and is otherwise remembered in this
-        table's ledger — which ``_to_item`` consults on the next write of the same
-        value.
-        """
-        created_at_attr = self._attribute_by_role("created_at")
-        if created_at_attr is None:
-            return
-        stored = dynamodb_item.get(created_at_attr.attribute_name)
-        if not isinstance(stored, Mapping):
-            return
-        created_at = stored.get("S")
-        if not isinstance(created_at, str) or created_at == "":
-            return
-        try:
-            setattr(item, created_at_attr.python_name, created_at)
-        except (AttributeError, TypeError):
-            self._created_at_ledger.record(item, created_at)
+        created_at = self._attribute_by_role("created_at")
+        if created_at is not None:
+            record_created_at(self._created_at_ledger, item, created_at, dynamodb_item)
 
     def _attribute_by_role(self, role: str) -> AttributeDefinition | None:
         for attr_def in self._model.attributes.values():
