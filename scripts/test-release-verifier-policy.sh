@@ -372,6 +372,74 @@ EOF
   expect_contains "${output}" "${expected_output}" "pending semantic import fixture"
 }
 
+write_go_pending_v7_semantic_fixture() {
+  local work="$1"
+
+  printf '{".":"6.6.0"}\n' >"${work}/.release-please-manifest.json"
+  printf 'module github.com/theory-cloud/tabletheory/v7\n\ngo 1.27\n' >"${work}/go.mod"
+  mkdir -p "${work}/docs/migration"
+  cat >"${work}/CHANGELOG.md" <<'EOF_CHANGELOG'
+# Changelog
+
+## [Unreleased]
+
+### Breaking Changes
+
+* **module:** advance the module path to v7.
+EOF_CHANGELOG
+  printf '# TableTheory v7 migration\n' >"${work}/docs/migration/v7.md"
+}
+
+# Release Hygiene's `pull_request_review` path - the one eligible event a
+# generated release PR can reach without a credential - carries no
+# GITHUB_BASE_REF and exposes only the synthetic `<number>/merge` ref. The
+# workflow resolves the pull request base, provenance-verifies it, and passes it
+# as RELEASE_CYCLE_PR_BASE_REF. These fixtures pin that the classifier reads that
+# base on pull request events, and that a review run without it still fails
+# closed on the merge ref.
+run_go_semantic_import_review_fixture() {
+  local base_ref="$1"
+  local event_name="$2"
+  local ref_name="$3"
+  local expected_status="$4"
+  shift 4
+
+  local work output status expected label
+  work="$(mktemp -d)"
+  tmpdirs+=("${work}")
+  write_go_pending_v7_semantic_fixture "${work}"
+
+  local -a env_unset=(-u GITHUB_BASE_REF)
+  local -a env_set=(
+    GITHUB_EVENT_NAME="${event_name}"
+    GITHUB_REF_NAME="${ref_name}"
+    "GITHUB_WORKFLOW_REF=theory-cloud/TableTheory/.github/workflows/release-hygiene.yml@refs/pull/882/merge"
+  )
+  if [[ -n "${base_ref}" ]]; then
+    env_set+=(RELEASE_CYCLE_PR_BASE_REF="${base_ref}")
+  else
+    env_unset+=(-u RELEASE_CYCLE_PR_BASE_REF)
+  fi
+
+  set +e
+  output="$(
+    env "${env_unset[@]}" "${env_set[@]}" \
+      bash "${repo_root}/scripts/verify-go-semantic-import-version.sh" --repo-root "${work}" 2>&1
+  )"
+  status=$?
+  set -e
+
+  label="review fixture base=${base_ref:-<unset>} event=${event_name} ref=${ref_name}"
+  if [[ "${status}" -ne "${expected_status}" ]]; then
+    printf '%s\n' "${output}"
+    echo "release-verifier-policy-test: ${label}: expected ${expected_status}, got ${status}"
+    exit 1
+  fi
+  for expected in "$@"; do
+    expect_contains "${output}" "${expected}" "${label}"
+  done
+}
+
 run_go_pending_semantic_import_push_fixture() {
   local branch="$1"
   local pending_context="$2"
@@ -508,6 +576,99 @@ run_go_pending_semantic_import_push_fixture \
   "theory-cloud/TableTheory/.github/workflows/prerelease-pr.yml@refs/heads/premain" \
   0 \
   "context=rc-pr-generation"
+
+# The defect these fixtures pin: on one head SHA, the `pull_request` run of
+# Release Hygiene passed while the code-owner approval's `pull_request_review`
+# run failed, because a review event carries no GITHUB_BASE_REF and the
+# classifier fell through to the push rules on `<number>/merge`. The verified
+# base the workflow already resolves must classify the run as a PR.
+run_go_semantic_import_review_fixture \
+  "premain" \
+  "pull_request_review" \
+  "882/merge" \
+  0 \
+  "pending-major-transition=6->7" \
+  "target=premain" \
+  "event=pr"
+
+run_go_semantic_import_review_fixture \
+  "staging" \
+  "pull_request_review" \
+  "882/merge" \
+  0 \
+  "target=staging" \
+  "event=pr"
+
+run_go_semantic_import_review_fixture \
+  "main" \
+  "pull_request_review" \
+  "882/merge" \
+  1 \
+  "pending v7 semantic import transition is not allowed on main"
+
+run_go_semantic_import_review_fixture \
+  "develop" \
+  "pull_request_review" \
+  "882/merge" \
+  1 \
+  "pending v7 semantic import transition is allowed only on PRs targeting staging or premain"
+
+# No verified base: the synthetic merge ref must still fail closed.
+run_go_semantic_import_review_fixture \
+  "" \
+  "pull_request_review" \
+  "882/merge" \
+  1 \
+  "pending v7 semantic import transition is not allowed on push ref 882/merge"
+
+# A resolved input that is itself a merge ref is not a branch; fail closed.
+run_go_semantic_import_review_fixture \
+  "882/merge" \
+  "pull_request_review" \
+  "882/merge" \
+  1 \
+  "is not a branch; pending v7 classification must use the pull request base"
+
+# Dispatch keeps its existing push rules even when a resolved PR base is
+# present, so a generated release branch stays rejected.
+run_go_semantic_import_review_fixture \
+  "premain" \
+  "workflow_dispatch" \
+  "release-please--branches--premain" \
+  1 \
+  "pending v7 semantic import transition is not allowed on push ref release-please--branches--premain"
+
+run_go_semantic_import_review_fixture \
+  "premain" \
+  "workflow_dispatch" \
+  "premain" \
+  1 \
+  "premain push cannot publish until the manifest is v7-numbered"
+
+# A resolved base that contradicts a GitHub-supplied one must fail closed
+# instead of the classifier silently picking either.
+disagreement_fixture="$(mktemp -d)"
+tmpdirs+=("${disagreement_fixture}")
+write_go_pending_v7_semantic_fixture "${disagreement_fixture}"
+set +e
+disagreement_output="$(
+  GITHUB_BASE_REF=staging \
+  GITHUB_EVENT_NAME=pull_request_review \
+  GITHUB_REF_NAME=882/merge \
+  RELEASE_CYCLE_PR_BASE_REF=premain \
+    bash "${repo_root}/scripts/verify-go-semantic-import-version.sh" --repo-root "${disagreement_fixture}" 2>&1
+)"
+disagreement_status=$?
+set -e
+if [[ "${disagreement_status}" -eq 0 ]]; then
+  printf '%s\n' "${disagreement_output}"
+  echo "release-verifier-policy-test: review fixture with a contradicting resolved base must fail"
+  exit 1
+fi
+expect_contains \
+  "${disagreement_output}" \
+  "disagrees with the resolved pull request base premain" \
+  "review fixture contradicting resolved base"
 
 grep -Fq "TABLETHEORY_PENDING_MAJOR_PREMAIN_CONTEXT=publication-skip" \
   "${repo_root}/.github/workflows/prerelease.yml" || {

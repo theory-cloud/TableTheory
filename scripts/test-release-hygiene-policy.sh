@@ -1063,6 +1063,52 @@ expect_failure_contains \
     RELEASE_CYCLE_REPO_ROOT="${pending_major_fixture}" \
     bash "${repo_root}/scripts/verify-release-cycle-state.sh"
 
+# The `pull_request_review` run a code-owner approval fires carries no
+# GITHUB_BASE_REF and only the synthetic `<number>/merge` ref, so the pending
+# transition must be classified from the resolved, verified base the workflow
+# already passes as RELEASE_CYCLE_PR_BASE_REF - the same base the `pull_request`
+# run of that head passes on. Without it, every approval on a premain or main
+# promotion PR fails hygiene while a major transition is pending, including the
+# generated RC release PR, whose only eligible trigger is the review event.
+expect_success_contains \
+  "go-semantic-import: PASS (pending-major-transition=2->3, manifest=2.0.6, module=github.com/theory-cloud/tabletheory/v3, target=premain, event=pr" \
+  env \
+    -u GITHUB_BASE_REF \
+    -u GITHUB_HEAD_REF \
+    -u GITHUB_EVENT_PATH \
+    GITHUB_EVENT_NAME=pull_request_review \
+    GITHUB_REF_NAME=882/merge \
+    RELEASE_CYCLE_PR_BASE_REF=premain \
+    RELEASE_CYCLE_PR_HEAD_REF=staging \
+    RELEASE_CYCLE_REPO_ROOT="${pending_major_fixture}" \
+    bash "${repo_root}/scripts/verify-release-cycle-state.sh"
+
+expect_failure_contains \
+  "pending v3 semantic import transition is not allowed on main" \
+  env \
+    -u GITHUB_BASE_REF \
+    -u GITHUB_HEAD_REF \
+    -u GITHUB_EVENT_PATH \
+    GITHUB_EVENT_NAME=pull_request_review \
+    GITHUB_REF_NAME=882/merge \
+    RELEASE_CYCLE_PR_BASE_REF=main \
+    RELEASE_CYCLE_PR_HEAD_REF=staging \
+    RELEASE_CYCLE_REPO_ROOT="${pending_major_fixture}" \
+    bash "${repo_root}/scripts/verify-release-cycle-state.sh"
+
+expect_failure_contains \
+  "pending v3 semantic import transition is not allowed on push ref 882/merge" \
+  env \
+    -u GITHUB_BASE_REF \
+    -u GITHUB_HEAD_REF \
+    -u GITHUB_EVENT_PATH \
+    -u RELEASE_CYCLE_PR_BASE_REF \
+    -u RELEASE_CYCLE_PR_HEAD_REF \
+    GITHUB_EVENT_NAME=pull_request_review \
+    GITHUB_REF_NAME=882/merge \
+    RELEASE_CYCLE_REPO_ROOT="${pending_major_fixture}" \
+    bash "${repo_root}/scripts/verify-release-cycle-state.sh"
+
 # The workflow must hand the provenance-verified base/head to the classifier, and
 # must use release-cycle-specific names: setting GITHUB_BASE_REF/GITHUB_HEAD_REF on
 # this step would also change how the Go semantic-import verifier (and anything else
