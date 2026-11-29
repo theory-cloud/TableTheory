@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -182,6 +183,11 @@ func groupPendingCreationTimes(pending []pendingCreationTime) []*creationTimeGro
 
 // readCreationTimeChunk reads one chunk of a group's keys and records what it
 // found. It issues one BatchGetItem per attempt.
+//
+// Two puts on one key are two writes of one item, which TransactWriteItems
+// rejects on its own. The read must not fail first: BatchGetItem refuses
+// duplicate keys, so asking for the key once lets the transaction reach the
+// write that owns that rejection, and the one answer serves both puts.
 func readCreationTimeChunk(
 	ctx context.Context,
 	client session.DynamoDBAPI,
@@ -190,7 +196,15 @@ func readCreationTimeChunk(
 	stored map[string]string,
 ) error {
 	keys := make([]map[string]types.AttributeValue, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
+		identity, ok := creationTimeLookupKey(entry.tableName, entry.attribute, entry.key, entry.keyNames)
+		if ok {
+			if _, duplicate := seen[identity]; duplicate {
+				continue
+			}
+			seen[identity] = struct{}{}
+		}
 		keys = append(keys, entry.key)
 	}
 
@@ -280,6 +294,12 @@ func (g *creationTimeGroup) projectionNames() map[string]string {
 
 // attributeIdentity identifies an item by the values of the named key
 // attributes, so a response item can be matched to the put that asked for it.
+//
+// The identity is the *value*, not the spelling of it: DynamoDB stores Number
+// attribute values in a canonical form and echoes that form back, so a request
+// key spelled 3.0 answers for the item stored as 3. Rendering the raw text would
+// let a response item match nothing, and a creation time the item does store
+// would be silently replaced by the write clock.
 func attributeIdentity(attrs map[string]types.AttributeValue, names []string) (string, bool) {
 	if len(names) == 0 {
 		return "", false
@@ -305,17 +325,93 @@ func attributeIdentity(attrs map[string]types.AttributeValue, names []string) (s
 
 // attributeValuePart renders one attribute value in a form two equal keys share
 // and two different keys do not.
+//
+// Strings and binary values are compared exactly; a number is compared as the
+// number it spells, through canonicalNumberText.
 func attributeValuePart(av types.AttributeValue) (string, bool) {
 	switch value := av.(type) {
 	case *types.AttributeValueMemberS:
 		return "S:" + value.Value, true
 	case *types.AttributeValueMemberN:
+		if canonical, ok := canonicalNumberText(value.Value); ok {
+			return "N:" + canonical, true
+		}
+		// A number this runtime cannot read is matched by its exact text: it
+		// can only answer for a response that spells it the same way.
 		return "N:" + value.Value, true
 	case *types.AttributeValueMemberB:
 		return "B:" + string(value.Value), true
 	default:
 		return "", false
 	}
+}
+
+// canonicalNumberText renders the text of a Number attribute value in the one
+// form every spelling of that number shares: 3, 3.0 and 03.00 render alike,
+// 0.50 and 5E-1 render alike, and 1e+21 renders like 1000000000000000000000.
+//
+// The form is the digits of the number without leading or trailing zeros,
+// followed by the decimal exponent, so it is exact — no floating-point rounding
+// and no decimal context — and it admits no two spellings of one value. A value
+// that is not a number this runtime can read has no canonical form, and false is
+// returned for it.
+func canonicalNumberText(text string) (string, bool) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return "", false
+	}
+
+	negative := false
+	switch trimmed[0] {
+	case '+':
+		trimmed = trimmed[1:]
+	case '-':
+		negative = true
+		trimmed = trimmed[1:]
+	}
+
+	mantissa := trimmed
+	exponent := 0
+	if index := strings.IndexAny(mantissa, "eE"); index >= 0 {
+		exponentText := strings.TrimPrefix(mantissa[index+1:], "+")
+		parsed, err := strconv.Atoi(exponentText)
+		if err != nil {
+			return "", false
+		}
+		exponent = parsed
+		mantissa = mantissa[:index]
+	}
+
+	integerPart := mantissa
+	fractionPart := ""
+	if index := strings.IndexByte(mantissa, '.'); index >= 0 {
+		integerPart, fractionPart = mantissa[:index], mantissa[index+1:]
+	}
+	if integerPart == "" && fractionPart == "" {
+		return "", false
+	}
+
+	digits := integerPart + fractionPart
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return "", false
+		}
+	}
+	exponent -= len(fractionPart)
+
+	digits = strings.TrimLeft(digits, "0")
+	if digits == "" {
+		// Every spelling of zero is the same number, signed or not.
+		return "0", true
+	}
+	withoutTrailingZeros := strings.TrimRight(digits, "0")
+	exponent += len(digits) - len(withoutTrailingZeros)
+
+	sign := ""
+	if negative {
+		sign = "-"
+	}
+	return sign + withoutTrailingZeros + "e" + strconv.Itoa(exponent), true
 }
 
 // creationTimeLookupKey is the identity of one pending read: the table, the

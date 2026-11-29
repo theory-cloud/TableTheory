@@ -167,6 +167,20 @@ a context that has already ended fails the write before any request leaves the
 process. Python's transaction API is synchronous and carries no context, so it
 takes the batching half of the rule only.
 
+Two properties of those reads decide whether an existing creation time survives:
+
+- **A key is matched by value, not by spelling.** DynamoDB stores Number
+  attribute values in a canonical form and answers in that form, so a key spelled
+  `Decimal('3.0')` in Python, `1e+21` in TypeScript or `3` in Go names the item
+  stored as `3`. The response item is matched back to every put that names it by
+  comparing the number's value (and strings and binary values exactly). Matching
+  the rendered text instead finds no item, which reads as "this write creates the
+  item" and stamps the clock over a stored creation time.
+- **A key is asked for once.** Two puts on one key are two writes of one item,
+  which `TransactWriteItems` rejects on its own; `BatchGetItem` refuses duplicate
+  keys, so the read deduplicates its request and lets the write own that
+  rejection. One answer serves both puts.
+
 `updated_at` takes this write's clock on every one of these paths.
 
 ### Frozen models: use the value `put` returns

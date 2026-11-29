@@ -104,7 +104,19 @@ const BATCH_GET_MAX_ATTEMPTS = 4;
 /** One table's pending reads for one creation-time attribute. */
 type CreationTimeGroup = {
   attribute: string;
-  keys: Array<Record<string, AttributeValue>>;
+  entries: CreationTimeEntry[];
+};
+
+/**
+ * One distinct key of a group, and every put that names it.
+ *
+ * Two puts on one key are two writes of one item, which `TransactWriteItems`
+ * rejects on its own, and `BatchGetItem` refuses duplicate keys: asking for the
+ * key once lets the transaction reach the write that owns that rejection, and
+ * the one answer serves every put that names the key.
+ */
+type CreationTimeEntry = {
+  key: Record<string, AttributeValue>;
   items: Array<Record<string, unknown>>;
 };
 
@@ -144,11 +156,24 @@ export async function resolveStoredCreatedAtBatch(
     const groupKey = `${request.model.tableName}\u0000${attribute}`;
     let group = groups.get(groupKey);
     if (group === undefined) {
-      group = { attribute, keys: [], items: [] };
+      group = { attribute, entries: [] };
       groups.set(groupKey, group);
     }
-    group.keys.push(marshalKey(request.model, request.item));
-    group.items.push(request.item);
+    const key = marshalKey(request.model, request.item);
+    const identity = renderedKey(key, Object.keys(key).sort());
+    const existing =
+      identity === undefined
+        ? undefined
+        : group.entries.find(
+            (entry) =>
+              renderedKey(entry.key, Object.keys(entry.key).sort()) ===
+              identity,
+          );
+    if (existing !== undefined) {
+      existing.items.push(request.item);
+      continue;
+    }
+    group.entries.push({ key, items: [request.item] });
   }
 
   if (groups.size === 0) return;
@@ -161,17 +186,15 @@ export async function resolveStoredCreatedAtBatch(
     const tableName = groupKey.slice(0, groupKey.indexOf('\u0000'));
     for (
       let start = 0;
-      start < group.keys.length;
+      start < group.entries.length;
       start += BATCH_GET_MAX_KEYS
     ) {
-      const chunkKeys = group.keys.slice(start, start + BATCH_GET_MAX_KEYS);
-      const chunkItems = group.items.slice(start, start + BATCH_GET_MAX_KEYS);
+      const chunk = group.entries.slice(start, start + BATCH_GET_MAX_KEYS);
       await readCreationTimeChunk(
         ddb,
         tableName,
         group.attribute,
-        chunkKeys,
-        chunkItems,
+        chunk,
         sendOptions,
       );
     }
@@ -182,11 +205,10 @@ async function readCreationTimeChunk(
   ddb: DynamoDBClient,
   tableName: string,
   attribute: string,
-  keys: Array<Record<string, AttributeValue>>,
-  items: Array<Record<string, unknown>>,
+  entries: CreationTimeEntry[],
   sendOptions?: SendOptions,
 ): Promise<void> {
-  const keyNames = Object.keys(keys[0] ?? {}).sort();
+  const keyNames = Object.keys(entries[0]?.key ?? {}).sort();
   const expressionAttributeNames: Record<string, string> = {
     '#created_at': attribute,
   };
@@ -198,7 +220,7 @@ async function readCreationTimeChunk(
     ...keyNames.map((_, index) => `#key${index}`),
   ].join(', ');
 
-  let pending = keys;
+  let pending = entries.map((entry) => entry.key);
   for (let attempt = 0; ; attempt += 1) {
     throwIfAborted(sendOptions);
 
@@ -235,9 +257,12 @@ async function readCreationTimeChunk(
       ) {
         continue;
       }
-      const index = keys.findIndex((key) => sameKey(key, item, keyNames));
-      if (index < 0) continue;
-      items[index]![attribute] = stored.S;
+      const identity = renderedKey(item, keyNames);
+      if (identity === undefined) continue;
+      for (const entry of entries) {
+        if (renderedKey(entry.key, keyNames) !== identity) continue;
+        for (const item of entry.items) item[attribute] = stored.S;
+      }
     }
 
     // A deadline that passed while this read was in flight stops the reads here:
@@ -265,24 +290,94 @@ function throwIfAborted(sendOptions?: SendOptions): void {
   throw signal.reason ?? new Error('Request aborted');
 }
 
-/** Whether a response item is the item a request key asked for. */
-function sameKey(
-  key: Record<string, AttributeValue>,
-  item: Record<string, AttributeValue>,
+/**
+ * Identify an item by the values of its key attributes, so a response item can
+ * be matched to every request key that names it.
+ *
+ * The identity is the value, not the spelling of it: DynamoDB stores Number
+ * attribute values in a canonical form and echoes that form back, so a key this
+ * runtime rendered as `1e+21` answers for the item stored as
+ * `1000000000000000000000`. Comparing the raw text would let a response item
+ * match nothing, and the creation time the item does store would be silently
+ * replaced by the write clock. Strings and binary values are compared exactly.
+ *
+ * `undefined` means the item cannot be identified by these names.
+ */
+function renderedKey(
+  attrs: Record<string, AttributeValue>,
   keyNames: readonly string[],
-): boolean {
-  return keyNames.every((name) => {
-    const left = key[name];
-    const right = item[name];
-    if (left === undefined || right === undefined) return false;
-    return renderedAttribute(left) === renderedAttribute(right);
-  });
+): string | undefined {
+  if (keyNames.length === 0) return undefined;
+  const parts: string[] = [];
+  for (const name of keyNames) {
+    const value = attrs[name];
+    if (value === undefined) return undefined;
+    const part = renderedAttribute(value);
+    if (part === undefined) return undefined;
+    parts.push(`${name}=${part}`);
+  }
+  return parts.join('\u0000');
 }
 
 /** Render one attribute value so two equal keys share a form. */
-function renderedAttribute(value: AttributeValue): string {
+function renderedAttribute(value: AttributeValue): string | undefined {
   if ('S' in value) return `S:${value.S ?? ''}`;
-  if ('N' in value) return `N:${value.N ?? ''}`;
+  if ('N' in value) {
+    const canonical = canonicalNumberText(value.N ?? '');
+    // A number this runtime cannot read is matched by its exact text: it can
+    // only answer for a response that spells it the same way.
+    return `N:${canonical ?? value.N ?? ''}`;
+  }
   if ('B' in value) return `B:${String(value.B ?? '')}`;
-  return JSON.stringify(value);
+  // Anything else — a list, a map, a set — is not a key value.
+  return undefined;
+}
+
+/**
+ * Render a Number attribute value in the one form every spelling of it shares.
+ *
+ * `3`, `3.0` and `03.00` render alike, `0.50` and `5E-1` render alike, and
+ * `1e+21` renders like `1000000000000000000000`. The form is the digits of the
+ * number without leading or trailing zeros, followed by the decimal exponent, so
+ * it is exact — no `Number` rounding — and it admits no two spellings of one
+ * value. `undefined` means the text is not a number this runtime can read.
+ */
+function canonicalNumberText(text: string): string | undefined {
+  let trimmed = text.trim();
+  if (trimmed === '') return undefined;
+
+  let negative = false;
+  if (trimmed.startsWith('+') || trimmed.startsWith('-')) {
+    negative = trimmed.startsWith('-');
+    trimmed = trimmed.slice(1);
+  }
+
+  let mantissa = trimmed;
+  let exponent = 0;
+  const markerIndex = mantissa.search(/[eE]/);
+  if (markerIndex >= 0) {
+    const parsed = Number(mantissa.slice(markerIndex + 1));
+    if (!Number.isInteger(parsed)) return undefined;
+    exponent = parsed;
+    mantissa = mantissa.slice(0, markerIndex);
+  }
+
+  const dot = mantissa.indexOf('.');
+  const integerPart = dot < 0 ? mantissa : mantissa.slice(0, dot);
+  const fractionPart = dot < 0 ? '' : mantissa.slice(dot + 1);
+  if (integerPart === '' && fractionPart === '') return undefined;
+
+  const digits = `${integerPart}${fractionPart}`;
+  if (!/^\d+$/.test(digits)) return undefined;
+  exponent -= fractionPart.length;
+
+  const withoutLeadingZeros = digits.replace(/^0+/, '');
+  if (withoutLeadingZeros === '') {
+    // Every spelling of zero is the same number, signed or not.
+    return '0';
+  }
+  const withoutTrailingZeros = withoutLeadingZeros.replace(/0+$/, '');
+  exponent += withoutLeadingZeros.length - withoutTrailingZeros.length;
+
+  return `${negative ? '-' : ''}${withoutTrailingZeros}e${exponent}`;
 }
