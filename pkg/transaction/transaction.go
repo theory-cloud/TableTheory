@@ -8,7 +8,6 @@ import (
 	"io"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -317,7 +316,7 @@ func (tx *Transaction) applyUpdatedAtUpdate(
 	*setAssignments = append(*setAssignments, "#upd = :updTime")
 	expressionAttributeNames["#upd"] = metadata.UpdatedAtField.DBName
 
-	av, err := tx.converter.ToAttributeValue(time.Now())
+	av, err := tx.converter.ToAttributeValue(tx.writeClock())
 	if err != nil {
 		return fmt.Errorf("failed to convert updated_at timestamp: %w", err)
 	}

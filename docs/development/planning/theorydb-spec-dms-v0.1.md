@@ -181,6 +181,13 @@ Each `indexes[]` entry supports:
 ### Timestamp encoding (`created_at`, `updated_at`)
 
 - Stored as DynamoDB `S` strings in **RFC3339Nano** format.
+- The text MUST be the UTC spelling of the instant (a trailing `Z`). Every
+  implementation writes managed timestamps in UTC, so the stored value of an
+  instant never depends on the time zone of the host that wrote it: a timestamp
+  is consumed as text (a conditional expression compares the string, a caller
+  reads it back and writes it again), and two hosts in different zones must
+  spell one instant one way. A creation time supplied by the model is stored
+  verbatim and is not re-spelled.
 - On write:
   - `created_at`: set to “now” on create/put.
   - `updated_at`: set to “now” on create/put and on update.

@@ -21,7 +21,16 @@ TypeScript, and Python populate these fields in their shared P0 write paths:
   the write — the original model, a modified copy, a rebuild from a literal, a
   reload, or a value that carries no creation time at all;
 - update writes preserve `created_at` and advance `updated_at`;
-- a failed conditional update does not advance `updated_at`.
+- a failed conditional update does not advance `updated_at`;
+- **managed timestamps are stored in UTC.** The value written is the
+  [RFC3339Nano](https://www.rfc-editor.org/rfc/rfc3339) text of the instant in
+  UTC — `2026-01-02T03:04:05.000000001Z`, never
+  `2026-01-02T05:04:05.000000001+02:00`. The spelling of an instant therefore
+  depends only on the instant, so a DynamoDB string condition over a lifecycle
+  attribute compares instants, and a row written by a Lambda function in UTC is
+  comparable with one written by a developer's machine in another zone. A value
+  your model supplies for `created_at` is stored verbatim: the runtime does not
+  re-spell a timestamp you set yourself.
 
 Removing name-based inference in Go was a breaking change with a migration note;
 see [the v7 migration guide](../migration/v7.md).

@@ -433,7 +433,7 @@ func (b *Builder) buildFieldUpdate(op transactOperation) (*types.Update, error) 
 	}
 
 	if op.metadata.UpdatedAtField != nil {
-		if err := builder.AddUpdateSet(op.metadata.UpdatedAtField.DBName, time.Now()); err != nil {
+		if err := builder.AddUpdateSet(op.metadata.UpdatedAtField.DBName, tx.writeClock()); err != nil {
 			return nil, fmt.Errorf("failed to build updated_at update: %w", err)
 		}
 	}

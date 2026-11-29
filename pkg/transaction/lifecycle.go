@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
+	"github.com/theory-cloud/tabletheory/v7/internal/managedtime"
 	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
 
@@ -31,11 +32,11 @@ import (
 // creating write stamps created_at and updated_at from the same instant.
 func (tx *Transaction) writeClock() time.Time {
 	if tx != nil && tx.session != nil {
-		if cfg := tx.session.Config(); cfg != nil && cfg.Now != nil {
-			return cfg.Now()
+		if cfg := tx.session.Config(); cfg != nil {
+			return managedtime.Now(cfg.Now)
 		}
 	}
-	return time.Now()
+	return managedtime.Now(nil)
 }
 
 // applyManagedTimestamps stamps the managed lifecycle attributes onto the item a
