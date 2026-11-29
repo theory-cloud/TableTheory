@@ -195,20 +195,7 @@ func readCreationTimeChunk(
 	entries []pendingCreationTime,
 	stored map[string]string,
 ) error {
-	keys := make([]map[string]types.AttributeValue, 0, len(entries))
-	seen := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
-		identity, ok := creationTimeLookupKey(entry.tableName, entry.attribute, entry.key, entry.keyNames)
-		if ok {
-			if _, duplicate := seen[identity]; duplicate {
-				continue
-			}
-			seen[identity] = struct{}{}
-		}
-		keys = append(keys, entry.key)
-	}
-
-	pendingKeys := keys
+	pendingKeys := distinctCreationTimeKeys(entries)
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -270,6 +257,24 @@ func readCreationTimeChunk(
 		case <-timer.C:
 		}
 	}
+}
+
+// distinctCreationTimeKeys is the key of every distinct item in a chunk, so a key
+// spelled twice by the transaction is asked for once.
+func distinctCreationTimeKeys(entries []pendingCreationTime) []map[string]types.AttributeValue {
+	keys := make([]map[string]types.AttributeValue, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		identity, ok := creationTimeLookupKey(entry.tableName, entry.attribute, entry.key, entry.keyNames)
+		if ok {
+			if _, duplicate := seen[identity]; duplicate {
+				continue
+			}
+			seen[identity] = struct{}{}
+		}
+		keys = append(keys, entry.key)
+	}
+	return keys
 }
 
 // projectionExpression projects the creation-time attribute and the key

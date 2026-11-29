@@ -38,10 +38,10 @@ type countingTransactionClient struct {
 	batchGetTables   []string
 	batchGetKeys     [][]map[string]types.AttributeValue
 	batchGetKeySizes []int
+	transactItems    []types.TransactWriteItem
 	getItemCalls     int
 	batchGetCalls    int
 	transactCalls    int
-	transactItems    []types.TransactWriteItem
 }
 
 func (c *countingTransactionClient) GetItem(
@@ -395,11 +395,11 @@ func (otherClaimedToken) TableName() string { return "claimed_tokens" }
 // creation time.
 func TestTransactionGroupsCreationTimeReadsByTable(t *testing.T) {
 	const storedClaim = "2019-05-06T07:08:09.000000001Z"
-	const storedToken = "2020-06-07T08:09:10.000000002Z"
+	const secondTableStoredAt = "2020-06-07T08:09:10.000000002Z"
 
 	client := &countingTransactionClient{Fake: fakedb.New()}
 	pk, sk := heldClaimKey(0)
-	_, err := client.Fake.PutItem(context.Background(), &dynamodb.PutItemInput{
+	_, err := client.PutItem(context.Background(), &dynamodb.PutItemInput{
 		TableName: aws.String("held_claims"),
 		Item: map[string]types.AttributeValue{
 			"PK":        &types.AttributeValueMemberS{Value: pk},
@@ -408,12 +408,12 @@ func TestTransactionGroupsCreationTimeReadsByTable(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	_, err = client.Fake.PutItem(context.Background(), &dynamodb.PutItemInput{
+	_, err = client.PutItem(context.Background(), &dynamodb.PutItemInput{
 		TableName: aws.String("claimed_tokens"),
 		Item: map[string]types.AttributeValue{
 			"PK":        &types.AttributeValueMemberS{Value: "TOKEN#001"},
 			"SK":        &types.AttributeValueMemberS{Value: "STATE"},
-			"createdAt": &types.AttributeValueMemberS{Value: storedToken},
+			"createdAt": &types.AttributeValueMemberS{Value: secondTableStoredAt},
 		},
 	})
 	require.NoError(t, err)
@@ -435,6 +435,6 @@ func TestTransactionGroupsCreationTimeReadsByTable(t *testing.T) {
 
 	assert.Equal(t, storedClaim, storedClaimCreatedAt(t, client.Fake, pk, sk),
 		"the first table's item keeps its creation time")
-	assert.Equal(t, storedToken, storedCreatedAt(t, client.Fake, "claimed_tokens", "TOKEN#001", "STATE"),
+	assert.Equal(t, secondTableStoredAt, storedCreatedAt(t, client.Fake, "claimed_tokens", "TOKEN#001", "STATE"),
 		"the second table's item keeps its creation time")
 }

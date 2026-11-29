@@ -240,7 +240,7 @@ func TestResolveCreationTimesMatchesANormalizedNumberKey(t *testing.T) {
 	const stored = "2019-05-06T07:08:09.000000001Z"
 
 	client := &normalizedNumberClient{Fake: fakedb.New()}
-	_, err := client.Fake.PutItem(context.Background(), &dynamodb.PutItemInput{
+	_, err := client.PutItem(context.Background(), &dynamodb.PutItemInput{
 		TableName: aws.String("held_claims"),
 		Item: map[string]types.AttributeValue{
 			"PK":        &types.AttributeValueMemberN{Value: "3"},
