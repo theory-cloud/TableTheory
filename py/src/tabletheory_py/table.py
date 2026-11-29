@@ -4,7 +4,7 @@ import copy
 import os
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import MISSING, fields, is_dataclass
+from dataclasses import MISSING, fields
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -14,14 +14,15 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
 from . import aws_errors as _aws_errors
+from .atomic import AtomicPrimitives
 from .attr_types import (
     _coerce_value,
     decode_json_field_from_storage,
     resolve_attribute_storage_type,
 )
+from .chunking import chunked as _chunked
 from .encryption_support import (
     decrypt_attr_value,
-    record_binding_from_item,
     record_binding_from_key,
     serialize_attr_value,
 )
@@ -50,6 +51,9 @@ from .table_count import query_count as _query_count
 from .table_count import scan_count as _scan_count
 from .table_iterators import query_iter as _query_iter
 from .table_iterators import scan_iter as _scan_iter
+from .table_records import is_empty as _is_empty
+from .table_records import stored_created_at_for, stored_model
+from .table_records import to_item as _to_item_record
 from .table_transact_get import transact_get as _transact_get
 from .transaction import (
     TransactConditionCheck,
@@ -73,34 +77,6 @@ if TYPE_CHECKING:
     from .update_builder import UpdateBuilder
 
 
-def _is_empty(value: Any) -> bool:
-    if value is None:
-        return True
-    if isinstance(value, datetime):
-        return (
-            value.year == datetime.min.year
-            and value.month == datetime.min.month
-            and value.day == datetime.min.day
-            and value.hour == 0
-            and value.minute == 0
-            and value.second == 0
-            and value.microsecond == 0
-        )
-    if value is False:
-        return True
-    if value == 0:
-        return True
-    if isinstance(value, (str, bytes, bytearray)) and len(value) == 0:
-        return True
-    if is_dataclass(value) and not isinstance(value, type):
-        return len(fields(value)) == 0
-    if isinstance(value, Mapping):
-        return len(value) == 0
-    if isinstance(value, (list, set, tuple)):
-        return len(value) == 0
-    return False
-
-
 def _backoff_seconds(attempt: int) -> float:
     seconds = 0.05 * (2.0 ** (attempt - 1))
     if seconds > 1.0:
@@ -113,13 +89,7 @@ def _now_rfc3339_nano() -> str:
     return now.strftime("%Y-%m-%dT%H:%M:%S") + f".{now.microsecond:06d}000Z"
 
 
-def _chunked[T](items: Sequence[T], size: int) -> Sequence[Sequence[T]]:
-    if size <= 0:
-        raise ValueError("size must be > 0")
-    return [items[i : i + size] for i in range(0, len(items), size)]
-
-
-class Table[T]:
+class Table[T](AtomicPrimitives):
     def __init__(
         self,
         model: ModelDefinition[T],
@@ -788,8 +758,13 @@ class Table[T]:
             assert_mutable_write_policy(self._model, "batch delete")
 
         requests: list[dict[str, Any]] = []
+        written: list[tuple[T, dict[str, Any]]] = []
         for item in puts:
-            requests.append({"PutRequest": {"Item": self._to_item(item)}})
+            # A batch put is a put: it resolves the item's creation time exactly
+            # as a single put does, before the request is built.
+            put_item = self._to_item(item, stored_created_at=self._stored_created_at_for(item))
+            written.append((item, put_item))
+            requests.append({"PutRequest": {"Item": put_item}})
 
         for key in deletes:
             if self._model.sk is None:
@@ -827,6 +802,11 @@ class Table[T]:
                     if sleep is not None:
                         sleep(_backoff_seconds(attempts))
 
+        # The batch is durable, so each value holds the lifecycle values its own
+        # put stored.
+        for written_item, written_map in written:
+            self._stored_model(written_item, written_map)
+
     def transact_get(self, keys: Sequence[Any], *, projection: list[str] | None = None) -> list[T | None]:
         return _transact_get(self, keys, projection=projection)
 
@@ -837,9 +817,17 @@ class Table[T]:
             raise ValidationError("a transaction supports at most 100 actions")
 
         transact_items: list[dict[str, Any]] = []
+        written: list[tuple[T, dict[str, Any]]] = []
         for action in actions:
             if isinstance(action, TransactPut):
-                req: dict[str, Any] = {"TableName": self._table_name, "Item": self._to_item(action.item)}
+                # A transactional put writes the whole item, so it resolves the
+                # stored creation time before the transaction is built.
+                put_item = self._to_item(
+                    action.item,
+                    stored_created_at=self._stored_created_at_for(action.item),
+                )
+                written.append((action.item, put_item))
+                req: dict[str, Any] = {"TableName": self._table_name, "Item": put_item}
                 if action.condition_expression:
                     req["ConditionExpression"] = action.condition_expression
                 if action.expression_attribute_names:
@@ -905,6 +893,11 @@ class Table[T]:
         except ClientError as err:  # pragma: no cover
             raise _aws_errors.map_transaction_error(err) from err
 
+        # The transaction committed, so each value holds the lifecycle values its
+        # own put stored.
+        for written_item, written_map in written:
+            self._stored_model(written_item, written_map)
+
     def put(
         self,
         item: T,
@@ -912,9 +905,16 @@ class Table[T]:
         condition_expression: str | None = None,
         expression_attribute_names: Mapping[str, str] | None = None,
         expression_attribute_values: Mapping[str, Any] | None = None,
-    ) -> None:
+    ) -> T:
+        """Write ``item`` and return the value that carries what it stored.
+
+        A managed creation time is set once per item, so a put of a value that
+        carries none keeps the one the item already stores. A frozen model cannot
+        hold that value, so the returned model does: keep using the returned
+        value rather than the one passed in.
+        """
         try:
-            dynamodb_item = self._to_item(item)
+            dynamodb_item = self._to_item(item, stored_created_at=self._stored_created_at_for(item))
             req: dict[str, Any] = {"TableName": self._table_name, "Item": dynamodb_item}
             if condition_expression:
                 req["ConditionExpression"] = condition_expression
@@ -926,6 +926,7 @@ class Table[T]:
             self._client.put_item(**req)
         except ClientError as err:  # pragma: no cover (depends on AWS error shapes)
             raise _aws_errors.map_client_error(err) from err
+        return self._stored_model(item, dynamodb_item)
 
     def save(
         self,
@@ -934,10 +935,10 @@ class Table[T]:
         condition_expression: str | None = None,
         expression_attribute_names: Mapping[str, str] | None = None,
         expression_attribute_values: Mapping[str, Any] | None = None,
-    ) -> None:
+    ) -> T:
         assert_mutable_write_policy(self._model, "save")
         assert_no_protected_overwrite(self._model, "save")
-        self.put(
+        return self.put(
             item,
             condition_expression=condition_expression,
             expression_attribute_names=expression_attribute_names,
@@ -1212,36 +1213,16 @@ class Table[T]:
     ) -> Any:
         return serialize_attr_value(self, attr_def, value, binding=binding)
 
-    def _to_item(self, item: T) -> dict[str, Any]:
-        if not is_dataclass(item):
-            raise ValidationError("item must be a dataclass instance")
+    def _to_item(self, item: T, *, stored_created_at: str | None = None) -> dict[str, Any]:
+        return _to_item_record(self, item, stored_created_at=stored_created_at)
 
-        binding = record_binding_from_item(self, item)
+    def _stored_created_at_for(self, item: T) -> str | None:
+        """The creation time this write must keep; see ``stored_created_at_for``."""
+        return stored_created_at_for(self, item)
 
-        out: dict[str, Any] = {}
-        now: str | None = None
-        for field_name, attr_def in self._model.attributes.items():
-            value = getattr(item, field_name)
-            if "created_at" in attr_def.roles or "updated_at" in attr_def.roles:
-                if now is None:
-                    now = self._now()
-                value = now
-            elif "version" in attr_def.roles and _is_empty(value):
-                value = 0
-            if attr_def.omitempty and _is_empty(value):
-                continue
-            out[attr_def.attribute_name] = self._serialize_attr_value(
-                attr_def,
-                value,
-                binding=binding,
-            )
-
-        if self._model.pk.attribute_name not in out:
-            raise ValidationError("missing pk")
-        if self._model.sk is not None and self._model.sk.attribute_name not in out:
-            raise ValidationError("missing sk")
-
-        return out
+    def _stored_model(self, item: T, dynamodb_item: Mapping[str, Any]) -> T:
+        """The value that carries what this write stored; see ``stored_model``."""
+        return cast("T", stored_model(self, item, dynamodb_item))
 
     def _attribute_by_role(self, role: str) -> AttributeDefinition | None:
         for attr_def in self._model.attributes.values():

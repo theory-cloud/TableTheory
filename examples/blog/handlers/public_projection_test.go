@@ -11,12 +11,12 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/examples/blog/models"
-	"github.com/theory-cloud/tabletheory/v6/examples/blog/services"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
-	"github.com/theory-cloud/tabletheory/v6/pkg/testing/fakedb"
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/examples/blog/models"
+	"github.com/theory-cloud/tabletheory/v7/examples/blog/services"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/pkg/testing/fakedb"
 )
 
 func newBlogTestDB(t *testing.T) core.ExtendedDB {

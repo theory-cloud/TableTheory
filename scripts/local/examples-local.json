@@ -316,6 +316,11 @@
       "class": "L3",
       "gap": "Deployed-stack subject (docs/125 true limit). The local counterpart runs the real DynamoDB Local tables and the archive event source through real Streams; only Function URL IAM policy authentication is not evaluated locally (docs/125: IAM policy evaluation).",
       "description": "Local replacement for scripts/smoke.sh; executed inside the smoke.sh row against the RIE-hosted Go, Node and Python handlers, with the archive handler driven by a real DynamoDB stream REMOVE record."
+    },
+    "examples/atomic-primitives/main.go": {
+      "run": "go-atomic-primitives",
+      "class": "L1",
+      "description": "Opt-in managed timestamps (created_at written once, updated_at advanced, an untagged column left alone) plus the atomic increment and monotonic advance primitives, each asserted against real DynamoDB Local writes."
     }
   },
   "suites": {

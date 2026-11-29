@@ -60,6 +60,7 @@ groups:
       - { id: feature-crud,          title: CRUD & Marshaling,       url: /features/crud/,                    icon: layers }
       - { id: feature-lock,          title: Optimistic Locking,      url: /features/optimistic-locking/,      icon: shield-check }
       - { id: feature-timestamps,    title: Lifecycle Timestamps,    url: /features/lifecycle-timestamps/,    icon: clock }
+      - { id: feature-atomic,        title: Atomic Primitives,       url: /features/atomic-primitives/,       icon: hash }
       - { id: feature-ttl,           title: TTL,                     url: /features/ttl/,                     icon: hourglass }
       - { id: feature-encryption,    title: Encryption,              url: /features/encryption/,              icon: lock,        tag: ga }
       - { id: feature-transactions,  title: Transactions,            url: /features/transactions/,            icon: git-branch }
@@ -208,6 +209,7 @@ url_to_id:
   /features/crud/:                         feature-crud
   /features/optimistic-locking/:           feature-lock
   /features/lifecycle-timestamps/:         feature-timestamps
+  /features/atomic-primitives/:            feature-atomic
   /features/ttl/:                          feature-ttl
   /features/encryption/:                   feature-encryption
   /features/transactions/:                 feature-transactions

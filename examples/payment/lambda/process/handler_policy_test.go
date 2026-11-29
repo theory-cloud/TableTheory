@@ -16,12 +16,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	payment "github.com/theory-cloud/tabletheory/v6/examples/payment"
-	"github.com/theory-cloud/tabletheory/v6/examples/payment/utils"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
-	"github.com/theory-cloud/tabletheory/v6/pkg/testing/fakedb"
+	"github.com/theory-cloud/tabletheory/v7"
+	payment "github.com/theory-cloud/tabletheory/v7/examples/payment"
+	"github.com/theory-cloud/tabletheory/v7/examples/payment/utils"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/pkg/testing/fakedb"
 )
 
 const policyTestSecret = "policy-test-secret"

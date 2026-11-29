@@ -10,13 +10,13 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/expr"
-	"github.com/theory-cloud/tabletheory/v6/internal/fieldcodec"
-	"github.com/theory-cloud/tabletheory/v6/internal/reflectutil"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
-	"github.com/theory-cloud/tabletheory/v6/pkg/marshal"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/internal/expr"
+	"github.com/theory-cloud/tabletheory/v7/internal/fieldcodec"
+	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/marshal"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
 
 const operationUpdateItem = "UpdateItem"
@@ -810,11 +810,17 @@ func (q *Query) batchCreateWithBatchWriteItemExecutor(itemsValue reflect.Value, 
 		// still gets written; without options the first failure aborts,
 		// matching the legacy BatchCreate behavior.
 		marshaledItems := make([]any, 0, end-i)
+		marshaledValues := make([]marshaledPut, 0, end-i)
 		writeRequests := make([]types.WriteRequest, 0, end-i)
 		for j := i; j < end; j++ {
 			item := itemsValue.Index(j).Interface()
 
 			av, err := q.marshalItem(item)
+			if err == nil {
+				// A batch put is a put: it resolves the item's creation time
+				// from the item, exactly as a single put does.
+				err = q.resolveStoredCreatedAt(item, av)
+			}
 			if err != nil {
 				wrapped := fmt.Errorf("failed to marshal item %d: %w", j, err)
 				if handlerErr := handleBatchUpdateError(opts, item, err, wrapped); handlerErr != nil {
@@ -827,6 +833,7 @@ func (q *Query) batchCreateWithBatchWriteItemExecutor(itemsValue reflect.Value, 
 			// successfully marshaled can be part of the chunk write, so only
 			// they are candidates for a chunk-write failure report.
 			marshaledItems = append(marshaledItems, item)
+			marshaledValues = append(marshaledValues, marshaledPut{model: item, item: av})
 			writeRequests = append(writeRequests, types.WriteRequest{
 				PutRequest: &types.PutRequest{
 					Item: av,
@@ -845,6 +852,10 @@ func (q *Query) batchCreateWithBatchWriteItemExecutor(itemsValue reflect.Value, 
 			if handlerErr := reportUnprocessedChunkFailure(opts, marshaledItems, positions, err); handlerErr != nil {
 				return handlerErr
 			}
+		} else {
+			// The chunk is durable, so each value that produced it now holds the
+			// lifecycle values its own write stored.
+			q.recordBatchStoredTimestamps(marshaledValues)
 		}
 
 		processed += end - i
@@ -888,12 +899,18 @@ func (q *Query) batchCreateWithLegacyBatchExecutor(itemsValue reflect.Value, opt
 		Items:     make([]map[string]types.AttributeValue, 0, itemsValue.Len()),
 	}
 	created := make([]any, 0, itemsValue.Len())
+	marshaledValues := make([]marshaledPut, 0, itemsValue.Len())
 
 	// Convert items to AttributeValues
 	for i := 0; i < itemsValue.Len(); i++ {
 		item := itemsValue.Index(i).Interface()
 
 		av, err := q.marshalItem(item)
+		if err == nil {
+			// The legacy batch executor writes puts too, so it resolves the
+			// stored creation time exactly as the BatchWriteItem path does.
+			err = q.resolveStoredCreatedAt(item, av)
+		}
 		if err != nil {
 			wrapped := fmt.Errorf("failed to convert item %d: %w", i, err)
 			if handlerErr := handleBatchUpdateError(opts, item, err, wrapped); handlerErr != nil {
@@ -903,6 +920,7 @@ func (q *Query) batchCreateWithLegacyBatchExecutor(itemsValue reflect.Value, opt
 		}
 
 		created = append(created, item)
+		marshaledValues = append(marshaledValues, marshaledPut{model: item, item: av})
 		batchWrite.Items = append(batchWrite.Items, av)
 	}
 
@@ -918,6 +936,10 @@ func (q *Query) batchCreateWithLegacyBatchExecutor(itemsValue reflect.Value, opt
 	if opts != nil && opts.ProgressCallback != nil {
 		opts.ProgressCallback(itemsValue.Len(), itemsValue.Len())
 	}
+
+	// The batch is durable, so each value holds the lifecycle values it stored.
+	q.recordBatchStoredTimestamps(marshaledValues)
+
 	return nil
 }
 

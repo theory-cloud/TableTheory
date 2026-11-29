@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
 
 const defaultVersionField = "version"

@@ -28,11 +28,11 @@ func (m ModernUser) TableName() string {
 
 // LegacyUser uses snake_case naming convention
 type LegacyUser struct {
-	_         struct{} `theorydb:"naming:snake_case"`
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	UserId    string `theorydb:"pk"`
-	Email     string `theorydb:"sk"`
+	_         struct{}  `theorydb:"naming:snake_case"`
+	CreatedAt time.Time `theorydb:"created_at"`
+	UpdatedAt time.Time `theorydb:"updated_at"`
+	UserId    string    `theorydb:"pk"`
+	Email     string    `theorydb:"sk"`
 	FirstName string
 	LastName  string
 }
@@ -44,11 +44,11 @@ func (l LegacyUser) TableName() string {
 // DynamORMUser preserves legacy DynamORM semantics:
 // PK/SK stay uppercase, other attributes use camelCase.
 type DynamORMUser struct {
-	_         struct{} `theorydb:"naming:dynamorm"`
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	UserID    string `theorydb:"pk"`
-	Entity    string `theorydb:"sk"`
+	_         struct{}  `theorydb:"naming:dynamorm"`
+	CreatedAt time.Time `theorydb:"created_at"`
+	UpdatedAt time.Time `theorydb:"updated_at"`
+	UserID    string    `theorydb:"pk"`
+	Entity    string    `theorydb:"sk"`
 	FirstName string
 	LastName  string
 }

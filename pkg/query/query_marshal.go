@@ -7,10 +7,10 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/expr"
-	"github.com/theory-cloud/tabletheory/v6/internal/fieldcodec"
-	"github.com/theory-cloud/tabletheory/v6/internal/reflectutil"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/internal/expr"
+	"github.com/theory-cloud/tabletheory/v7/internal/fieldcodec"
+	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
 
 func (q *Query) marshalItem(item any) (map[string]types.AttributeValue, error) {
@@ -92,7 +92,14 @@ func (q *Query) marshalFieldSourceValue(fieldMeta *model.FieldMetadata, fieldVal
 	valueToConvert := fieldValue.Interface()
 
 	switch {
-	case fieldMeta.IsCreatedAt || fieldMeta.IsUpdatedAt:
+	case fieldMeta.IsUpdatedAt:
+		return now, nil
+	case fieldMeta.IsCreatedAt:
+		// A managed creation time the model already carries is the item's
+		// creation time; only a write that is the creation takes the clock.
+		if existing, ok := valueToConvert.(time.Time); ok && !existing.IsZero() {
+			return existing, nil
+		}
 		return now, nil
 	case fieldMeta.IsVersion:
 		if fieldValue.IsZero() {
@@ -189,32 +196,30 @@ func (q *Query) marshalItemTagged(item any) (map[string]types.AttributeValue, er
 	return out, nil
 }
 
-func (q *Query) updateTimestampsInModel() {
-	if q == nil || q.rawMetadata == nil || q.model == nil {
-		return
-	}
+// applyTimestampsFromItem records in the model exactly the lifecycle values the
+// write is about to store, by reading them back out of the item it just
+// marshaled.
+//
+// Reading the marshaled item rather than taking a second clock sample is what
+// makes a managed creation time stable: the value the caller now holds is
+// byte-for-byte the value that was stored, so writing that model again preserves
+// it instead of moving it by however long the two clock reads were apart.
+func (q *Query) applyTimestampsFromItem(item map[string]types.AttributeValue) {
+	q.recordStoredTimestamps(q.model, item)
+}
 
-	modelValue := reflect.ValueOf(q.model)
-	if modelValue.Kind() != reflect.Pointer || modelValue.IsNil() {
-		return
+// lifecycleTimeInItem reads one stored lifecycle timestamp back out of a
+// marshaled item.
+func lifecycleTimeInItem(item map[string]types.AttributeValue, dbName string) (time.Time, bool) {
+	stored, ok := item[dbName].(*types.AttributeValueMemberS)
+	if !ok {
+		return time.Time{}, false
 	}
-	modelValue = modelValue.Elem()
-	if modelValue.Kind() != reflect.Struct {
-		return
+	parsed, err := time.Parse(time.RFC3339Nano, stored.Value)
+	if err != nil {
+		return time.Time{}, false
 	}
-
-	now := time.Now()
-
-	for _, fieldMeta := range q.rawMetadata.Fields {
-		if fieldMeta == nil || (!fieldMeta.IsCreatedAt && !fieldMeta.IsUpdatedAt) {
-			continue
-		}
-
-		field := modelValue.FieldByIndex(fieldMeta.IndexPath)
-		if field.CanSet() && field.Type() == reflect.TypeOf(time.Time{}) {
-			field.Set(reflect.ValueOf(now))
-		}
-	}
+	return parsed, true
 }
 
 // OrFilter adds an OR filter condition

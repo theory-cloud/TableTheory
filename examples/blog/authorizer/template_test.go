@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"github.com/theory-cloud/tabletheory/v6/examples/blog/models"
+	"github.com/theory-cloud/tabletheory/v7/examples/blog/models"
 )
 
 const testMethodArn = "arn:aws:execute-api:us-east-1:123456789012:api/dev/POST/posts"

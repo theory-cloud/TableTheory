@@ -62,6 +62,31 @@ table.update(
 
 Fields absent from the mapping remain unchanged.
 
+## Pattern: Managed timestamps are set once per item
+
+`created_at` is managed: the write that creates an item sets it, and every later
+write of that item keeps the stored value. That holds for a value that carries no
+creation time at all — a modified copy, a `dataclasses.replace` result, a rebuild
+from a literal — because the *write* asks the item what it stores.
+
+A frozen model cannot hold what the write stored, so `put` and `save` return the
+value that does. Keep using the returned value:
+
+```python
+from dataclasses import replace
+
+stored = table.put(Note(pk="USER#1", sk="NOTE#welcome", body="Hi."))
+stored.created_at  # the creation time the write stored
+
+table.put(replace(stored, body="Edited."))  # keeps that creation time
+```
+
+Passing a value that carries no creation time is still safe — the write resolves
+the stored creation time — but the returned value is what makes your own state
+agree with what is stored. Nothing about this depends on the object's identity or
+hash, so an unhashable model (a dataclass with a `dict` field) behaves like any
+other.
+
 ## Pattern: Lazy pagination for large reads
 
 Use `query_iter` and `scan_iter` when a caller may stop before consuming every page. The generator fetches the next

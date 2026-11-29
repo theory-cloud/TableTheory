@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"time"
 
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 )
 
 const (

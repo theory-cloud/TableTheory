@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 )
 
 // contextCapturingScanExecutor records the context installed on it and reports a

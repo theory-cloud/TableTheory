@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	tabletheory "github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
-	"github.com/theory-cloud/tabletheory/v6/pkg/testing/fakedb"
+	tabletheory "github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/pkg/testing/fakedb"
 )
 
 // lifecycleClocksPath is the shared lifecycle-clock table the Go, TypeScript
@@ -168,8 +168,9 @@ func lifecycleStampToken(av types.AttributeValue, stamps map[string]string) stri
 		}
 	}
 	if text.Value == "0001-01-01T00:00:00Z" {
-		// The zero time.Time is what the transactional writer stores for a
-		// lifecycle field: that path does not stamp at all.
+		// A writer that does not stamp stores the model's zero time.Time. No row
+		// declares it any more: both writer paths of every runtime stamp, so a
+		// zero here is a restamp-to-zero regression the row assertions catch.
 		return "unstamped"
 	}
 	return "wall_clock"
@@ -185,7 +186,7 @@ func TestSharedLifecycleClockTableGoColumn(t *testing.T) {
 	require.Contains(t, fixture.Runtimes, "go")
 	require.Equal(t, []string{"put", "transact_write"}, fixture.WriterPaths)
 	require.Equal(t, []string{"fixed", "advancing", "missing"}, fixture.ClockModes)
-	require.Contains(t, fixture.Expectations, "unstamped")
+	require.Contains(t, fixture.Expectations, "wall_clock")
 	require.Len(t, fixture.Rows, len(fixture.ClockModes),
 		"the shared table must declare one row per clock mode")
 

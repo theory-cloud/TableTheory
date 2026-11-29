@@ -51,8 +51,44 @@
   Python never had a counterpart. Semver decision: this removed-API change is release-major material and must not ship
   as a patch/minor.
 
+### Breaking Changes (v7)
+
+* **go:** managed lifecycle timestamps are now explicit opt-in. The Go runtime no longer infers `created_at` /
+  `updated_at` from a field *name*: a `time.Time` field called `CreatedAt` or `UpdatedAt` is an ordinary attribute
+  unless it carries `theorydb:"created_at"` / `theorydb:"updated_at"`. Previously every such field was stamped with the
+  write clock on every create/save, silently rewriting columns the application owned — which is why downstream products
+  renamed `CreatedAt` to `RowCreatedAt` to keep their data. Models that want managed timestamps add the tag; models that
+  own the column change nothing and may drop the rename. TypeScript (`roles: ['created_at']`) and Python
+  (`roles=[Role.CREATED_AT]`) never inferred from a name, so nothing changes there. Model registration now reports the
+  exact field and the tag that restores the old behaviour on `Metadata.Warnings`. See `docs/migration/v7.md`.
+  Semver decision: this is release-major material and must not ship as a patch/minor.
+
 ### Behavior Changes
 
+* **all runtimes:** managed `created_at` is written once *per item*, on every write path. The rule belongs to the
+  write, not to the value the caller holds: a write of an item that already stores a creation time keeps the stored
+  value for the original model, a modified copy, a reload, a rebuild from a literal, and a value that carries no
+  creation time at all. `put`, `create`/`save`, batch create, batch write and the transactional put all resolve the
+  stored creation time before they write (one small consistent read, projected to that attribute), so a repeated put,
+  a retried batch flush and a retried transaction no longer move an item's creation time; `updated_at` still advances
+  on every write. The resolved value is also recorded back into the caller's model where the runtime can mutate it (Go
+  structs, TypeScript objects). A managed write whose stored creation time cannot be read fails rather than inventing
+  one. See `docs/features/lifecycle-timestamps.md`.
+* **py:** `Table.put` and `Table.save` now return the model that carries what the write stored, so a frozen dataclass —
+  which the runtime must never mutate — has a way to hold the managed `created_at`/`updated_at` values. The return value
+  is additive: existing code that ignores it keeps working, and passing a value that carries no creation time is still
+  safe because the write resolves the stored one. This replaces the internal record that keyed managed values by
+  identity/equality, which silently lost unhashable frozen models (a dataclass with a dict field) and treated a
+  `dataclasses.replace` copy as a different value. See `docs/features/lifecycle-timestamps.md`.
+* **go:** the transactional put (`Transact().Put` / `Transact().Create` / `DB.TransactWrite`) now stamps the managed
+  lifecycle attributes, matching TypeScript and Python. Previously that path wrote the model's zero timestamps, so a
+  transactional put of an opted-in model stored `0001-01-01T00:00:00Z` as both `created_at` and `updated_at` — moving an
+  item's creation time to zero, and zeroing its update time. It now sets the creation time once (kept from the value the
+  model carries, otherwise resolved from the item) and advances `updated_at`. The delete/update/condition-check shapes,
+  and the type representation of the transactional writer (nil collections), are unchanged. The item preflight
+  (`MarshalItemForWriterPath`) follows: the transactional path now needs the writer's clock for a lifecycle model, and an
+  exact-equality claim between the two writer paths is a fixed-clock claim for every runtime. See
+  `docs/features/lifecycle-timestamps.md` and `contract-tests/serialization/lifecycle-clocks.yml`.
 * **ts, py:** `ensureTable` / `ensure_table` no longer enables TTL on a table that already exists. This matches Go's
   `DB.EnsureTable`, which is the reference: an existing table is left exactly as it is, with no `UpdateTimeToLive` or
   `DescribeTimeToLive` call. New tables are still created with TTL, and `createTable` / `create_table` still converges
@@ -66,6 +102,20 @@
 
 ### Features
 
+* add the two single-item atomic primitives in Go, TypeScript and Python, so a product never hand-writes them again:
+  `increment(key, attribute, by)` returns the value the write produced from one `UpdateItem` with `ADD` and
+  `ReturnValues UPDATED_NEW` (no read-modify-write; an absent attribute is a counter at zero), and
+  `advance(key, attribute, value)` moves an attribute only forward through a conditional `SET` guarded by
+  `attribute_not_exists(x) OR x < value`, reporting `Advanced=false` instead of failing when a concurrent writer already
+  moved it further. Both validate the attribute against the model and refuse keys, the version lock, managed lifecycle
+  timestamps, the TTL attribute, encrypted fields and non-numeric attributes. Go: `tabletheory.Increment` /
+  `tabletheory.Advance` over the additive `core.AtomicCounter` extension interface; TypeScript:
+  `TheorydbClient.increment` / `.advance` and the same on `db.model(...)`; Python: `Table.increment` / `Table.advance`
+  returning `AdvanceResult`. See `docs/features/atomic-primitives.md` and `examples/atomic-primitives`.
+* **contract:** pin the managed-timestamp rules and the atomic primitives in two new shared cross-runtime conformance
+  tables (`contract-tests/serialization/lifecycle-timestamps.yml` and `atomic-primitives.yml`), asserted for Go,
+  TypeScript and Python in the always-on cross-runtime gate and integrity-pinned by
+  `scripts/verify-cross-runtime-fixtures.py`.
 * **go:** add `NewWithClient` and a state-backed `pkg/testing/fakedb` consumer test fake
 * **contract:** validate the Go state-backed fake against the P0 contract corpus
 * **ts:** add a stateful DynamoDB `send()` fake to the public testkit
@@ -82,6 +132,10 @@
 
 ### Bug Fixes
 
+* **all runtimes:** a managed `created_at` is no longer restamped by every put, and a Go field named `CreatedAt` /
+  `UpdatedAt` without the timestamp tag is no longer overwritten by the runtime
+* **go:** record the exact lifecycle values a write stored back into the model, instead of a second clock sample taken
+  after the write, so a reused model reproduces the stored `created_at` byte-for-byte
 * **go:** refuse data-copying `AutoMigrateWithOptions` migrations that would write plaintext into a target
   `theorydb:"encrypted"` field, before any table is created or any row is copied, and encrypt plaintext through the
   configured session KMS key when one is present
@@ -155,6 +209,35 @@
 * **go:** release `pkg/protection.SecureBodyReader`'s request-concurrency slot before its timeout cleanup instead of after it. A client that declares a body and withholds it leaves a Go HTTP/1 request body whose reader and `Close` both wait on the stalled socket; the timeout path previously closed the body and joined the reader before releasing the slot, so the slot was held until the client disconnected and `MaxConcurrentReq` stalled connections rejected every other request. The slot is now released no later than `MaxRequestTimeout`, ahead of the close and join, which can still block the calling handler (the reader is joined, not abandoned) until the client disconnects or a transport deadline fires; a server- or upstream-level body-read deadline remains the robust fix for live HTTP/1 requests. A regression test drives a real HTTP/1 server and a client that withholds its declared body, alongside a complete-body success control
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
+
+## [7.0.0-rc](https://github.com/theory-cloud/TableTheory/compare/v6.6.0...v7.0.0-rc) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **runtime:** Go models with a `time.Time` field named `CreatedAt` or `UpdatedAt` that does not carry the timestamp tag no longer have that field managed. Add `theorydb:"created_at"` / `theorydb:"updated_at"` to opt in. Models that own the column change nothing and may drop the `RowCreatedAt` rename. See docs/migration/v7.md.
+
+### Features
+
+* **runtime:** close the TT-G1 framework gaps (opt-in timestamps, atomic increment, monotonic advance) ([#879](https://github.com/theory-cloud/TableTheory/issues/879)) ([96d8d61](https://github.com/theory-cloud/TableTheory/commit/96d8d6182d83f1a7f3eab75ac066c03d49c0208c))
+* **runtime:** promote TT-G1 primitives, CI fixes and dependency bumps to premain ([2b5d7dd](https://github.com/theory-cloud/TableTheory/commit/2b5d7dd0854590aefbeab2dc7a2bd582f7441aff))
+
+
+### Bug Fixes
+
+* **ci:** classify review-event semantic-import runs from the PR base ([fa5a671](https://github.com/theory-cloud/TableTheory/commit/fa5a67150d480f2fc5cbec63a500664b443dfa5e))
+* **ci:** classify review-event semantic-import runs from the PR base ([efb4f54](https://github.com/theory-cloud/TableTheory/commit/efb4f54c076b691137df47da3ebd9393fc713ec8))
+* **ci:** decide the security gate's entry point on real paths, and release hygiene on the base branch ([ccf0903](https://github.com/theory-cloud/TableTheory/commit/ccf0903daab4f29a990aafdf92723bc7ef99b174))
+* **ci:** make release hygiene a no-op off the release bases ([b8ca635](https://github.com/theory-cloud/TableTheory/commit/b8ca635655583a3870a805bc26e9ebe6b747d877))
+* **ci:** record the rubric and builds gates for the review-event fix ([75882c4](https://github.com/theory-cloud/TableTheory/commit/75882c42fc97c9973ce501c70b76ef71ad861bc7))
+* **ci:** record the rubric gate for the CI gate fixes ([f18f9a7](https://github.com/theory-cloud/TableTheory/commit/f18f9a76d48a5a90860c7512a73db94575106bab))
+* **ci:** resolve the Lambda-runtime gate's entry point on real paths ([795b299](https://github.com/theory-cloud/TableTheory/commit/795b2991618475ecb3e77011c7218c5f4d9ba10c))
+* **deps:** bump pyyaml from 6.0.3 to 6.0.4 in the python lambda example ([4a6f424](https://github.com/theory-cloud/TableTheory/commit/4a6f424ab1a0552638dc401d23288b84816a6198))
+* **deps:** bump the github-actions group ([a8c5ddc](https://github.com/theory-cloud/TableTheory/commit/a8c5ddc0be3e580aa91225a79c365436044cbf99))
+* **deps:** consolidate the open dependabot bumps ([#877](https://github.com/theory-cloud/TableTheory/issues/877), [#872](https://github.com/theory-cloud/TableTheory/issues/872)) ([41e4722](https://github.com/theory-cloud/TableTheory/commit/41e4722da3113cc39cdff15f7c3bf674d73f838a))
+* **deps:** re-collect the evidence records the dependency bumps reach ([1750260](https://github.com/theory-cloud/TableTheory/commit/17502602d321874717131e03bd01d6633db962e0))
+* **deps:** record the rubric gate for the dependency bumps ([ba06b89](https://github.com/theory-cloud/TableTheory/commit/ba06b89b4acec0f7dd5a449f5793e7faad1ff5be))
+* **release:** back-merge published 6.6.0 into staging ([093e64b](https://github.com/theory-cloud/TableTheory/commit/093e64b6cdef6dfa3b3d0d879ac2169beca23d8c))
 
 ## [6.6.0](https://github.com/theory-cloud/TableTheory/compare/v6.6.0-rc...v6.6.0) (2026-11-26)
 

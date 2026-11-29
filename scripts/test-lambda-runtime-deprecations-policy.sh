@@ -659,6 +659,47 @@ No runtime here
 expect_success_contains "surfaces 5 (cdk 2, template 2, snippet 1)" node "${synthetic_checker}"
 rm -f "${synthetic}/docs/search.json"
 
+# --- the entry point is decided on resolved real paths ----------------------
+# A gate that never runs is a gate that passes, silently, for every tree. The
+# checker decides "am I the entry point?" before it calls main(), so a wrong
+# answer there disables the whole scan: invoking it through a symlinked path (the
+# macOS `/var` -> `/private/var` temporary directory, a linked checkout, a
+# wrapper's link farm) compared two spellings of the same file, skipped main(),
+# and exited 0 having scanned nothing.
+#
+# The probes below therefore drive the checker through a symlinked root and
+# assert on what a scan produces, not on an exit status alone: a silent exit 0 and
+# a scan that finds nothing are the same number, so only the shipped summary line
+# and the gate's own FAIL line can tell them apart.
+write_healthy_tree "${synthetic}"
+symlinked_root="${tmpdir}/symlinked-root"
+ln -s "${synthetic}" "${symlinked_root}"
+symlinked_checker="${symlinked_root}/scripts/check-lambda-runtime-deprecations.mjs"
+
+# The symlinked bare path really scans the whole declared scope.
+expect_success_contains "surfaces 5 (cdk 2, template 2, snippet 1)" node "${symlinked_checker}"
+expect_success_contains "declarations 5" node "${symlinked_checker}"
+
+# And it really judges what it scanned: a deprecated runtime planted behind the
+# same symlinked path fails the gate instead of passing it.
+write_surface "${synthetic}" "${surface_a}" "const fn = { runtime: lambda.Runtime.NODEJS_20_X };
+"
+expect_failure_reports_a_fail_line \
+  "declares 'nodejs20.x', which AWS has deprecated" \
+  node "${symlinked_checker}"
+
+# The same holds for the class that is read through the YAML and snippet paths,
+# so the symlinked entry point is proven for every read path, not just for CDK.
+write_healthy_tree "${synthetic}"
+write_surface "${synthetic}" "${template_a}" "Globals:
+  Function:
+    Runtime: provided.al2
+"
+expect_failure_reports_a_fail_line \
+  "declares 'provided.al2', which AWS has deprecated" \
+  node "${symlinked_checker}"
+rm -f "${symlinked_root}"
+
 # Ordinary valid sources and joined work keep passing after the hostile cases.
 write_healthy_tree "${synthetic}"
 expect_success_contains "surfaces 5 (cdk 2, template 2, snippet 1)" node "${synthetic_checker}"

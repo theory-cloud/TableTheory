@@ -1,0 +1,52 @@
+version: 1
+
+# Shared, language-neutral conformance table for the two single-item atomic
+# primitives.
+#
+# Every product that keeps a per-partition sequence or a "how far retention has
+# passed this partition" marker was writing its own `ADD 1` and its own
+# conditional `SET`. Both shapes are one UpdateItem with an operator that is easy
+# to get subtly wrong and silent when it is: a lost increment, or a floor that
+# moves backwards because the condition was written the wrong way round.
+#
+# These facts pin the operator semantics every runtime must implement, so a
+# product never has to re-derive them:
+#
+#   * increment is one UpdateItem with ADD and ReturnValues UPDATED_NEW, so it
+#     reports the value the write produced and never reads first;
+#   * an absent attribute is a counter at zero, so the first increment of a fresh
+#     item yields the operand (the item need not exist at all);
+#   * advance only ever moves an attribute forward, so it converges on the
+#     highest proposed value and a smaller proposal is a no-op;
+#   * "no-op" is a report, not an error: a lost race must not be a failure.
+
+name: atomic-primitives
+description: >
+  Atomic increment and monotonic advance semantics, per runtime, so a sequence
+  primitive and a retention floor behave identically in Go, TypeScript and
+  Python.
+
+runtimes: [go, ts, py]
+
+primitives: [increment, advance]
+
+# The complete set of facts a runtime column must satisfy. Every expectation is
+# a quoted string so the three YAML parsers agree on it: a bare `true` is a
+# boolean to some readers and a string to others, and this table must never
+# depend on which.
+#
+# Adding or renaming a fact is a contract change: all three runtimes, this table
+# and the fixture pin move together.
+facts:
+  # increment
+  increment_fresh_item_reports_operand: {go: "true", ts: "true", py: "true"}
+  increment_accumulates: {go: "true", ts: "true", py: "true"}
+  increment_reports_the_written_value: {go: "true", ts: "true", py: "true"}
+  increment_accepts_a_negative_operand: {go: "true", ts: "true", py: "true"}
+
+  # advance
+  advance_from_absent_reports_advanced: {go: "true", ts: "true", py: "true"}
+  advance_forward_reports_advanced: {go: "true", ts: "true", py: "true"}
+  advance_backwards_reports_not_advanced: {go: "true", ts: "true", py: "true"}
+  advance_backwards_keeps_the_higher_value: {go: "true", ts: "true", py: "true"}
+  advance_equal_reports_not_advanced: {go: "true", ts: "true", py: "true"}
