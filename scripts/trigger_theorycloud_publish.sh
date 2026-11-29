@@ -81,9 +81,11 @@ resolve_stage() {
 
 default_publish_url_for_stage() {
   local stage="$1"
+  # Each stage's publish endpoint is the KnowledgeTheory publish API of that
+  # stage: the endpoint a stage's publisher role is allowed to call.
   case "${stage}" in
-    lab) printf '%s\n' 'https://l0lw87lsp1.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud' ;;
-    live) printf '%s\n' 'https://at3k47vix3.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud' ;;
+    lab) printf '%s\n' 'https://605avngua8.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud' ;;
+    live) printf '%s\n' 'https://6zx3v8djde.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud' ;;
     *) return 1 ;;
   esac
 }

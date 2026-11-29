@@ -12,6 +12,7 @@ import (
 
 	"github.com/theory-cloud/tabletheory/v7/internal/expr"
 	"github.com/theory-cloud/tabletheory/v7/internal/fieldcodec"
+	"github.com/theory-cloud/tabletheory/v7/internal/managedtime"
 	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
@@ -396,7 +397,7 @@ func (q *Query) updateFieldMetadata(fieldName string) (*model.FieldMetadata, err
 
 func (q *Query) appendUpdatedAtAndVersionUpdates(builder *expr.Builder, modelValue reflect.Value) error {
 	if q.rawMetadata.UpdatedAtField != nil {
-		if err := builder.AddUpdateSet(q.rawMetadata.UpdatedAtField.DBName, time.Now()); err != nil {
+		if err := builder.AddUpdateSet(q.rawMetadata.UpdatedAtField.DBName, managedtime.Now(nil)); err != nil {
 			return fmt.Errorf("failed to build updated_at update: %w", err)
 		}
 	}

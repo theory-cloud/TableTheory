@@ -39,6 +39,7 @@ type lifecycleClocksFixtureRow struct {
 	Expect               map[string]map[string]string `yaml:"expect"`
 	PutEqualsTransact    map[string]bool              `yaml:"put_equals_transact_write"`
 	ExactEqualitySupport map[string]bool              `yaml:"exact_equality_supported"`
+	WallClockUTC         map[string]bool              `yaml:"wall_clock_utc"`
 	Mode                 string                       `yaml:"mode"`
 }
 
@@ -150,6 +151,22 @@ func captureLifecycleTransact(t *testing.T, clock *lifecycleClock) map[string]ty
 	return items[0]
 }
 
+// assertLifecycleUTCSpelled asserts a stored managed timestamp is the UTC text
+// of its own instant: re-spelling the parsed instant in UTC must reproduce the
+// stored text exactly. This is the `wall_clock_utc` claim of the shared table,
+// and it is the half of the contract a host time zone can silently break — a
+// value written in the host zone parses to the same instant and spells
+// differently.
+func assertLifecycleUTCSpelled(t *testing.T, label string, av types.AttributeValue) {
+	t.Helper()
+	text, ok := av.(*types.AttributeValueMemberS)
+	require.True(t, ok, "%s must be stored as a string", label)
+	parsed, err := time.Parse(time.RFC3339Nano, text.Value)
+	require.NoError(t, err, "%s must be an RFC3339Nano instant, got %q", label, text.Value)
+	assert.Equal(t, parsed.UTC().Format(time.RFC3339Nano), text.Value,
+		"%s must be stored in UTC so the text depends on the instant, not on the host zone", label)
+}
+
 // lifecycleStampToken names the stored lifecycle value in the fixture's
 // vocabulary instead of comparing against a value the test invented.
 func lifecycleStampToken(av types.AttributeValue, stamps map[string]string) string {
@@ -190,11 +207,27 @@ func TestSharedLifecycleClockTableGoColumn(t *testing.T) {
 	require.Len(t, fixture.Rows, len(fixture.ClockModes),
 		"the shared table must declare one row per clock mode")
 
+	// The table is asserted on a host whose local zone is not UTC: a writer that
+	// leaked the process zone into the stored text would look correct on a UTC
+	// host (Lambda, CI) and wrong on every other one, which is exactly the
+	// failure the shared table exists to catch.
+	nonUTCMarshalHost(t)
+
 	for _, row := range fixture.Rows {
 		t.Run(row.Mode, func(t *testing.T) {
 			clock := newLifecycleClock(t, row.Mode, fixture.Stamps)
 			put := captureLifecyclePut(t, clock)
 			transact := captureLifecycleTransact(t, clock)
+
+			wantUTC, declared := row.WallClockUTC["go"]
+			require.True(t, declared, "row %s declares no go wall_clock_utc claim", row.Mode)
+			assert.Equal(t, wantUTC, true, "row %s must require the go column to store UTC text", row.Mode)
+			if wantUTC {
+				assertLifecycleUTCSpelled(t, "put createdAt", put["createdAt"])
+				assertLifecycleUTCSpelled(t, "put updatedAt", put["updatedAt"])
+				assertLifecycleUTCSpelled(t, "transact_write createdAt", transact["createdAt"])
+				assertLifecycleUTCSpelled(t, "transact_write updatedAt", transact["updatedAt"])
+			}
 
 			wantPut, ok := row.Expect["put"]["go"]
 			require.True(t, ok, "row %s declares no go put expectation", row.Mode)

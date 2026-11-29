@@ -8,7 +8,6 @@ import (
 	"io"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -317,7 +316,7 @@ func (tx *Transaction) applyUpdatedAtUpdate(
 	*setAssignments = append(*setAssignments, "#upd = :updTime")
 	expressionAttributeNames["#upd"] = metadata.UpdatedAtField.DBName
 
-	av, err := tx.converter.ToAttributeValue(time.Now())
+	av, err := tx.converter.ToAttributeValue(tx.writeClock())
 	if err != nil {
 		return fmt.Errorf("failed to convert updated_at timestamp: %w", err)
 	}
@@ -434,21 +433,26 @@ func (tx *Transaction) Commit() error {
 
 	// Execute writes if any
 	if len(tx.writes) > 0 {
-		// Resolve each put's creation time against the item it targets before
-		// the write runs, so a put that carries none keeps the stored one.
+		client, err := tx.session.API()
+		if err != nil {
+			return fmt.Errorf("failed to get client for transaction commit: %w", err)
+		}
+
+		// Resolve the creation times of the puts that carry none against the items
+		// they target, in one batched read that honors this transaction's
+		// context, so a put that carries no creation time keeps the stored one.
+		pending := make([]pendingCreationTime, 0, len(tx.puts))
 		for _, put := range tx.puts {
-			if err := tx.resolveStoredCreatedAt(put.model, put.metadata, put.item); err != nil {
-				return err
+			if entry, ok := pendingCreationTimeFor(put.model, put.metadata, put.item); ok {
+				pending = append(pending, entry)
 			}
+		}
+		if resolveErr := resolveCreationTimes(tx.ctx, client, pending); resolveErr != nil {
+			return resolveErr
 		}
 
 		input := &dynamodb.TransactWriteItemsInput{
 			TransactItems: tx.writes,
-		}
-
-		client, err := tx.session.API()
-		if err != nil {
-			return fmt.Errorf("failed to get client for transaction commit: %w", err)
 		}
 
 		_, err = client.TransactWriteItems(tx.ctx, input)

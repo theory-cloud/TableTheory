@@ -95,7 +95,15 @@ EXPECTED_LIFECYCLE_EXPECTATIONS = {
     "stamp_second",
     "wall_clock",
 }
-EXPECTED_LIFECYCLE_ROW_KEYS = {"mode", "expect", "exact_equality_supported"}
+EXPECTED_LIFECYCLE_ROW_KEYS = {
+    "mode",
+    "expect",
+    "exact_equality_supported",
+    # A managed timestamp is stored as the UTC text of its instant, so the value
+    # of an instant does not depend on the zone of the host that wrote it. Every
+    # row states it, because every row's runtime suite asserts it.
+    "wall_clock_utc",
+}
 OPTIONAL_LIFECYCLE_ROW_KEYS = {"put_equals_transact_write"}
 
 # Every runtime's consumer of each fixture, and the fixture name it must

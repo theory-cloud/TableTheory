@@ -129,6 +129,22 @@ def test_shared_lifecycle_table_pins_the_py_column_on_both_writer_paths() -> Non
             "both lifecycle fields of one put must come from the same clock read"
         )
 
+        # A managed timestamp is stored as the UTC text of its instant, so the
+        # value of an instant does not depend on the host's time zone: the
+        # wall-clock row is where a local-time formatter would show up.
+        assert row["wall_clock_utc"]["py"] is True, (
+            f"the {mode} row must require the py column to store UTC text"
+        )
+        for path, stored_item in (("put", put_item), ("transact_write", transact_item)):
+            for attribute in ("createdAt", "updatedAt"):
+                value = stored_item[attribute]
+                assert isinstance(value, dict) and isinstance(value.get("S"), str), (
+                    f"{path} {attribute} must be stored as a string"
+                )
+                assert value["S"].endswith("Z"), (
+                    f"{path} {attribute} must be stored in UTC, not in a host zone: {value['S']}"
+                )
+
         declared = row.get("put_equals_transact_write")
         if isinstance(declared, dict):
             assert declared["py"] == (put_item == transact_item), (

@@ -108,14 +108,21 @@ jobs:
             exit 1
           fi
 
+          # The two TheoryCloud stages live in the KnowledgeTheory accounts, and
+          # each stage's publisher role trusts exactly one branch of this
+          # repository: the lab role trusts only refs/heads/premain, the live
+          # role only refs/heads/main, with sts.amazonaws.com as the audience.
+          # The stage, the role, the source bucket and the publish URL are one
+          # stage's set; changing one without the others publishes into the
+          # wrong stage.
           case "${ref}" in
             refs/heads/premain)
               stage=lab
-              role_arn="arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-TableTheory-lab-Publisher"
+              role_arn="arn:aws:iam::191637461429:role/knowledge-theory-lab-theorycloud-tabletheory-publisher"
               ;;
             refs/heads/main)
               stage=live
-              role_arn="arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-TableTheory-live-Publisher"
+              role_arn="arn:aws:iam::634809048990:role/knowledge-theory-live-theorycloud-tabletheory-publisher"
               ;;
             *)
               echo "theorycloud-publish: FAIL (publishing is limited to refs/heads/premain and refs/heads/main, got ${ref:-<empty>})" >&2

@@ -48,7 +48,7 @@ func TestBuilder_BuildWriteItemAndOperations_Errors_COV6(t *testing.T) {
 	b := &Builder{converter: converter}
 
 	t.Run("unsupported operation type", func(t *testing.T) {
-		_, err := b.buildWriteItem(0, transactOperation{typ: operationType(999)})
+		_, err := b.buildWriteItem(0, transactOperation{typ: operationType(999)}, nil)
 		require.Error(t, err)
 	})
 
