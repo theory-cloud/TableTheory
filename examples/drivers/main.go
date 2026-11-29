@@ -14,10 +14,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/examples"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/examples"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
 
 func main() {

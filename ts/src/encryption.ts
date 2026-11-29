@@ -3,6 +3,7 @@ import type { AttributeValue } from '@aws-sdk/client-dynamodb';
 import { TheorydbError } from './errors.js';
 import type { AttributeSchema, Model } from './model.js';
 import {
+  createdAtAttribute,
   isEmpty,
   isEmptyAttribute,
   marshalKey,
@@ -231,8 +232,10 @@ export async function marshalPutItemEncrypted(
     const name = attr.attribute;
     if (name === model.roles.pk || name === model.roles.sk) continue;
 
+    // A creation time the item already carries survives the write; only the
+    // write that is the creation takes the clock.
     if (name === model.roles.createdAt) {
-      out[name] = { S: now };
+      out[name] = createdAtAttribute(item[name], now);
       continue;
     }
     if (name === model.roles.updatedAt) {

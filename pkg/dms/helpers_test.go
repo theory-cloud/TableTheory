@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
-	"github.com/theory-cloud/tabletheory/v6/pkg/naming"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/pkg/naming"
 )
 
 func TestNormalizeJSONCompatible_CoversAdditionalBranches(t *testing.T) {

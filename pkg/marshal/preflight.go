@@ -7,11 +7,11 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/encryption"
-	"github.com/theory-cloud/tabletheory/v6/internal/reflectutil"
-	customerrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
-	pkgTypes "github.com/theory-cloud/tabletheory/v6/pkg/types"
+	"github.com/theory-cloud/tabletheory/v7/internal/encryption"
+	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
+	customerrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
+	pkgTypes "github.com/theory-cloud/tabletheory/v7/pkg/types"
 )
 
 // ItemWriterPath names a TableTheory writer path whose stored DynamoDB
@@ -62,12 +62,10 @@ type PreflightOptions struct {
 	// timestamps. Pass the same clock the writer is configured with (for
 	// example `session.Config.Now`).
 	//
-	// A model that declares `createdAt` or `updatedAt` cannot be preflighted on
-	// the put path without it: that writer stamps a time the preflight cannot
-	// predict, so no byte-equality claim is supportable and the preflight fails
-	// closed instead of returning a payload that will not match. The
-	// transactional path in this runtime never stamps lifecycle fields, so it
-	// needs no clock.
+	// A model that declares `createdAt` or `updatedAt` cannot be preflighted
+	// without it: both writer paths stamp a time the preflight cannot predict, so
+	// no byte-equality claim is supportable and the preflight fails closed
+	// instead of returning a payload that will not match.
 	Now func() time.Time
 }
 
@@ -146,7 +144,23 @@ func MarshalItemForWriterPathWithOptions(
 			MarshalItem(model, metadata)
 
 	case ItemWriterPathTransactWrite:
-		return marshalTransactWritePlainItem(model, metadata, pkgTypes.NewConverter())
+		item, err := marshalTransactWritePlainItem(model, metadata, pkgTypes.NewConverter())
+		if err != nil {
+			return nil, err
+		}
+		if !metadataHasLifecycleFields(metadata) {
+			return item, nil
+		}
+		if opts.Now == nil {
+			return nil, fmt.Errorf(
+				"%w: item preflight for %s needs the writer's lifecycle clock",
+				customerrors.ErrUnsupportedType, metadata.TableName,
+			)
+		}
+		if err := stampPreflightLifecycleFields(item, model, metadata, opts.Now()); err != nil {
+			return nil, err
+		}
+		return item, nil
 
 	default:
 		return nil, fmt.Errorf("%w: unknown item writer path %q", customerrors.ErrInvalidModel, path)
@@ -164,14 +178,70 @@ func metadataHasLifecycleFields(metadata *model.Metadata) bool {
 	return false
 }
 
+// stampPreflightLifecycleFields applies the transactional writer's managed
+// lifecycle rule to a preflighted item: the creation time the model carries
+// survives the write, a model that carries none is stamped from the writer's
+// clock, and the update time always takes that clock.
+//
+// The writer resolves a creation time the model does not carry from the stored
+// item, which a side-effect-free preflight cannot read. The preflight therefore
+// predicts the item a creating write stores; a write that resolves a stored
+// creation time stores that stored value instead.
+func stampPreflightLifecycleFields(
+	item map[string]types.AttributeValue,
+	model any,
+	metadata *model.Metadata,
+	now time.Time,
+) error {
+	converter := pkgTypes.NewConverter()
+
+	for _, field := range metadata.Fields {
+		if field == nil || (!field.IsCreatedAt && !field.IsUpdatedAt) {
+			continue
+		}
+
+		stamp := now
+		if field.IsCreatedAt {
+			value, err := preflightFieldValue(model, field)
+			if err != nil {
+				return err
+			}
+			if carried, ok := value.(time.Time); ok && !carried.IsZero() {
+				stamp = carried
+			}
+		}
+
+		av, err := converter.ToAttributeValue(stamp)
+		if err != nil {
+			return fmt.Errorf("failed to convert field %s: %w", field.DBName, err)
+		}
+		item[field.DBName] = av
+	}
+
+	return nil
+}
+
+func preflightFieldValue(model any, field *model.FieldMetadata) (any, error) {
+	modelValue, err := derefStructValue(model)
+	if err != nil {
+		return nil, err
+	}
+	value, err := preflightFieldByIndexPath(modelValue, field.IndexPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read field %s: %w", field.DBName, err)
+	}
+	return value.Interface(), nil
+}
+
 // marshalTransactWritePlainItem reproduces the item a transactional writer path
-// stores, before any encryption step.
+// stores, before any encryption step and before the managed lifecycle stamp the
+// caller applies from its clock.
 //
 // It mirrors the converter rule in pkg/transaction.(*Transaction).marshalPlainItem:
 // a field tagged omitempty is dropped when empty, and every remaining field is
 // converted with the transaction converter, which stores a nil slice as an empty
 // list and a nil map as an empty map. The rule is mirrored rather than shared so
-// that no writer path is edited by this change; the captured-payload test in
+// that the representation stays readable here; the captured-payload test in
 // preflight_test.go fails if this mirror and the writer drift apart.
 func marshalTransactWritePlainItem(model any, metadata *model.Metadata, converter *pkgTypes.Converter) (map[string]types.AttributeValue, error) {
 	modelValue, err := derefStructValue(model)

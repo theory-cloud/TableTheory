@@ -6,9 +6,9 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/marshal"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
-	pkgTypes "github.com/theory-cloud/tabletheory/v6/pkg/types"
+	"github.com/theory-cloud/tabletheory/v7/pkg/marshal"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
+	pkgTypes "github.com/theory-cloud/tabletheory/v7/pkg/types"
 )
 
 // TransformFunc defines a function that transforms data during migration

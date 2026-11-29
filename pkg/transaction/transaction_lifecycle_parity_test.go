@@ -10,10 +10,10 @@ import (
 	dynamodbTypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/stretchr/testify/require"
 
-	customerrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
-	pkgTypes "github.com/theory-cloud/tabletheory/v6/pkg/types"
+	customerrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	pkgTypes "github.com/theory-cloud/tabletheory/v7/pkg/types"
 )
 
 type transactionalLifecycleRecord struct {

@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/safeoutput"
-	"github.com/theory-cloud/tabletheory/v6/pkg/dms"
-	"github.com/theory-cloud/tabletheory/v6/pkg/keycontract"
+	"github.com/theory-cloud/tabletheory/v7/internal/safeoutput"
+	"github.com/theory-cloud/tabletheory/v7/pkg/dms"
+	"github.com/theory-cloud/tabletheory/v7/pkg/keycontract"
 )
 
 func main() {

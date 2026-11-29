@@ -14,11 +14,11 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/google/uuid"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	payment "github.com/theory-cloud/tabletheory/v6/examples/payment"
-	"github.com/theory-cloud/tabletheory/v6/examples/payment/utils"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	customerrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7"
+	payment "github.com/theory-cloud/tabletheory/v7/examples/payment"
+	"github.com/theory-cloud/tabletheory/v7/examples/payment/utils"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	customerrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 )
 
 var (

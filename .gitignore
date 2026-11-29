@@ -105,6 +105,7 @@ cleanup.sh
 examples/optimization/optimization
 examples/*/main
 examples/*/*/main
+examples/basic/notes/notes
 
 # Additional common files
 *.pid

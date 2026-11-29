@@ -9,7 +9,7 @@ import (
 	"github.com/theory-cloud/tabletheory-contract-tests/runners/go/internal/driver"
 	"github.com/theory-cloud/tabletheory-contract-tests/runners/go/internal/scenario"
 	"github.com/theory-cloud/tabletheory-contract-tests/runners/go/internal/spec"
-	theorydbErrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 )
 
 type requireCaptureT struct {

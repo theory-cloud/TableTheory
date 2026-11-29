@@ -17,6 +17,7 @@ Use these examples when you want a runnable proof before adapting a model to you
 
 - [CDK multi-language example](./cdk-multilang.md) — Go, TypeScript, and Python sharing one generated table contract.
 - [Release-state example](./release-state.md) — write policy and protected-transition patterns.
+- [Atomic primitives and opt-in timestamps](./atomic-primitives.md) — managed timestamps written once, an atomic counter, and a monotonic floor, all asserted against DynamoDB Local.
 - [All checked-in examples](https://github.com/theory-cloud/TableTheory/tree/main/examples) — source tree for every runnable example.
 
 Examples never bypass the TableTheory contract: they use the canonical tag/role vocabulary, DynamoDB Local for local

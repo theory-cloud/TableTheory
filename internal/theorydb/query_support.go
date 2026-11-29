@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
-	"github.com/theory-cloud/tabletheory/v6/pkg/schema"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/pkg/schema"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
 
 // errorQuery is a query that always returns an error.

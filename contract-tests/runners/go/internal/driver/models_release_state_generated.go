@@ -5,7 +5,7 @@ package driver
 import (
 	"time"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
 
 type ReleaseStateActual struct {

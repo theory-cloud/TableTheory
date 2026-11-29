@@ -12,8 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/theory-cloud/tabletheory/v6/pkg/model"
-	"github.com/theory-cloud/tabletheory/v6/pkg/naming"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
+	"github.com/theory-cloud/tabletheory/v7/pkg/naming"
 )
 
 const (

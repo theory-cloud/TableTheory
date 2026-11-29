@@ -9,10 +9,10 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/theory-cloud/tabletheory/v6/internal/anonymous"
-	"github.com/theory-cloud/tabletheory/v6/internal/numutil"
-	"github.com/theory-cloud/tabletheory/v6/internal/reflectutil"
-	"github.com/theory-cloud/tabletheory/v6/pkg/naming"
+	"github.com/theory-cloud/tabletheory/v7/internal/anonymous"
+	"github.com/theory-cloud/tabletheory/v7/internal/numutil"
+	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
+	"github.com/theory-cloud/tabletheory/v7/pkg/naming"
 )
 
 // Marshaler interface for custom marshaling

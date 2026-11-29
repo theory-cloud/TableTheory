@@ -48,6 +48,10 @@ if [[ "${have_go}" -eq 1 ]]; then
   go test ./pkg/marshal/ -run 'TestSharedConformanceTableGoColumn' -count=1
   # Lifecycle-clock table, Go column (lifecycle stamping on both writer paths).
   go test ./pkg/marshal/ -run 'TestSharedLifecycleClockTableGoColumn' -count=1
+  # Managed-timestamp table, Go column (opt-in, written once, advanced on write).
+  go test ./pkg/query/ -run 'TestSharedLifecycleTimestampsTableGoColumn' -count=1
+  # Atomic-primitives table, Go column (increment and monotonic advance).
+  go test ./internal/theorydb/ -run 'TestSharedAtomicPrimitivesTableGoColumn' -count=1
   if [[ -f "contract-tests/runners/go/go.mod" ]]; then
     # Transaction-cancellation fixture, Go column.
     (cd contract-tests/runners/go && go test . -run 'TestContract_TransactionCancellation' -count=1)
@@ -65,6 +69,10 @@ if [[ "${have_node}" -eq 1 ]]; then
   (cd ts && npm exec -- tsx test/unit/preflight-conformance.test.ts)
   # Lifecycle-clock table, TypeScript column.
   (cd ts && npm exec -- tsx test/unit/lifecycle-clock-conformance.test.ts)
+  # Managed-timestamp table, TypeScript column.
+  (cd ts && npm exec -- tsx test/unit/lifecycle-timestamps-conformance.test.ts)
+  # Atomic-primitives table, TypeScript column.
+  (cd ts && npm exec -- tsx test/unit/atomic-primitives-conformance.test.ts)
   if [[ -f "contract-tests/runners/ts/package.json" ]]; then
     if [[ ! -d "contract-tests/runners/ts/node_modules" ]]; then
       npm --prefix contract-tests/runners/ts ci --ignore-scripts
@@ -82,6 +90,10 @@ if [[ "${have_py}" -eq 1 ]]; then
   uv --directory py run pytest -q tests/unit/test_preflight_conformance.py
   # Lifecycle-clock table, Python column.
   uv --directory py run pytest -q tests/unit/test_lifecycle_clock_conformance.py
+  # Managed-timestamp table, Python column.
+  uv --directory py run pytest -q tests/unit/test_lifecycle_timestamps_conformance.py
+  # Atomic-primitives table, Python column.
+  uv --directory py run pytest -q tests/unit/test_atomic_primitives_conformance.py
   # Transaction-cancellation fixture, Python column.
   uv --directory py run pytest -q ../contract-tests/runners/py/test_contract_cancellation.py
 fi

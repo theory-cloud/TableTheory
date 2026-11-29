@@ -1,0 +1,102 @@
+version: 1
+
+# Shared, language-neutral conformance table for managed lifecycle timestamps.
+#
+# TableTheory writes `created_at` and `updated_at` for a model that opts in with
+# the `created_at` / `updated_at` tag (Go `theorydb:"created_at"`, TypeScript
+# `roles: ['created_at']`, Python `roles=[Role.CREATED_AT]`). Opting in is the
+# only way in: a field that merely *looks* like a timestamp is never touched.
+#
+# Three rules this table pins, in one place, for every runtime:
+#
+#   * a field that is not opted in is never rewritten;
+#   * the managed creation time is written once *per item* — a later write of the
+#     item keeps the stored value, so created_at never follows the last write;
+#   * the managed update time advances on every write.
+#
+# "Once per item", not "once per value": the rule belongs to the write, not to the
+# object the caller happens to hold. A value that carries a creation time carries
+# that item's creation time; a value that carries none — a modified copy, a
+# reload, a literal, a value this runtime never saw — stores the creation time the
+# item already stores, which every put path resolves against the item before it
+# writes. Only a write the item does not answer for takes the clock.
+#
+# Each runtime asserts its own column through its own writer seam. The scenario
+# is a real round trip — put, read back, put again, then update — because that
+# is the sequence in which a restamped creation time loses data: the caller
+# holds the value the first write stored and the second write overwrote it.
+
+name: lifecycle-timestamps
+description: >
+  Managed lifecycle timestamps are explicit opt-in, written once at creation and
+  advanced on every write, under a shared clock whose reads the scenario counts.
+
+runtimes: [go, ts, py]
+
+# The concrete timestamps the scenario injects. An advancing clock returns
+# `advancing_first` on the first read, `advancing_second` on the next, and
+# `advancing_third` on the one after that, so each write in the round trip
+# observes its own instant. `caller_supplied` is what a model that owns its own creation-time column
+# puts in the field itself.
+stamps:
+  advancing_first: "2026-01-02T03:04:05.000000001Z"
+  advancing_second: "2026-01-02T03:04:06.000000002Z"
+  advancing_third: "2026-01-02T03:04:07.000000003Z"
+  caller_supplied: "2020-05-06T07:08:09.101112131Z"
+
+# The complete set of expectation values.
+#   stamp_first / stamp_second — the stored value equals that scenario stamp
+#     verbatim.
+#   caller_supplied — the stored value is the value the model supplied, not a
+#     value the runtime invented.
+#   moved_on — the stored value differs from the value the previous write left,
+#     i.e. the attribute advanced. The exact instant is not pinned because the
+#     writer path may read the injected clock or its own.
+expectations: [stamp_first, stamp_second, caller_supplied, moved_on]
+
+# Every fact a runtime column must satisfy. Adding or renaming a fact is a
+# contract change: all three runtimes, this table and the fixture pin move
+# together.
+facts:
+  # The first write of a fresh item is its creation, so both managed fields come
+  # from the same clock read.
+  created_at_after_first_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  updated_at_after_first_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+
+  # The second write carries the creation time the first write stored. It must
+  # survive: this is the fact that was violated when the runtime restamped
+  # created_at on every put.
+  created_at_after_second_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  updated_at_after_second_put: {go: stamp_second, ts: stamp_second, py: stamp_second}
+
+  # The same model value written twice, with no read in between. A read-back
+  # round trip passes even when a runtime restamps, because the caller hands the
+  # stored creation time back; this is the journey that catches a restamp.
+  created_at_after_same_value_second_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  updated_at_after_same_value_second_put: {go: stamp_second, ts: stamp_second, py: stamp_second}
+
+  # An update advances the update time and leaves the creation time alone.
+  created_at_after_update: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  updated_at_after_update: {go: moved_on, ts: moved_on, py: moved_on}
+
+  # The same value's creation time survives the update that follows, too.
+  created_at_after_same_value_update: {go: stamp_first, ts: stamp_first, py: stamp_first}
+
+  # A write that carries no creation time keeps the one the item stores: the
+  # caller handed the write a value that carried nothing, so only the write can
+  # know what the item already stored. A single put, a batch write and a
+  # transactional put are the same rule on three paths.
+  #
+  # Only the creation time is pinned here. The update time is pinned by the
+  # updated_at facts above, which state the same rule for the writes they
+  # describe; each runtime's suite also asserts directly that the update time
+  # moves on every one of these paths, so a writer that stopped advancing it
+  # fails there instead of silently satisfying an equality this table cannot
+  # express for a clock that repeats its last stamp.
+  created_at_after_uncreated_copy_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  created_at_after_uncreated_copy_batch_write: {go: stamp_first, ts: stamp_first, py: stamp_first}
+  created_at_after_uncreated_copy_transactional_put: {go: stamp_first, ts: stamp_first, py: stamp_first}
+
+  # A time-valued column that was never opted in belongs to the model: the
+  # runtime stores what the model holds and never invents a timestamp for it.
+  not_opted_in_created_at_after_put: {go: caller_supplied, ts: caller_supplied, py: caller_supplied}

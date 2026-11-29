@@ -234,7 +234,7 @@ import (
     "time"
     "context"
     "github.com/google/uuid"
-    "github.com/theory-cloud/tabletheory/v6/pkg/core"
+    "github.com/theory-cloud/tabletheory/v7/pkg/core"
     "payment-system/models"
 )
 
@@ -454,7 +454,7 @@ import (
     "encoding/json"
     "github.com/aws/aws-lambda-go/events"
     "github.com/aws/aws-lambda-go/lambda"
-    "github.com/theory-cloud/tabletheory/v6"
+    "github.com/theory-cloud/tabletheory/v7"
     "payment-system/models"
     "payment-system/services"
 )
@@ -564,7 +564,7 @@ import (
     "testing"
     "github.com/stretchr/testify/assert"
     "github.com/stretchr/testify/mock"
-    "github.com/theory-cloud/tabletheory/v6/pkg/mocks"
+    "github.com/theory-cloud/tabletheory/v7/pkg/mocks"
     "payment-system/models"
 )
 

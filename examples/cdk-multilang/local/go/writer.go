@@ -8,8 +8,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	"github.com/theory-cloud/tabletheory/v6/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
 
 // DemoItem is the local variant of the deployed DemoItem model. The secret

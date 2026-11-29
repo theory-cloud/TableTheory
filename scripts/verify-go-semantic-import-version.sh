@@ -23,6 +23,14 @@ transition is accepted only when:
 - the event/branch context is explicitly allowed,
 - CHANGELOG.md has an Unreleased Breaking Changes section, and
 - docs/migration/vN.md exists for the pending major.
+
+PR-vs-push selection reads GITHUB_BASE_REF first. A pull_request_review run -
+the eligible event a code-owner approval fires - carries no GITHUB_BASE_REF and
+exposes only the synthetic <number>/merge GITHUB_REF_NAME, so on pull request
+events the base Release Hygiene resolved and provenance-verified is read from
+RELEASE_CYCLE_PR_BASE_REF. Push and workflow_dispatch runs keep classifying
+their own ref, and a run with neither a base nor a resolved base still fails
+closed on the merge ref.
 USAGE
 }
 
@@ -119,7 +127,38 @@ if [[ "${module_path}" != "${next_module}" ]]; then
   fail "manifest ${manifest} requires module ${expected}, got ${module_path}"
 fi
 
-target_branch="${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}"
+# A `pull_request_review` run - the one eligible event the release rulesets
+# require, so that a code-owner approval registers a check at all - carries no
+# GITHUB_BASE_REF and exposes only the synthetic `<number>/merge` GITHUB_REF_NAME.
+# Release Hygiene resolves that pull request's real base from the pull request,
+# provenance-verifies it against the live pull request, and passes it as
+# RELEASE_CYCLE_PR_BASE_REF, so the run is classified from the base it actually
+# targets instead of from the merge ref. It is read on pull request events only:
+# push and workflow_dispatch keep classifying their own ref, which is what keeps
+# a dispatched run against a generated release branch on the push rules. A
+# resolved base that contradicts GITHUB_BASE_REF, or that is itself a merge ref,
+# fails closed instead of the classifier guessing between them.
+pr_base_ref="${GITHUB_BASE_REF:-}"
+case "${GITHUB_EVENT_NAME:-}" in
+  pull_request|pull_request_review|pull_request_target)
+    resolved_base_ref="${RELEASE_CYCLE_PR_BASE_REF:-}"
+    case "${resolved_base_ref}" in
+      "")
+        ;;
+      refs/pull/*|[0-9]*/merge)
+        fail "resolved pull request base ${resolved_base_ref} is not a branch; pending v${next_major} classification must use the pull request base"
+        ;;
+      *)
+        if [[ -n "${pr_base_ref}" && "${pr_base_ref}" != "${resolved_base_ref}" ]]; then
+          fail "GITHUB_BASE_REF ${pr_base_ref} disagrees with the resolved pull request base ${resolved_base_ref}"
+        fi
+        pr_base_ref="${resolved_base_ref}"
+        ;;
+    esac
+    ;;
+esac
+
+target_branch="${pr_base_ref:-${GITHUB_REF_NAME:-}}"
 if [[ -z "${target_branch}" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   target_branch="$(git branch --show-current)"
 fi
@@ -129,9 +168,9 @@ fi
 
 pending_context="${TABLETHEORY_PENDING_MAJOR_PREMAIN_CONTEXT:-}"
 event_context="local"
-if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+if [[ -n "${pr_base_ref}" ]]; then
   event_context="pr"
-  case "${GITHUB_BASE_REF}" in
+  case "${pr_base_ref}" in
     staging|premain) ;;
     main)
       fail "pending v${next_major} semantic import transition is not allowed on main"

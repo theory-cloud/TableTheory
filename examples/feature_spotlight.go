@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/theory-cloud/tabletheory/v6"
-	core "github.com/theory-cloud/tabletheory/v6/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7"
+	core "github.com/theory-cloud/tabletheory/v7/pkg/core"
 )
 
 // Bookmark models a bookmark stored in a single-table design.

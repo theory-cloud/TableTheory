@@ -13,6 +13,14 @@ version: 1
 # second, and both observe the same clock instance. `stamps` is the vocabulary
 # the expectations are stated in, so a runtime never compares against a value it
 # invented.
+#
+# Both writer paths of every runtime stamp the managed lifecycle fields. A
+# transactional put writes the whole item, so it owns the item's creation time
+# exactly as a put does: a value that carries a creation time keeps it and a
+# value that carries none takes the creation time the item already stores. The
+# two paths therefore store the same lifecycle bytes only under a clock that
+# returns the same instant for both — the fixed row — which is what makes an
+# exact-equality claim between them a fixed-clock-only claim.
 
 name: lifecycle-clocks
 description: >
@@ -40,37 +48,34 @@ stamps:
 #     scenario stamp verbatim.
 #   wall_clock - the runtime stamped from its own clock because none was
 #     injected; the value must not equal any scenario stamp.
-#   unstamped - the writer path does not stamp lifecycle fields at all and
-#     stores the model's zero value.
-expectations: [stamp_fixed, stamp_first, stamp_second, wall_clock, unstamped]
+expectations: [stamp_fixed, stamp_first, stamp_second, wall_clock]
 
 rows:
   - mode: fixed
     expect:
       put: {go: stamp_fixed, ts: stamp_fixed, py: stamp_fixed}
-      transact_write: {go: unstamped, ts: stamp_fixed, py: stamp_fixed}
+      transact_write: {go: stamp_fixed, ts: stamp_fixed, py: stamp_fixed}
     # Whether the two writer paths store the same lifecycle bytes under this
-    # clock. Go's transactional writer does not stamp lifecycle fields, so its
-    # two paths can never agree on this model; that is a frozen writer property,
-    # not a defect this table may change.
-    put_equals_transact_write: {go: false, ts: true, py: true}
+    # clock. Both stamp, and a fixed clock hands them the same instant, so every
+    # runtime's two paths agree here.
+    put_equals_transact_write: {go: true, ts: true, py: true}
     # Whether an exact-equality claim between the two writer paths can be
     # supported at all. Only a runtime whose two paths both stamp from a shared
     # fixed clock can support it, and only for the fixed row.
-    exact_equality_supported: {go: false, ts: true, py: true}
+    exact_equality_supported: {go: true, ts: true, py: true}
 
   - mode: advancing
     expect:
       put: {go: stamp_first, ts: stamp_first, py: stamp_first}
       transact_write:
-        {go: unstamped, ts: stamp_second, py: stamp_second}
+        {go: stamp_second, ts: stamp_second, py: stamp_second}
     put_equals_transact_write: {go: false, ts: false, py: false}
     exact_equality_supported: {go: false, ts: false, py: false}
 
   - mode: missing
     expect:
       put: {go: wall_clock, ts: wall_clock, py: wall_clock}
-      transact_write: {go: unstamped, ts: wall_clock, py: wall_clock}
+      transact_write: {go: wall_clock, ts: wall_clock, py: wall_clock}
     # No equality is asserted between the two paths here: with no shared clock
     # each writer reads its own, so the bytes may or may not happen to agree.
     # That is exactly why an exact-equality claim is unsupported.

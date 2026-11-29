@@ -26,6 +26,11 @@ import {
   type RetryOptions,
 } from './batch.js';
 import {
+  advanceAttribute,
+  incrementAttribute,
+  type AdvanceResult,
+} from './atomic.js';
+import {
   mapDynamoError,
   type DynamoErrorMappingOptions,
 } from './dynamo-error.js';
@@ -38,6 +43,8 @@ import type {
 } from './model.js';
 import type { SendOptions } from './send-options.js';
 import {
+  applyLifecycleAttributes,
+  assertKnownAttributes,
   isEmptyAttribute,
   marshalKey,
   marshalPutItem,
@@ -46,6 +53,7 @@ import {
   unmarshalItem,
   type UnmarshalOptions,
 } from './marshal.js';
+import { resolveStoredCreatedAt } from './lifecycle.js';
 import { QueryBuilder, ScanBuilder } from './query.js';
 import type {
   TransactAction,
@@ -191,6 +199,28 @@ export class ModelRepository<
 
   updateBuilder(key: ModelKey<TItem>): UpdateBuilder {
     return this.client.updateBuilder(this.modelDef.name, key);
+  }
+
+  /**
+   * Atomically add `by` to `attribute` and return the value the write produced.
+   *
+   * One UpdateItem with ADD, so concurrent increments cannot lose each other,
+   * and an absent attribute is a counter at zero.
+   */
+  increment(key: ModelKey<TItem>, attribute: string, by = 1): Promise<number> {
+    return this.client.increment(this.modelDef.name, key, attribute, by);
+  }
+
+  /**
+   * Move `attribute` to `value` only when that moves it forward. A value that
+   * would not move it reports `advanced: false` instead of failing.
+   */
+  advance(
+    key: ModelKey<TItem>,
+    attribute: string,
+    value: number,
+  ): Promise<AdvanceResult> {
+    return this.client.advance(this.modelDef.name, key, attribute, value);
   }
 }
 
@@ -366,17 +396,17 @@ export class TheorydbClient<
     opts: { ifNotExists?: boolean } = {},
   ): Promise<void> {
     const model = this.requireModel(modelName);
+    // An encrypted model with no provider is refused before any request, so the
+    // creation-time resolution below cannot run ahead of that refusal.
+    const provider = modelHasEncryptedAttributes(model)
+      ? this.requireEncryption(model)
+      : undefined;
+
+    await this.resolveWriteLifecycle(model, item);
 
     const now = this.now();
-    const putItem = modelHasEncryptedAttributes(model)
-      ? await marshalPutItemEncrypted(
-          model,
-          item,
-          this.requireEncryption(model),
-          {
-            now,
-          },
-        )
+    const putItem = provider
+      ? await marshalPutItemEncrypted(model, item, provider, { now })
       : marshalPutItem(model, item, { now });
 
     const requireIfNotExists =
@@ -397,23 +427,24 @@ export class TheorydbClient<
     } catch (err) {
       throw this.mapError(err);
     }
+
+    // The write landed, so the caller's value holds the creation time it stored.
+    applyLifecycleAttributes(model, item, putItem);
   }
 
   async save(modelName: string, item: Record<string, unknown>): Promise<void> {
     const model = this.requireModel(modelName);
     assertMutableWritePolicy(model, 'save');
     assertNoProtectedOverwrite(model, 'save');
+    const provider = modelHasEncryptedAttributes(model)
+      ? this.requireEncryption(model)
+      : undefined;
+
+    await this.resolveWriteLifecycle(model, item);
 
     const now = this.now();
-    const putItem = modelHasEncryptedAttributes(model)
-      ? await marshalPutItemEncrypted(
-          model,
-          item,
-          this.requireEncryption(model),
-          {
-            now,
-          },
-        )
+    const putItem = provider
+      ? await marshalPutItemEncrypted(model, item, provider, { now })
       : marshalPutItem(model, item, { now });
 
     const cmd = new PutItemCommand({
@@ -423,6 +454,27 @@ export class TheorydbClient<
 
     try {
       await this.ddb.send(cmd, this.sendOptions);
+    } catch (err) {
+      throw this.mapError(err);
+    }
+
+    // Reusing this value must keep its creation time; see the helper.
+    applyLifecycleAttributes(model, item, putItem);
+  }
+
+  /**
+   * Resolve the creation time a managed write must store, from the item it
+   * targets. See `resolveStoredCreatedAt` for the rule every put path shares.
+   */
+  private async resolveWriteLifecycle(
+    model: Model,
+    item: Record<string, unknown>,
+  ): Promise<void> {
+    // A write refuses a payload the model cannot represent before it issues any
+    // request, so the resolution read never runs ahead of validation.
+    assertKnownAttributes(model, item);
+    try {
+      await resolveStoredCreatedAt(this.ddb, model, item, this.sendOptions);
     } catch (err) {
       throw this.mapError(err);
     }
@@ -601,6 +653,68 @@ export class TheorydbClient<
     }
   }
 
+  /**
+   * Atomically add `by` to `attribute` on the item identified by `key` and
+   * return the value the write produced.
+   *
+   * The whole addition is one UpdateItem with ADD and ReturnValues UPDATED_NEW,
+   * so there is no read-modify-write and concurrent increments cannot lose each
+   * other. An absent attribute is a counter at zero, so the first increment of
+   * a fresh item yields `by`; the item need not exist.
+   */
+  async increment(
+    modelName: string,
+    key: Record<string, unknown>,
+    attribute: string,
+    by = 1,
+  ): Promise<number> {
+    const model = this.requireModel(modelName);
+    assertMutableWritePolicy(model, 'increment');
+    try {
+      return await incrementAttribute(
+        this.ddb,
+        this.sendOptions,
+        model,
+        key,
+        attribute,
+        by,
+      );
+    } catch (err) {
+      throw this.mapError(err);
+    }
+  }
+
+  /**
+   * Move `attribute` to `value` only when that moves it forward, and report
+   * whether this call moved it.
+   *
+   * The write is conditional on the attribute being absent or smaller, so a
+   * concurrent writer that already moved it further makes this a no-op instead
+   * of a regression. A no-op returns `advanced: false` with the value the
+   * attribute holds; it is never an error.
+   */
+  async advance(
+    modelName: string,
+    key: Record<string, unknown>,
+    attribute: string,
+    value: number,
+  ): Promise<AdvanceResult> {
+    const model = this.requireModel(modelName);
+    assertMutableWritePolicy(model, 'advance');
+    try {
+      return await advanceAttribute(
+        this.ddb,
+        this.sendOptions,
+        model,
+        key,
+        attribute,
+        value,
+      );
+    } catch (err) {
+      throw this.mapError(err);
+    }
+  }
+
   async delete(modelName: string, key: Record<string, unknown>): Promise<void> {
     const model = this.requireModel(modelName);
     assertMutableWritePolicy(model, 'delete');
@@ -709,16 +823,30 @@ export class TheorydbClient<
 
     const now = this.now();
     const writeRequests: WriteRequest[] = [];
+    // The caller's value behind each put request, so the creation time this
+    // batch stored can be written back once the request is durable.
+    const putValues = new Map<
+      WriteRequest,
+      {
+        item: Record<string, unknown>;
+        marshaled: Record<string, AttributeValue>;
+      }
+    >();
 
     for (const item of req.puts ?? []) {
+      // A batch put is a put: it resolves the item's creation time exactly as a
+      // single put does, before the request is built.
+      await this.resolveWriteLifecycle(model, item);
       const marshaledItem = provider
         ? await marshalPutItemEncrypted(model, item, provider, { now })
         : marshalPutItem(model, item, { now });
-      writeRequests.push({
+      const request: WriteRequest = {
         PutRequest: {
           Item: marshaledItem,
         },
-      });
+      };
+      putValues.set(request, { item, marshaled: marshaledItem });
+      writeRequests.push(request);
     }
 
     for (const key of req.deletes ?? []) {
@@ -746,6 +874,11 @@ export class TheorydbClient<
 
         const next = resp.UnprocessedItems?.[model.tableName] ?? [];
         if (next.length === 0) {
+          // Everything in this chunk is durable: record what it stored.
+          for (const accepted of pending) {
+            const put = putValues.get(accepted);
+            if (put) applyLifecycleAttributes(model, put.item, put.marshaled);
+          }
           pending = [];
           break;
         }
@@ -829,6 +962,13 @@ export class TheorydbClient<
     }
 
     const transactItems: TransactWriteItem[] = [];
+    // The caller's value behind each put action, so the creation time the
+    // committed transaction stored can be written back.
+    const putValues: Array<{
+      model: Model;
+      item: Record<string, unknown>;
+      marshaled: Record<string, AttributeValue>;
+    }> = [];
 
     for (const a of actions) {
       const model = this.requireModel(a.model);
@@ -838,11 +978,15 @@ export class TheorydbClient<
 
       switch (a.kind) {
         case 'put': {
+          // A transactional put writes the whole item, so it resolves the stored
+          // creation time before the transaction is built.
+          await this.resolveWriteLifecycle(model, a.item);
           const item = provider
             ? await marshalPutItemEncrypted(model, a.item, provider, {
                 now: this.now(),
               })
             : marshalPutItem(model, a.item, { now: this.now() });
+          putValues.push({ model, item: a.item, marshaled: item });
           const put: Put = {
             TableName: model.tableName,
             Item: item,
@@ -955,6 +1099,11 @@ export class TheorydbClient<
       );
     } catch (err) {
       throw this.mapError(err);
+    }
+
+    // The transaction committed, so each put value holds what it stored.
+    for (const put of putValues) {
+      applyLifecycleAttributes(put.model, put.item, put.marshaled);
     }
   }
 

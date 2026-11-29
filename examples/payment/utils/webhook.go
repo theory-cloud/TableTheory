@@ -19,8 +19,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/theory-cloud/tabletheory/v6/examples/payment"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
+	"github.com/theory-cloud/tabletheory/v7/examples/payment"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 )
 
 // errUnsafeWebhookDestination marks a destination that may not receive a

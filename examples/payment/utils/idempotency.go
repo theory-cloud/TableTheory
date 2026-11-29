@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"time"
 
-	payment "github.com/theory-cloud/tabletheory/v6/examples/payment"
-	"github.com/theory-cloud/tabletheory/v6/pkg/core"
-	customerrors "github.com/theory-cloud/tabletheory/v6/pkg/errors"
+	payment "github.com/theory-cloud/tabletheory/v7/examples/payment"
+	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	customerrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 )
 
 // ErrDuplicateRequest indicates a duplicate request was detected
