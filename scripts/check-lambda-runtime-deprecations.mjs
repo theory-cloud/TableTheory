@@ -2248,10 +2248,36 @@ function main() {
   );
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invokedDirectly) main();
+// The entry-point test compares RESOLVED REAL PATHS on both sides.
+//
+// path.resolve() makes a path absolute but keeps a symlink in the spelling, so
+// comparing it against the module's own URL decides "is this the entry point?"
+// with two different spellings of the same file: `path.resolve(argv[1])` keeps
+// whatever the caller typed, while `import.meta.url` is the real path Node
+// resolved. On a host where the invocation path travels through a symlink - the
+// macOS `/var` -> `/private/var` temporary directory, or a linked checkout - the
+// two never matched, main() never ran, and the process exited 0 having scanned
+// nothing. A gate that reports success for a scan it did not perform is the one
+// outcome this checker must never produce, so the comparison resolves symlinks
+// first and the entry point runs whenever the resolved paths agree.
+//
+// If the comparison itself cannot be made, this reads as the entry point rather
+// than as "not the entry point": an unresolvable comparison is not evidence that
+// someone else owns the scan, and the wrong answer in that direction is a silent
+// pass. The failure in the other direction - a scan that runs in a process which
+// only imported this module - is loud, and the module stays importable for that
+// case because a resolvable argv[1] that names a different file is still the
+// ordinary, common answer.
+function invokedAsEntryPoint() {
+  if (process.argv[1] === undefined) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return true;
+  }
+}
+
+if (invokedAsEntryPoint()) main();
 
 // The synthesized-template assertion reuses the same verdict sets, so a runtime
 // added to this gate is judged the same way after `cdk synth`.
