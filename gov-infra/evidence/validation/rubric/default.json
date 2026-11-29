@@ -5,48 +5,48 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 121.66,
+      "durationSeconds": 120.123,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-29T21:55:05Z",
+      "finishedAt": "2026-11-29T23:17:01Z",
       "id": "rubric",
-      "inputsDigest": "sha256:8b8337d377e0152752cb2dc002aa45eba5d05791bc8b1b28dbd5c92ab1195d43",
-      "logDigest": "sha256:336d2dedd5fa4405654444de2064df8adec905771f747f0cb78435f7abe5bf85",
-      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261129T215303Z-81390.log",
+      "inputsDigest": "sha256:4f20287cf8d870e56364b7adb2b08ea1f8afed9ee89729a921795a577812c41f",
+      "logDigest": "sha256:61da28a709bbde28d376ff4e16a40c8277e4617a9a02ed2026476ff87a4d9e2e",
+      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261129T231501Z-16640.log",
       "reused": false,
-      "startedAt": "2026-11-29T21:53:03Z"
+      "startedAt": "2026-11-29T23:15:01Z"
     }
   ],
   "consumed": [
     {
-      "digest": "sha256:cbe2a7c1f1f61c6aa86c10f5f58d7d87825bd7161c9d82614b8edc032e2cd351",
+      "digest": "sha256:65a0dcc4ce40020a3c031e21a01abbd4ad2a3bf5e7f0401c84a70dbf2b4bbe7b",
       "gate": "builds",
-      "recordedAt": "2026-11-29T21:49:24Z"
+      "recordedAt": "2026-11-29T22:58:59Z"
     },
     {
-      "digest": "sha256:50613ca3ffacfef4323cc46427f820f8d0ed96938c7950b5764a4b120a53be03",
+      "digest": "sha256:b4d86834d635df8804a785d2ade89705c28d4dd828f76b54e39176d120287a64",
       "gate": "coverage",
-      "recordedAt": "2026-11-29T21:49:57Z"
+      "recordedAt": "2026-11-29T22:59:24Z"
     },
     {
-      "digest": "sha256:7b5c77f1cef425d5fe01ebbf5e08993e8e24be08b3febd6fe428b5294d01feea",
+      "digest": "sha256:557b4dc3add6f2a7ab51afd697785276c28a01c6c593c584ccf590083a560042",
       "gate": "format",
-      "recordedAt": "2026-11-29T21:48:50Z"
+      "recordedAt": "2026-11-29T22:58:42Z"
     },
     {
-      "digest": "sha256:522340ccf7a7f6f82a38ea3351fe64c751bd955a7516d0eb20c36a346b2ca40f",
+      "digest": "sha256:92ddc7bd704e57fd2e7b65b49882009091e50a819e72616f4600b5dd39f2e044",
       "gate": "integration",
-      "recordedAt": "2026-11-29T21:52:24Z"
+      "recordedAt": "2026-11-29T23:14:13Z"
     },
     {
-      "digest": "sha256:8fb2ff77e0e9d0abe916826e2ce4ff5d603328e2f29a31d1da5434a5833a44c4",
+      "digest": "sha256:241351ec3c1e50e3ff996fa438695ab0cbeae9da5140fa537c0b91a56ad55289",
       "gate": "lint",
-      "recordedAt": "2026-11-29T21:49:01Z"
+      "recordedAt": "2026-11-29T22:58:48Z"
     },
     {
-      "digest": "sha256:c9612e6fcad2fb344d83af7229d8b382f9fad7a464f4d76e390e7f00c177e15f",
+      "digest": "sha256:eaacdadce243ce9aa7df7550f0b3b9c4682be3f9fb9af9a2c6b4eaf5ed043bf1",
       "gate": "unit",
-      "recordedAt": "2026-11-29T21:53:03Z"
+      "recordedAt": "2026-11-29T23:15:01Z"
     }
   ],
   "description": "Catch-all rubric gate used by the staging required context: it composes independently produced records and executes only the rubric-unique checks",
@@ -67,7 +67,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-11-29T21:55:05Z",
+  "recordedAt": "2026-11-29T23:17:01Z",
   "releaseOnly": {
     "digest": "sha256:550075ff8497054fc9481569d35e73e804e93727ca0e6ca39b12b6920d0ac857",
     "fileCount": 2,
@@ -77,16 +77,16 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:606ef447ece9f9c2989efb8143ac5ef6cfb51cda903735b067d53ccec8511cac",
-    "fileCount": 1348,
+    "digest": "sha256:2fdf8ffa16832e13f095c38f647adc450e2f145a0ed448415bc20511832eead0",
+    "fileCount": 1350,
     "paths": [
       "**"
     ],
     "version": 2
   },
   "source": {
-    "digest": "sha256:d0941ea56e43f57dff421e3964fd57c9aa54e28ccd1527811b172cb8bb51856a",
-    "fileCount": 1346
+    "digest": "sha256:fa4d6285619803d37c5dbb5ca9e175ac8f024af8f60d5783a1a4167152547c39",
+    "fileCount": 1348
   },
   "verdict": "PASS"
 }
