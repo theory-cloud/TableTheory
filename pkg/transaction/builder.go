@@ -178,7 +178,7 @@ func (b *Builder) ExecuteWithContext(ctx context.Context) error {
 		return errors.New("transaction has no operations")
 	}
 
-	items, err := b.materializeOperations()
+	items, err := b.materializeOperationsWithContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -272,11 +272,59 @@ func (b *Builder) recordError(err error) {
 }
 
 func (b *Builder) materializeOperations() ([]types.TransactWriteItem, error) {
+	return b.materializeOperationsWithContext(b.ctx)
+}
+
+// materializeOperationsWithContext turns the composed operations into the writes
+// one execution sends, using the context that execution was given.
+//
+// It runs in three passes because the creation-time reads are a batch, not a read
+// per put: the first pass marshals every put and collects the writes whose
+// creation time the item decides, the second reads all of those in one batched
+// request that honors ctx, and the third builds the writes. Composing a
+// transaction still never touches the network; this is the execution.
+func (b *Builder) materializeOperationsWithContext(ctx context.Context) ([]types.TransactWriteItem, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	items := make([]types.TransactWriteItem, 0, len(b.operations))
 	b.storedPuts = make([]storedPut, 0, len(b.operations))
 
+	putItems := make(map[int]map[string]types.AttributeValue, len(b.operations))
+	pending := make([]pendingCreationTime, 0, len(b.operations))
+
 	for idx, op := range b.operations {
-		item, err := b.buildWriteItem(idx, op)
+		if op.typ != opPut && op.typ != opCreate {
+			continue
+		}
+		item, err := b.marshalPutOperation(op)
+		if err != nil {
+			return nil, err
+		}
+		putItems[idx] = item
+		if entry, ok := pendingCreationTimeFor(op.model, op.metadata, item); ok {
+			pending = append(pending, entry)
+		}
+	}
+
+	// A builder with no session has no client to read with, so it resolves
+	// nothing: the write is still built, which is how a transaction assembled
+	// against an already-injected client behaves. Every session-backed builder
+	// reads, and a session that cannot produce a client fails the write instead
+	// of guessing a creation time.
+	if len(pending) > 0 && b.session != nil {
+		client, err := b.creationTimeReader()
+		if err != nil {
+			return nil, err
+		}
+		if err := resolveCreationTimes(ctx, client, pending); err != nil {
+			return nil, err
+		}
+	}
+
+	for idx, op := range b.operations {
+		item, err := b.buildWriteItem(idx, op, putItems)
 		if err != nil {
 			return nil, err
 		}
@@ -293,10 +341,27 @@ func (b *Builder) materializeOperations() ([]types.TransactWriteItem, error) {
 	return items, nil
 }
 
-func (b *Builder) buildWriteItem(index int, op transactOperation) (types.TransactWriteItem, error) {
+// creationTimeReader is the client the creation-time reads use. A session that
+// cannot produce one fails the transaction before any write is attempted.
+func (b *Builder) creationTimeReader() (session.DynamoDBAPI, error) {
+	if b.session == nil {
+		return nil, errors.New("dynamodb session is not configured")
+	}
+	client, err := b.session.API()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get client to resolve the stored creation time: %w", err)
+	}
+	return client, nil
+}
+
+func (b *Builder) buildWriteItem(
+	index int,
+	op transactOperation,
+	putItems map[int]map[string]types.AttributeValue,
+) (types.TransactWriteItem, error) {
 	switch op.typ {
 	case opPut, opCreate:
-		put, err := b.buildPut(op)
+		put, err := b.buildPut(op, putItems[index])
 		if err != nil {
 			return types.TransactWriteItem{}, err
 		}
@@ -330,7 +395,10 @@ func (b *Builder) buildWriteItem(index int, op transactOperation) (types.Transac
 	}
 }
 
-func (b *Builder) buildPut(op transactOperation) (*types.Put, error) {
+// marshalPutOperation marshals one put's item, with the managed lifecycle
+// timestamps a put owns. It sends nothing: the creation time a write keeps is
+// resolved for the whole transaction in one batched read.
+func (b *Builder) marshalPutOperation(op transactOperation) (map[string]types.AttributeValue, error) {
 	tx := &Transaction{
 		session:   b.session,
 		registry:  b.registry,
@@ -341,14 +409,12 @@ func (b *Builder) buildPut(op transactOperation) (*types.Put, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal item for put: %w", err)
 	}
+	return item, nil
+}
 
-	// A put that carries no creation time keeps the one the item stores. The
-	// resolution runs here, while the transaction is being materialized for
-	// execution, so composing a transaction never touches the network.
-	if err := tx.resolveStoredCreatedAt(op.model, op.metadata, item); err != nil {
-		return nil, err
-	}
-
+// buildPut assembles one put from the item marshaled for it and the conditions
+// the caller added.
+func (b *Builder) buildPut(op transactOperation, item map[string]types.AttributeValue) (*types.Put, error) {
 	builder := expr.NewBuilderWithConverter(b.converter)
 
 	rawConds, err := b.applyConditionsToBuilder(op.metadata, builder, op.conditions)
@@ -433,7 +499,7 @@ func (b *Builder) buildFieldUpdate(op transactOperation) (*types.Update, error) 
 	}
 
 	if op.metadata.UpdatedAtField != nil {
-		if err := builder.AddUpdateSet(op.metadata.UpdatedAtField.DBName, time.Now()); err != nil {
+		if err := builder.AddUpdateSet(op.metadata.UpdatedAtField.DBName, tx.writeClock()); err != nil {
 			return nil, fmt.Errorf("failed to build updated_at update: %w", err)
 		}
 	}

@@ -25,6 +25,15 @@ version: 1
 # is a real round trip — put, read back, put again, then update — because that
 # is the sequence in which a restamped creation time loses data: the caller
 # holds the value the first write stored and the second write overwrote it.
+#
+# Resolving the stored value is a read of the item the write targets, and the read
+# answers for a key by its *value*, not by the text the runtime rendered. DynamoDB
+# stores Number attribute values in a canonical form and answers in that form, so
+# a transaction key spelled `Decimal('3.0')` (Python), `1e+21` (TypeScript) or
+# `3` (Go) names the item stored as `3`. A reader that matches the raw text instead
+# finds nothing, treats the write as a creation, and stamps the clock over the
+# stored creation time — the failure this rule exists to prevent. Strings and
+# binary values are compared exactly; numbers are compared as numbers.
 
 name: lifecycle-timestamps
 description: >

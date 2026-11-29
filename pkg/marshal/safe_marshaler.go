@@ -14,6 +14,7 @@ import (
 	"github.com/theory-cloud/tabletheory/v7/internal/anonymous"
 	"github.com/theory-cloud/tabletheory/v7/internal/expr"
 	"github.com/theory-cloud/tabletheory/v7/internal/fieldcodec"
+	"github.com/theory-cloud/tabletheory/v7/internal/managedtime"
 	"github.com/theory-cloud/tabletheory/v7/internal/numutil"
 	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
 	"github.com/theory-cloud/tabletheory/v7/pkg/model"
@@ -124,10 +125,13 @@ func (m *SafeMarshaler) getOrBuildSafeStructMarshaler(typ reflect.Type, metadata
 	return sm
 }
 
+// nowTimestampIfSafeNeeded renders the instant this write stamps on a managed
+// lifecycle attribute, in UTC, so the stored text depends on the instant and not
+// on the host's time zone. See nowTimestampIfNeeded.
 func nowTimestampIfSafeNeeded(fields []safeFieldMarshaler, now func() time.Time) string {
 	for _, fm := range fields {
 		if fm.isCreatedAt || fm.isUpdatedAt {
-			return now().Format(time.RFC3339Nano)
+			return managedtime.Now(now).Format(time.RFC3339Nano)
 		}
 	}
 	return ""

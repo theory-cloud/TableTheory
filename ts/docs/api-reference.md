@@ -238,6 +238,16 @@ export declare class TheorydbClient<TNumberMode extends NumberUnmarshalMode = 's
      * targets. See `resolveStoredCreatedAt` for the rule every put path shares.
      */
     private resolveWriteLifecycle;
+    /**
+     * Resolve the creation times a transaction's puts must store, together.
+     *
+     * A transaction can hold 100 puts, and each put that carries no creation time
+     * keeps the one the item stores. Reading those one at a time spends an execute
+     * deadline on round trips before the commit is even attempted, so this reads
+     * them in batches that also carry the caller's send options — including the
+     * abort signal an execute deadline arrives as.
+     */
+    private resolveWriteLifecycleBatch;
     get(modelName: string, key: Record<string, unknown>): Promise<Record<string, unknown>>;
     getOrNull(modelName: string, key: Record<string, unknown>): Promise<Record<string, unknown> | null>;
     update(modelName: string, item: Record<string, unknown>, fields: string[], opts?: WritePolicyOptions): Promise<void>;

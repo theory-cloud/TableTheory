@@ -21,7 +21,16 @@ TypeScript, and Python populate these fields in their shared P0 write paths:
   the write — the original model, a modified copy, a rebuild from a literal, a
   reload, or a value that carries no creation time at all;
 - update writes preserve `created_at` and advance `updated_at`;
-- a failed conditional update does not advance `updated_at`.
+- a failed conditional update does not advance `updated_at`;
+- **managed timestamps are stored in UTC.** The value written is the
+  [RFC3339Nano](https://www.rfc-editor.org/rfc/rfc3339) text of the instant in
+  UTC — `2026-01-02T03:04:05.000000001Z`, never
+  `2026-01-02T05:04:05.000000001+02:00`. The spelling of an instant therefore
+  depends only on the instant, so a DynamoDB string condition over a lifecycle
+  attribute compares instants, and a row written by a Lambda function in UTC is
+  comparable with one written by a developer's machine in another zone. A value
+  your model supplies for `created_at` is stored verbatim: the runtime does not
+  re-spell a timestamp you set yourself.
 
 Removing name-based inference in Go was a breaking change with a migration note;
 see [the v7 migration guide](../migration/v7.md).
@@ -136,9 +145,42 @@ the object's identity, equality or hash. That matters most in Python, where a
 model is frequently a frozen dataclass the runtime must never mutate.
 
 The resolution is one small consistent read per managed write that carries no
-creation time. A managed write whose stored creation time cannot be read fails
-rather than inventing one: refusing the write keeps the item's creation time
-intact, while guessing would move it.
+creation time — batched when a transaction holds several such writes (see below).
+A managed write whose stored creation time cannot be read fails rather than
+inventing one: refusing the write keeps the item's creation time intact, while
+guessing would move it.
+
+### Transactional puts read their creation times together
+
+A transaction can hold 100 puts, and each one that carries no creation time has
+a creation time to keep. Go and TypeScript therefore resolve them for the whole
+transaction in one `BatchGetItem`, chunked at its 100-key limit with unprocessed
+keys retried, instead of one `GetItem` per put; Python reads them the same way.
+A 54-put transaction — an admission re-holding 54 claims — costs one round trip
+before `TransactWriteItems` rather than 54, so a caller's deadline is spent on
+the commit instead of on pre-reads.
+
+Those reads are inside the execute context. In Go the context passed to
+`ExecuteWithContext` (or the one set with `WithContext`) carries the deadline and
+cancellation into them, and in TypeScript the send options carry the abort signal;
+a context that has already ended fails the write before any request leaves the
+process, and one that ends while the reads are waiting out an unprocessed-key
+backoff settles the write there. Python's transaction API is synchronous and
+carries no context, so it takes the batching half of the rule only.
+
+Two properties of those reads decide whether an existing creation time survives:
+
+- **A key is matched by value, not by spelling.** DynamoDB stores Number
+  attribute values in a canonical form and answers in that form, so a key spelled
+  `Decimal('3.0')` in Python, `1e+21` in TypeScript or `3` in Go names the item
+  stored as `3`. The response item is matched back to every put that names it by
+  comparing the number's value (and strings and binary values exactly). Matching
+  the rendered text instead finds no item, which reads as "this write creates the
+  item" and stamps the clock over a stored creation time.
+- **A key is asked for once.** Two puts on one key are two writes of one item,
+  which `TransactWriteItems` rejects on its own; `BatchGetItem` refuses duplicate
+  keys, so the read deduplicates its request and lets the write own that
+  rejection. One answer serves both puts.
 
 `updated_at` takes this write's clock on every one of these paths.
 

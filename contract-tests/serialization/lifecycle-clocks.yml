@@ -21,6 +21,17 @@ version: 1
 # two paths therefore store the same lifecycle bytes only under a clock that
 # returns the same instant for both — the fixed row — which is what makes an
 # exact-equality claim between them a fixed-clock-only claim.
+#
+# Every row also states `wall_clock_utc`: the stored text of a managed timestamp
+# is the UTC spelling of the instant, so the value of an instant never depends on
+# the time zone of the host that wrote it. A managed timestamp is consumed as
+# text — a DynamoDB condition compares the stored string, a caller reads the
+# string back and writes it again — so two hosts in different zones must spell
+# one instant one way, or the comparison is silently wrong. The `missing` row is
+# where this can break, because that is the row where the writer reads its own
+# wall clock; the injected clocks of the other rows already name UTC instants.
+# A value the caller supplies is not re-spelled: the contract stores a creation
+# time the model carries verbatim.
 
 name: lifecycle-clocks
 description: >
@@ -59,6 +70,7 @@ rows:
     # clock. Both stamp, and a fixed clock hands them the same instant, so every
     # runtime's two paths agree here.
     put_equals_transact_write: {go: true, ts: true, py: true}
+    wall_clock_utc: {go: true, ts: true, py: true}
     # Whether an exact-equality claim between the two writer paths can be
     # supported at all. Only a runtime whose two paths both stamp from a shared
     # fixed clock can support it, and only for the fixed row.
@@ -70,6 +82,7 @@ rows:
       transact_write:
         {go: stamp_second, ts: stamp_second, py: stamp_second}
     put_equals_transact_write: {go: false, ts: false, py: false}
+    wall_clock_utc: {go: true, ts: true, py: true}
     exact_equality_supported: {go: false, ts: false, py: false}
 
   - mode: missing
@@ -80,3 +93,6 @@ rows:
     # each writer reads its own, so the bytes may or may not happen to agree.
     # That is exactly why an exact-equality claim is unsupported.
     exact_equality_supported: {go: false, ts: false, py: false}
+    # The wall-clock row is the one that can leak a host time zone into the
+    # stored text, and it must not: the stamp is the UTC text of the instant.
+    wall_clock_utc: {go: true, ts: true, py: true}

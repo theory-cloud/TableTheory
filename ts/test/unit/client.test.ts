@@ -120,10 +120,28 @@ class StubDdb {
     private readonly handler: (cmd: unknown, call: number) => unknown,
   ) {}
 
+  /**
+   * Whether a command is a managed write's creation-time read.
+   *
+   * A single put asks with GetItem; a transaction asks for every put at once with
+   * BatchGetItem, which is also how a caller's own batchGet is sent — the two are
+   * told apart by the managed attribute the creation-time read projects.
+   */
+  private isCreationTimeRead(cmd: unknown): boolean {
+    if (cmd instanceof GetItemCommand) return true;
+    if (cmd instanceof BatchGetItemCommand) {
+      return Object.values(cmd.input.RequestItems ?? {}).some(
+        (request) =>
+          request.ExpressionAttributeNames?.['#created_at'] !== undefined,
+      );
+    }
+    return false;
+  }
+
   async send(cmd: unknown): Promise<unknown> {
-    if (cmd instanceof GetItemCommand) {
-      // A managed write asks the item for the creation time it must keep, so the
-      // read is recorded apart from the write the assertions below describe.
+    if (this.isCreationTimeRead(cmd)) {
+      // The creation-time read is recorded apart from the write the assertions
+      // below describe.
       this.reads.push(cmd);
       try {
         return this.handler(cmd, this.calls);
@@ -131,7 +149,11 @@ class StubDdb {
         // A handler that refuses the commands it does not model still has to
         // answer this read: these stubs stand for an item that does not exist
         // yet, which is the creating write the tests describe.
-        if (err instanceof Error && err.message === 'unexpected') return {};
+        if (err instanceof Error && err.message === 'unexpected') {
+          return cmd instanceof BatchGetItemCommand
+            ? { Responses: {}, UnprocessedKeys: {} }
+            : {};
+        }
         throw err;
       }
     }

@@ -32,6 +32,7 @@ type LifecycleRow = {
   expect: Record<string, Record<string, string>>;
   put_equals_transact_write?: Record<string, boolean>;
   exact_equality_supported: Record<string, boolean>;
+  wall_clock_utc?: Record<string, boolean>;
 };
 
 type LifecycleTable = {
@@ -186,6 +187,32 @@ void test('the shared lifecycle table pins the ts column on both writer paths', 
       put['updatedAt'],
       'both lifecycle fields of one put must come from the same clock read',
     );
+
+    // A managed timestamp is stored as the UTC text of its instant, so the value
+    // of an instant does not depend on the host's time zone: the wall-clock row
+    // is where a Date rendered in local time would show up.
+    assert.equal(
+      row.wall_clock_utc?.['ts'],
+      true,
+      `the ${row.mode} row must require the ts column to store UTC text`,
+    );
+    for (const [path, item] of [
+      ['put', put],
+      ['transact_write', transact],
+    ] as const) {
+      for (const attribute of ['createdAt', 'updatedAt']) {
+        const stored = item[attribute];
+        assert.ok(
+          stored !== undefined && 'S' in stored,
+          `${path} ${attribute} must be stored as a string`,
+        );
+        assert.match(
+          stored.S ?? '',
+          /Z$/,
+          `${path} ${attribute} must be stored in UTC, not in a host zone: ${stored.S ?? ''}`,
+        );
+      }
+    }
 
     const equal = JSON.stringify(put) === JSON.stringify(transact);
     const expectedEquality = row.put_equals_transact_write?.['ts'];

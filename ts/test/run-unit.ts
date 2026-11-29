@@ -12,6 +12,8 @@ await import('./unit/preflight.test.js');
 await import('./unit/preflight-conformance.test.js');
 await import('./unit/lifecycle-clock-conformance.test.js');
 await import('./unit/lifecycle-timestamps-conformance.test.js');
+await import('./unit/transaction-lifecycle-batch.test.js');
+await import('./unit/transaction-lifecycle-keys.test.js');
 await import('./unit/created-at-set-once.test.js');
 await import('./unit/atomic-primitives-conformance.test.js');
 await import('./unit/condition-composition.test.js');

@@ -13,6 +13,10 @@ set -euo pipefail
 #             exact full ref before checkout or OIDC. A same-named tag such as
 #             refs/tags/premain must fail there, and stage/role must be derived
 #             from the validated ref rather than the ref name alone.
+#   KT-ACCT   A stage's four publish values - branch, role ARN, source bucket and
+#             publish URL - belong to one stage's KnowledgeTheory account, and
+#             the test asserts them as a set, through the helpers that resolve
+#             them, so a half-migrated stage cannot pass.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 workflow="${repo_root}/.github/workflows/theorycloud-tabletheory-publish.yml"
@@ -190,20 +194,76 @@ run_guard() {
   fi
 }
 
-# Protected branches keep their normal outcomes, and the stage/role are derived
-# from the validated full ref.
-run_guard branch refs/heads/premain premain 0 ""
-grep -Fq "stage=lab" "${scratch}/guard.out" || fail "premain must resolve to the lab stage"
-grep -Fq "role_arn=arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-TableTheory-lab-Publisher" "${scratch}/guard.out" \
-  || fail "premain must resolve to the lab publisher role"
-grep -Fq "ref=refs/heads/premain" "${scratch}/guard.out" || fail "premain must pin the exact full ref"
-grep -Fq "reason=github:theory-cloud/TableTheory:premain" "${scratch}/guard.out" \
-  || fail "premain must derive the publish reason from the validated ref"
+# --- stage configuration: one complete set per stage ---------------------------
+#
+# Publishing uses four values per stage: the branch that publishes, the role the
+# workflow assumes, the source bucket the sync helper writes, and the publish URL
+# the trigger helper calls. They belong to one stage's KnowledgeTheory account,
+# and each stage's role trusts only its own branch, so a set assembled from two
+# stages fails at the OIDC assumption instead of publishing: this section
+# asserts the set as a whole, through the code that resolves it, rather than one
+# literal at a time.
+stage_config() {
+  local stage="$1"
+  case "${stage}" in
+    lab)
+      stage_branch="premain"
+      stage_role="arn:aws:iam::191637461429:role/knowledge-theory-lab-theorycloud-tabletheory-publisher"
+      stage_bucket="knowledge-theory-lab-sources-191637461429-us-east-1-an"
+      stage_url="https://605avngua8.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud"
+      ;;
+    live)
+      stage_branch="main"
+      stage_role="arn:aws:iam::634809048990:role/knowledge-theory-live-theorycloud-tabletheory-publisher"
+      stage_bucket="kt-sources-live-634809048990"
+      stage_url="https://6zx3v8djde.execute-api.us-east-1.amazonaws.com/v1/internal/publish/theorycloud"
+      ;;
+    *)
+      fail "unknown stage in this test: ${stage}"
+      return 1
+      ;;
+  esac
+}
 
-run_guard branch refs/heads/main main 0 ""
-grep -Fq "stage=live" "${scratch}/guard.out" || fail "main must resolve to the live stage"
-grep -Fq "role_arn=arn:aws:iam::787107040121:role/KnowledgeTheory-TheoryCloud-TableTheory-live-Publisher" "${scratch}/guard.out" \
-  || fail "main must resolve to the live publisher role"
+sync_helper="${repo_root}/scripts/sync_theorycloud_tabletheory_subtree.sh"
+
+for stage in lab live; do
+  stage_branch=""
+  stage_role=""
+  stage_bucket=""
+  stage_url=""
+  stage_config "${stage}" || continue
+
+  # Protected branches keep their normal outcomes, and the stage, role and
+  # reason are derived from the validated full ref.
+  run_guard branch "refs/heads/${stage_branch}" "${stage_branch}" 0 ""
+  grep -Fq "stage=${stage}" "${scratch}/guard.out" \
+    || fail "${stage_branch} must resolve to the ${stage} stage"
+  grep -Fq "role_arn=${stage_role}" "${scratch}/guard.out" \
+    || fail "${stage_branch} must resolve to the ${stage} publisher role"
+  grep -Fq "ref=refs/heads/${stage_branch}" "${scratch}/guard.out" \
+    || fail "${stage_branch} must pin the exact full ref"
+  grep -Fq "reason=github:theory-cloud/TableTheory:${stage_branch}" "${scratch}/guard.out" \
+    || fail "${stage_branch} must derive the publish reason from the validated ref"
+
+  # The sync helper's own stage resolution names the stage's source bucket.
+  if [[ -f "${sync_helper}" ]]; then
+    sync_output="$(THEORYCLOUD_S3_SYNC_DRY_RUN=true \
+      bash "${sync_helper}" --stage "${stage}" --output "${scratch}/subtree-${stage}" 2>&1)" \
+      || fail "sync helper dry run failed for stage ${stage}"
+    grep -Fq "destination=s3://${stage_bucket}/theorycloud/tabletheory/" <<<"${sync_output}" \
+      || fail "stage ${stage} must sync into its own source bucket s3://${stage_bucket}/theorycloud/tabletheory/"
+  else
+    fail "missing ${sync_helper}"
+  fi
+
+  # The trigger helper's own stage resolution names the stage's publish URL.
+  trigger_output="$(THEORYCLOUD_PUBLISH_DRY_RUN=true \
+    bash "${trigger}" --stage "${stage}" 2>&1)" \
+    || fail "trigger helper dry run failed for stage ${stage}"
+  grep -Fq "url=${stage_url}" <<<"${trigger_output}" \
+    || fail "stage ${stage} must publish to its own endpoint ${stage_url}"
+done
 
 # The hostile that motivated the guard: a tag whose name is a protected branch.
 run_guard tag refs/tags/premain premain 1 "publishing is limited to branch refs"
@@ -270,4 +330,4 @@ if [[ "${failures}" -ne 0 ]]; then
   exit 1
 fi
 
-echo "theorycloud-publish-policy: PASS (branch/full-ref guard before checkout/OIDC; pinned tooling before role assumption; awscurl status preserved)"
+echo "theorycloud-publish-policy: PASS (branch/full-ref guard before checkout/OIDC; per-stage role/bucket/URL set; pinned tooling before role assumption; awscurl status preserved)"

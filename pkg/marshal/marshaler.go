@@ -15,6 +15,7 @@ import (
 	"github.com/theory-cloud/tabletheory/v7/internal/anonymous"
 	"github.com/theory-cloud/tabletheory/v7/internal/expr"
 	"github.com/theory-cloud/tabletheory/v7/internal/fieldcodec"
+	"github.com/theory-cloud/tabletheory/v7/internal/managedtime"
 	"github.com/theory-cloud/tabletheory/v7/internal/numutil"
 	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
 	"github.com/theory-cloud/tabletheory/v7/pkg/model"
@@ -166,10 +167,14 @@ func structUnsafePointer(v reflect.Value) unsafe.Pointer {
 	return unsafe.Pointer(vcopy.UnsafeAddr()) // #nosec G103 -- performance-critical marshaling uses verified field offsets
 }
 
+// nowTimestampIfNeeded renders the instant this write stamps on a managed
+// lifecycle attribute. It is read once per write, so a creating write stamps
+// created_at and updated_at from the same instant, and it is rendered in UTC, so
+// the stored text depends on the instant and not on the host's time zone.
 func nowTimestampIfNeeded(fields []fieldMarshaler, now func() time.Time) string {
 	for _, fm := range fields {
 		if fm.isCreatedAt || fm.isUpdatedAt {
-			return now().Format(time.RFC3339Nano)
+			return managedtime.Now(now).Format(time.RFC3339Nano)
 		}
 	}
 	return ""

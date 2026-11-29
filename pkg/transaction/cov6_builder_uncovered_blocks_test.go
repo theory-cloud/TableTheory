@@ -41,7 +41,10 @@ func TestBuilder_buildWriteItem_ErrorPaths_COV6(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("put build errors bubble", func(t *testing.T) {
-		_, err := b.buildWriteItem(0, transactOperation{
+		// The marshaling step moved out of write assembly so the creation-time
+		// reads can be batched per transaction; the error still bubbles from the
+		// put's marshaling.
+		_, err := b.marshalPutOperation(transactOperation{
 			typ:      opPut,
 			model:    &cov6BadMarshalItem{PK: "p1", Bad: make(chan int)},
 			metadata: badMeta,
@@ -56,7 +59,7 @@ func TestBuilder_buildWriteItem_ErrorPaths_COV6(t *testing.T) {
 			model:    &cov5Item{Status: "ok", Version: 1},
 			metadata: meta,
 			fields:   []string{"Status"},
-		})
+		}, nil)
 		require.ErrorContains(t, err, "failed to extract primary key")
 	})
 
@@ -67,7 +70,7 @@ func TestBuilder_buildWriteItem_ErrorPaths_COV6(t *testing.T) {
 			model:    &cov5Item{Status: "ok", Version: 1},
 			metadata: meta,
 			updateFn: func(core.UpdateBuilder) error { return nil },
-		})
+		}, nil)
 		require.ErrorContains(t, err, "partition key")
 	})
 
@@ -77,7 +80,7 @@ func TestBuilder_buildWriteItem_ErrorPaths_COV6(t *testing.T) {
 			typ:      opConditionCheck,
 			model:    &cov5Item{PK: "p1", Status: "ok", Version: 1},
 			metadata: meta,
-		})
+		}, nil)
 		require.ErrorContains(t, err, "condition check requires at least one condition")
 	})
 }
@@ -97,7 +100,7 @@ func TestBuilder_buildPut_ConditionErrorBranches_COV6(t *testing.T) {
 			conditions: []core.TransactCondition{
 				{Field: "", Operator: "=", Value: "x"},
 			},
-		})
+		}, nil)
 		require.ErrorContains(t, err, "condition field cannot be empty")
 	})
 
@@ -110,7 +113,7 @@ func TestBuilder_buildPut_ConditionErrorBranches_COV6(t *testing.T) {
 				{Field: "Status", Operator: "=", Value: "ok"},
 				{Kind: core.TransactConditionKindExpression, Expression: "status = :v1", Values: map[string]any{":v1": "dup"}},
 			},
-		})
+		}, nil)
 		require.ErrorContains(t, err, "duplicate condition value placeholder")
 	})
 }
