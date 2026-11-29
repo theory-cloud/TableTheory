@@ -1977,6 +1977,202 @@ for baseline_step in "${hygiene_baseline_step}" "${release_pr_baseline_step}"; d
     "${baseline_out}" "${baseline_gh_out}" "not X.Y.Z semver"
 done
 
+# --- the release lane is decided by the base branch -------------------------
+# The `branches:` filters on this workflow's triggers cannot carry the decision.
+# GitHub applies them to `pull_request` but not to `pull_request_review` - the
+# event the release rulesets require so that a code-owner approval registers a
+# check at all - so a submitted review on ANY pull request starts the workflow.
+# A `staging` pull request then reached the release-lane checks and failed on
+# "unsupported release-hygiene base branch 'staging'" (PR #879, runs
+# 46203276632 and 46203279323). The step is extracted from the shipped workflow
+# and executed, so these probes judge the code that actually runs.
+lane_step_file="$(mktemp)"
+tmpdirs+=("${lane_step_file}")
+extract_workflow_step_run "Decide the release-hygiene lane for the base branch" 1 >"${lane_step_file}"
+
+# run_lane_step EVENT BASE -> "<status>\t<release_lane>\t<output>"
+run_lane_step() {
+  local event_name="$1"
+  local base_ref="$2"
+
+  local gh_output
+  gh_output="$(mktemp)"
+  local out
+  local rc=0
+  set +e
+  out="$(env EVENT_NAME="${event_name}" BASE_REF="${base_ref}" GITHUB_OUTPUT="${gh_output}" bash "${lane_step_file}" 2>&1)"
+  rc=$?
+  set -e
+  local lane
+  lane="$(sed -n 's/^release_lane=//p' "${gh_output}" | tail -n 1)"
+  rm -f "${gh_output}"
+  printf '%s\t%s\t%s' "${rc}" "${lane}" "${out}"
+}
+
+# assert_lane <label> <event> <base> <expected release_lane> <expected output substring>
+assert_lane() {
+  local label="$1"
+  local event_name="$2"
+  local base_ref="$3"
+  local want_lane="$4"
+  local want_text="$5"
+
+  local result rc lane out
+  result="$(run_lane_step "${event_name}" "${base_ref}")"
+  rc="$(cut -f1 <<<"${result}")"
+  lane="$(cut -f2 <<<"${result}")"
+  out="$(cut -f3- <<<"${result}")"
+
+  if [[ "${rc}" -ne 0 ]]; then
+    printf '%s\n' "${out}"
+    echo "release-hygiene-policy-test: ${label}: the lane decision must not fail the run itself"
+    exit 1
+  fi
+  if [[ "${lane}" != "${want_lane}" ]]; then
+    printf '%s\n' "${out}"
+    echo "release-hygiene-policy-test: ${label}: release_lane = ${lane:-<empty>}, expected ${want_lane}"
+    exit 1
+  fi
+  expect_contains "${out}" "${want_text}" "${label}"
+}
+
+# A review on a non-release pull request is the reported false failure: it is a
+# clean no-op that names the base it declined to verify.
+assert_lane "a staging review run is a clean no-op" \
+  pull_request_review staging false \
+  "base branch 'staging' is not a release base (premain, main)"
+
+assert_lane "a feature-branch review run is a clean no-op" \
+  pull_request_review fix/ci-gates-20261128 false \
+  "is not a release base (premain, main)"
+
+# Every release base keeps the lane, and says nothing about declining work.
+for release_base in premain main; do
+  assert_lane "a ${release_base} review run keeps the lane" \
+    pull_request_review "${release_base}" true ""
+  assert_lane "a ${release_base} pull request run keeps the lane" \
+    pull_request "${release_base}" true ""
+done
+
+# The dispatch path is the release lane's early verdict and never no-ops.
+assert_lane "a dispatched run keeps the lane" workflow_dispatch "" true ""
+
+# An unreadable base is not evidence of being outside the lane, so it fails
+# closed by keeping the lane and letting the release-lane checks judge it.
+assert_lane "a pull request run without a base keeps the lane" \
+  pull_request "" true \
+  "carries no base branch"
+
+# The lane decision must be durable: every step after it is gated on it, so a
+# step added later cannot quietly reintroduce the false failure on a non-release
+# base, and the promotion steps keep the base/head pair they were gated on.
+#
+# The same pass rejects a step that carries a duplicate key. Editing this file's
+# steps is easy to get wrong in a way no other gate sees: dropping a step's
+# `- name:` line merges that step into its predecessor and leaves the mapping
+# with two `if:` keys, which is invalid YAML that still reads as plausible in a
+# diff. Parsed here without a YAML library, because the release-hygiene suites
+# must not depend on one being installed.
+python3 - "${hygiene_workflow}" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+lines = open(path, encoding="utf-8").read().splitlines()
+
+STEP_KEY_INDENT = "        "
+keys = ("name", "id", "if", "run", "uses", "env", "with", "shell")
+
+steps = []
+current = None
+for line in lines:
+    match = re.match(r"^      - (?:name|uses): (.*)$", line)
+    if match:
+        current = {"head": match.group(1).strip(), "if": "", "keys": []}
+        steps.append(current)
+        current["keys"].append("name" if line.strip().startswith("- name:") else "uses")
+        continue
+    if current is None:
+        continue
+    if line.startswith(STEP_KEY_INDENT) and not line.startswith(STEP_KEY_INDENT + " "):
+        key = line.strip().split(":", 1)[0]
+        if key in keys:
+            current["keys"].append(key)
+            if key == "if" and not current["if"]:
+                current["if"] = line.strip().split(":", 1)[1].strip()
+
+if len(steps) < 3:
+    print(
+        "release-hygiene-policy-test: could not read the release-hygiene steps",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+for step in steps:
+    duplicated = sorted({key for key in step["keys"] if step["keys"].count(key) > 1})
+    if duplicated:
+        print(
+            f"release-hygiene-policy-test: step {step['head']!r} repeats key(s) "
+            f"{', '.join(duplicated)}, so the step list is malformed and at least one "
+            "step lost its `- name:` line",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    if "run" not in step["keys"] and "uses" not in step["keys"]:
+        print(
+            f"release-hygiene-policy-test: step {step['head']!r} declares neither run: nor uses:",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+gate = "steps.lane.outputs.release_lane == 'true'"
+exempt = {
+    "Checkout release hygiene source",
+    "Decide the release-hygiene lane for the base branch",
+}
+
+for step in steps:
+    if step["head"] in exempt:
+        continue
+    if gate not in step["if"]:
+        print(
+            f"release-hygiene-policy-test: step {step['head']!r} is not gated on the "
+            "release-lane decision, so it would run on a non-release base",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+promotion_pair = (
+    "steps.context.outputs.base_ref == 'premain' && steps.context.outputs.head_ref == 'staging'"
+)
+other_pair = (
+    "steps.context.outputs.base_ref == 'main' && steps.context.outputs.head_ref == 'premain'"
+)
+for name in ("Resolve highest published release", "Verify human promotion release driver"):
+    step = next((item for item in steps if item["head"] == name), None)
+    if step is None:
+        print(f"release-hygiene-policy-test: the workflow lost the {name!r} step", file=sys.stderr)
+        raise SystemExit(1)
+    for needle in (promotion_pair, other_pair):
+        if needle not in step["if"]:
+            print(
+                f"release-hygiene-policy-test: step {name!r} must keep its promotion base/head "
+                "condition in front of nothing but the lane gate",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
+main_postcondition = next(
+    (item for item in steps if item["head"] == "Forbid RC-shaped main Release PRs"), None
+)
+if main_postcondition is None or "steps.context.outputs.base_ref == 'main'" not in main_postcondition["if"]:
+    print(
+        "release-hygiene-policy-test: the main RC postcondition must keep running for a main base",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+PY
+
 grep -Fq 'PUBLISHED_BASELINE: ${{ steps.published.outputs.baseline }}' \
   "${repo_root}/.github/workflows/release-hygiene.yml" || {
   echo "release-hygiene-policy-test: release hygiene must feed the resolved released baseline to the promotion driver"

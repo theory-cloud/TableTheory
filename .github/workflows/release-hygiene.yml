@@ -33,9 +33,13 @@ name: Release Hygiene
 # pull_request runs in an approval-required state, and a run triggered by
 # workflow_dispatch reports check runs that never appear in the pull request's
 # checks section and never satisfy a required status check. This workflow
-# therefore also runs on `pull_request_review: [submitted]` for the release
-# bases: the code-owner approval the premain/main rulesets already require is
-# the eligible event that makes `hygiene` count, against the reviewed head SHA.
+# therefore also runs on `pull_request_review: [submitted]`: the code-owner
+# approval the premain/main rulesets already require is the eligible event that
+# makes `hygiene` count, against the reviewed head SHA. That event fires for a
+# review on every pull request, because GitHub does not apply a `branches:`
+# filter to it, so the first step decides from the base branch whether this run
+# is in the release lane at all and a non-release base reports a clean no-op
+# instead of failing on a base this gate does not serve.
 #
 # Branch context: the pull_request and pull_request_review paths classify the
 # release base from the pull request context (`pull_request.base.ref`, resolved
@@ -62,8 +66,13 @@ on:
   pull_request:
     branches: ["premain", "main"]
   # The one eligible event a generated release pull request reaches without a
-  # credential. Restricted to the release bases, so a staging pull request gains
-  # no run from this trigger.
+  # credential. The `branches:` list below is documentary for this event: GitHub
+  # applies a branches filter to pull_request, pull_request_target, workflow_run,
+  # push and merge_group, but NOT to pull_request_review, so this trigger fires
+  # for a review on every pull request and the base branch is decided in the job
+  # itself (the first step, `Decide the release-hygiene lane for the base
+  # branch`). The list is kept because it states which bases this lane serves and
+  # the release-PR check-lane verifier pins it.
   pull_request_review:
     types: [submitted]
     branches: ["premain", "main"]
@@ -91,8 +100,57 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
+      - name: Decide the release-hygiene lane for the base branch
+        id: lane
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+
+          # This workflow gates a PROMOTION pull request into premain or main,
+          # and the `branches:` filters on its triggers cannot carry that
+          # decision on their own: GitHub applies them to `pull_request` but not
+          # to `pull_request_review`, the event the release rulesets require so
+          # that a code-owner approval registers a check at all. A submitted
+          # review on ANY pull request therefore starts this workflow - which is
+          # how a `staging` pull request reached the release-lane checks and
+          # failed on "unsupported release-hygiene base branch 'staging'" (PR
+          # #879, runs 46203276632 and 46203279323).
+          #
+          # So the base branch decides, explicitly, and in one direction only.
+          # A base that is neither premain nor main is not this workflow's
+          # business: the run becomes a clean no-op with a notice, and it reports
+          # its `hygiene` context green instead of skipping the job, because a
+          # skipped check proves nothing about the tree and this job is a
+          # required context on the release bases. A base that is premain or main,
+          # and every dispatched run, proceeds to exactly the checks it ran
+          # before and those checks stay exactly as fail-closed as they are.
+          #
+          # The only thing this step can do is take work away, and it does that
+          # only for a branch it can positively identify as outside the release
+          # lane. An event it does not recognise, or a pull_request-family event
+          # whose base is missing, keeps the lane: no proof of "not the release
+          # lane" is not proof of anything.
+          release_lane=true
+          if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "pull_request_review" ]]; then
+            case "${BASE_REF}" in
+              premain|main)
+                ;;
+              "")
+                echo "release-hygiene: the ${EVENT_NAME} event carries no base branch; running the release-lane checks rather than assuming this pull request is outside the lane"
+                ;;
+              *)
+                release_lane=false
+                echo "::notice title=Release hygiene::base branch '${BASE_REF}' is not a release base (premain, main), so this run verifies nothing; the release-lane checks apply only to promotion pull requests and dispatched runs"
+                ;;
+            esac
+          fi
+          echo "release_lane=${release_lane}" >>"${GITHUB_OUTPUT}"
+
       - name: Resolve release-lane pull request context
         id: context
+        if: steps.lane.outputs.release_lane == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DISPATCH_RELEASE_PR_NUMBER: ${{ inputs.release_pr_number }}
@@ -145,6 +203,7 @@ jobs:
             --output "${GITHUB_OUTPUT}" >/dev/null
 
       - name: Verify the checked-out tree is the resolved pull request head
+        if: steps.lane.outputs.release_lane == 'true'
         run: |
           set -euo pipefail
 
@@ -155,7 +214,7 @@ jobs:
           fi
 
       - name: Verify release-lane same-repository provenance
-        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
+        if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && steps.lane.outputs.release_lane == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ steps.context.outputs.base_ref }}
@@ -188,7 +247,7 @@ jobs:
           bash scripts/verify-release-lane-provenance.sh "${provenance_args[@]}"
 
       - name: Verify generated release pull request head binding
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && steps.lane.outputs.release_lane == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ steps.context.outputs.base_ref }}
@@ -215,7 +274,7 @@ jobs:
 
       - name: Resolve highest published release
         id: published
-        if: (steps.context.outputs.base_ref == 'premain' && steps.context.outputs.head_ref == 'staging') || (steps.context.outputs.base_ref == 'main' && steps.context.outputs.head_ref == 'premain')
+        if: steps.lane.outputs.release_lane == 'true' && ((steps.context.outputs.base_ref == 'premain' && steps.context.outputs.head_ref == 'staging') || (steps.context.outputs.base_ref == 'main' && steps.context.outputs.head_ref == 'premain'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -269,7 +328,7 @@ jobs:
           echo "release-hygiene: highest published release baseline: ${baseline:-<none>}"
 
       - name: Verify human promotion release driver
-        if: (steps.context.outputs.base_ref == 'premain' && steps.context.outputs.head_ref == 'staging') || (steps.context.outputs.base_ref == 'main' && steps.context.outputs.head_ref == 'premain')
+        if: steps.lane.outputs.release_lane == 'true' && ((steps.context.outputs.base_ref == 'premain' && steps.context.outputs.head_ref == 'staging') || (steps.context.outputs.base_ref == 'main' && steps.context.outputs.head_ref == 'premain'))
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED_BASELINE: ${{ steps.published.outputs.baseline }}
@@ -287,6 +346,7 @@ jobs:
             --published-baseline "${PUBLISHED_BASELINE}"
 
       - name: Verify release cycle state
+        if: steps.lane.outputs.release_lane == 'true'
         env:
           # The provenance step above already resolved and verified this pull
           # request's base/head. Pass them under release-cycle names instead of
@@ -303,12 +363,13 @@ jobs:
           bash scripts/verify-release-cycle-state.sh
 
       - name: Verify release supply-chain scaffolding
+        if: steps.lane.outputs.release_lane == 'true'
         run: |
           set -euo pipefail
           bash scripts/verify-branch-release-supply-chain.sh
 
       - name: Forbid RC-shaped main Release PRs
-        if: steps.context.outputs.base_ref == 'main'
+        if: steps.lane.outputs.release_lane == 'true' && steps.context.outputs.base_ref == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -320,6 +381,7 @@ jobs:
             --forbid-rc-only
 
       - name: Verify the generated release PR check lane
+        if: steps.lane.outputs.release_lane == 'true'
         run: |
           set -euo pipefail
           bash scripts/verify-release-pr-check-lane.sh
