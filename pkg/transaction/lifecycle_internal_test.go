@@ -151,13 +151,44 @@ func TestCarriedCreationTimeReportsAModelWithoutTheField(t *testing.T) {
 	assert.True(t, carried.IsZero())
 }
 
-func TestStoredCreatedAtWithoutASessionReportsIt(t *testing.T) {
-	tx := NewTransaction(nil, model.NewRegistry(), pkgTypes.NewConverter())
-	metadata := lifecycleGuardMetadata(t, &lifecycleGuardRecord{})
+func TestCreationTimeResolutionWithoutAClientReportsIt(t *testing.T) {
+	builder := &Builder{}
+	_, err := builder.creationTimeReader()
+	require.ErrorContains(t, err, "dynamodb session is not configured",
+		"a transaction with no client cannot read a stored creation time")
+}
 
-	_, ok, err := tx.storedCreatedAt(metadata, metadata.CreatedAtField, map[string]types.AttributeValue{
-		"PK": &types.AttributeValueMemberS{Value: "A"},
-	})
-	require.Error(t, err, "a transaction with no client cannot read the stored creation time")
-	assert.False(t, ok)
+func TestPendingCreationTimeSkipsWritesThatAnswerForTheirOwnCreation(t *testing.T) {
+	metadata := lifecycleGuardMetadata(t, &lifecycleGuardRecord{})
+	tx := NewTransaction(nil, model.NewRegistry(), pkgTypes.NewConverter())
+
+	// A value that carries its own creation time is stored verbatim, so the write
+	// needs no read.
+	carried := &lifecycleGuardRecord{
+		PK:        "A",
+		SK:        "S",
+		CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC),
+	}
+	item, err := tx.marshalItem(carried, metadata)
+	require.NoError(t, err)
+	_, ok := pendingCreationTimeFor(carried, metadata, item)
+	assert.False(t, ok, "a value that carries a creation time needs no read")
+
+	// A value that carries none does, and the read is keyed by the item it
+	// targets.
+	uncreated := &lifecycleGuardRecord{PK: "A", SK: "S"}
+	item, err = tx.marshalItem(uncreated, metadata)
+	require.NoError(t, err)
+	entry, ok := pendingCreationTimeFor(uncreated, metadata, item)
+	require.True(t, ok)
+	assert.Equal(t, "lifecycle_guard_record", entry.tableName)
+	assert.Equal(t, "createdAt", entry.attribute)
+	assert.Equal(t, []string{"PK", "SK"}, entry.keyNames, "a read is matched back by its key")
+	assert.Equal(t, item, entry.item, "the read stamps the item the write stores")
+
+	// A model that never opted in has nothing to resolve.
+	partitionOnly := lifecycleGuardMetadata(t, &lifecycleGuardPartitionOnly{})
+	_, ok = pendingCreationTimeFor(&lifecycleGuardPartitionOnly{PK: "A"}, partitionOnly,
+		map[string]types.AttributeValue{"PK": &types.AttributeValueMemberS{Value: "A"}})
+	assert.False(t, ok, "a model without a managed creation time needs no read")
 }

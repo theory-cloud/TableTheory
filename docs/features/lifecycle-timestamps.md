@@ -145,9 +145,27 @@ the object's identity, equality or hash. That matters most in Python, where a
 model is frequently a frozen dataclass the runtime must never mutate.
 
 The resolution is one small consistent read per managed write that carries no
-creation time. A managed write whose stored creation time cannot be read fails
-rather than inventing one: refusing the write keeps the item's creation time
-intact, while guessing would move it.
+creation time — batched when a transaction holds several such writes (see below).
+A managed write whose stored creation time cannot be read fails rather than
+inventing one: refusing the write keeps the item's creation time intact, while
+guessing would move it.
+
+### Transactional puts read their creation times together
+
+A transaction can hold 100 puts, and each one that carries no creation time has
+a creation time to keep. Go and TypeScript therefore resolve them for the whole
+transaction in one `BatchGetItem`, chunked at its 100-key limit with unprocessed
+keys retried, instead of one `GetItem` per put; Python reads them the same way.
+A 54-put transaction — an admission re-holding 54 claims — costs one round trip
+before `TransactWriteItems` rather than 54, so a caller's deadline is spent on
+the commit instead of on pre-reads.
+
+Those reads are inside the execute context. In Go the context passed to
+`ExecuteWithContext` (or the one set with `WithContext`) carries the deadline and
+cancellation into them, and in TypeScript the send options carry the abort signal;
+a context that has already ended fails the write before any request leaves the
+process. Python's transaction API is synchronous and carries no context, so it
+takes the batching half of the rule only.
 
 `updated_at` takes this write's clock on every one of these paths.
 

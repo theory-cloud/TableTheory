@@ -52,7 +52,7 @@ from .table_count import scan_count as _scan_count
 from .table_iterators import query_iter as _query_iter
 from .table_iterators import scan_iter as _scan_iter
 from .table_records import is_empty as _is_empty
-from .table_records import stored_created_at_for, stored_model
+from .table_records import stored_created_at_batch_for, stored_created_at_for, stored_model
 from .table_records import to_item as _to_item_record
 from .table_transact_get import transact_get as _transact_get
 from .transaction import (
@@ -818,14 +818,22 @@ class Table[T](AtomicPrimitives):
 
         transact_items: list[dict[str, Any]] = []
         written: list[tuple[T, dict[str, Any]]] = []
+
+        # A transactional put writes the whole item, so it keeps the creation time
+        # the item already stores. Every put that carries none is resolved here in
+        # one batched read rather than one read per put: a transaction can hold
+        # 100 puts, and 100 round trips before the commit is a deadline spent.
+        put_actions = [action for action in actions if isinstance(action, TransactPut)]
+        stored_created_ats = self._stored_created_at_batch_for([action.item for action in put_actions])
+        next_put = 0
+
         for action in actions:
             if isinstance(action, TransactPut):
-                # A transactional put writes the whole item, so it resolves the
-                # stored creation time before the transaction is built.
                 put_item = self._to_item(
                     action.item,
-                    stored_created_at=self._stored_created_at_for(action.item),
+                    stored_created_at=stored_created_ats[next_put],
                 )
+                next_put += 1
                 written.append((action.item, put_item))
                 req: dict[str, Any] = {"TableName": self._table_name, "Item": put_item}
                 if action.condition_expression:
@@ -1219,6 +1227,10 @@ class Table[T](AtomicPrimitives):
     def _stored_created_at_for(self, item: T) -> str | None:
         """The creation time this write must keep; see ``stored_created_at_for``."""
         return stored_created_at_for(self, item)
+
+    def _stored_created_at_batch_for(self, items: Sequence[T]) -> list[str | None]:
+        """The creation times these writes must keep; see ``stored_created_at_batch_for``."""
+        return stored_created_at_batch_for(self, items)
 
     def _stored_model(self, item: T, dynamodb_item: Mapping[str, Any]) -> T:
         """The value that carries what this write stored; see ``stored_model``."""

@@ -23,7 +23,7 @@ import "time"
 // Now returns the instant a managed write stamps, expressed in UTC.
 //
 // A nil clock is the wall clock. A configured clock (session.Config.Now, for
-// example) supplies the instant and is honoured, but never for its zone: the
+// example) supplies the instant and is honored, but never for its zone: the
 // value is normalized so a caller-injected clock cannot make the stored text
 // depend on anything but the instant it names.
 func Now(clock func() time.Time) time.Time {

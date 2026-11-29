@@ -53,7 +53,10 @@ import {
   unmarshalItem,
   type UnmarshalOptions,
 } from './marshal.js';
-import { resolveStoredCreatedAt } from './lifecycle.js';
+import {
+  resolveStoredCreatedAt,
+  resolveStoredCreatedAtBatch,
+} from './lifecycle.js';
 import { QueryBuilder, ScanBuilder } from './query.js';
 import type {
   TransactAction,
@@ -475,6 +478,26 @@ export class TheorydbClient<
     assertKnownAttributes(model, item);
     try {
       await resolveStoredCreatedAt(this.ddb, model, item, this.sendOptions);
+    } catch (err) {
+      throw this.mapError(err);
+    }
+  }
+
+  /**
+   * Resolve the creation times a transaction's puts must store, together.
+   *
+   * A transaction can hold 100 puts, and each put that carries no creation time
+   * keeps the one the item stores. Reading those one at a time spends an execute
+   * deadline on round trips before the commit is even attempted, so this reads
+   * them in batches that also carry the caller's send options — including the
+   * abort signal an execute deadline arrives as.
+   */
+  private async resolveWriteLifecycleBatch(
+    requests: ReadonlyArray<{ model: Model; item: Record<string, unknown> }>,
+  ): Promise<void> {
+    if (requests.length === 0) return;
+    try {
+      await resolveStoredCreatedAtBatch(this.ddb, requests, this.sendOptions);
     } catch (err) {
       throw this.mapError(err);
     }
@@ -970,6 +993,21 @@ export class TheorydbClient<
       marshaled: Record<string, AttributeValue>;
     }> = [];
 
+    // A put refuses a payload the model cannot represent before any request, so
+    // every put is validated first; the creation times the items decide are then
+    // read in one batch rather than one read per put.
+    const pendingCreationTimes: Array<{
+      model: Model;
+      item: Record<string, unknown>;
+    }> = [];
+    for (const a of actions) {
+      if (a.kind !== 'put') continue;
+      const putModel = this.requireModel(a.model);
+      assertKnownAttributes(putModel, a.item);
+      pendingCreationTimes.push({ model: putModel, item: a.item });
+    }
+    await this.resolveWriteLifecycleBatch(pendingCreationTimes);
+
     for (const a of actions) {
       const model = this.requireModel(a.model);
       const provider = modelHasEncryptedAttributes(model)
@@ -978,9 +1016,8 @@ export class TheorydbClient<
 
       switch (a.kind) {
         case 'put': {
-          // A transactional put writes the whole item, so it resolves the stored
-          // creation time before the transaction is built.
-          await this.resolveWriteLifecycle(model, a.item);
+          // The creation times of this transaction's puts were resolved in one
+          // batched read before the writes were built.
           const item = provider
             ? await marshalPutItemEncrypted(model, a.item, provider, {
                 now: this.now(),
