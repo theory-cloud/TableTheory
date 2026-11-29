@@ -285,3 +285,64 @@ void test('a deadline that ends mid-read stops the transaction there', async () 
     'a transaction whose read was cut short must not commit',
   );
 });
+void test('an abort during the retry wait settles the transaction at once', async () => {
+  const { client, state, fake } = countingClient();
+  await seedClaim(fake, claimKey(0).PK, '2019-05-06T07:08:09.000000001Z');
+
+  // Every read comes back unprocessed, so the transaction is always inside the
+  // wait that follows one. The abort lands in the third wait — the 400 ms one —
+  // and the write must settle there, without the rest of the backoff, without
+  // another read, and without the commit.
+  const controller = new AbortController();
+  const reason = new Error('execute deadline passed during the retry wait');
+  let retryReads = 0;
+  let abortedAt = 0;
+  const inner = client as unknown as {
+    send: (cmd: unknown, opts?: unknown) => Promise<unknown>;
+  };
+  const send = inner.send.bind(inner);
+  const unprocessedClient = {
+    async send(command: unknown, options?: unknown) {
+      if (!(command instanceof BatchGetItemCommand)) {
+        return send(command, options);
+      }
+      retryReads += 1;
+      if (retryReads === 3) {
+        setTimeout(() => {
+          abortedAt = Date.now();
+          controller.abort(reason);
+        }, 20);
+      }
+      const requested = command.input.RequestItems?.[TABLE_NAME]?.Keys ?? [];
+      return {
+        $metadata: {},
+        UnprocessedKeys: { [TABLE_NAME]: { Keys: requested } },
+      };
+    },
+  } as unknown as DynamoDBClient;
+
+  const theorydb = clientFor(unprocessedClient).withSendOptions({
+    abortSignal: controller.signal,
+  });
+
+  await assert.rejects(
+    () =>
+      theorydb.transactWrite([
+        { kind: 'put', model: 'HeldClaim', item: { ...claimKey(0) } },
+      ]),
+    (err) => err === reason,
+  );
+  const settledAfterAbort = Date.now() - abortedAt;
+
+  assert.ok(abortedAt > 0, 'the abort must have landed inside a wait');
+  assert.ok(
+    settledAfterAbort < 150,
+    `the write must settle on the abort, not on the remaining backoff (waited ${settledAfterAbort}ms)`,
+  );
+  assert.equal(retryReads, 3, 'no read may follow the abort');
+  assert.equal(
+    transactWrites(state).length,
+    0,
+    'a transaction aborted during the retry wait must not commit',
+  );
+});

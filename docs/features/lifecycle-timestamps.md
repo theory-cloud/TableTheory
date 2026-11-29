@@ -164,8 +164,9 @@ Those reads are inside the execute context. In Go the context passed to
 `ExecuteWithContext` (or the one set with `WithContext`) carries the deadline and
 cancellation into them, and in TypeScript the send options carry the abort signal;
 a context that has already ended fails the write before any request leaves the
-process. Python's transaction API is synchronous and carries no context, so it
-takes the batching half of the rule only.
+process, and one that ends while the reads are waiting out an unprocessed-key
+backoff settles the write there. Python's transaction API is synchronous and
+carries no context, so it takes the batching half of the rule only.
 
 Two properties of those reads decide whether an existing creation time survives:
 

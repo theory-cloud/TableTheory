@@ -279,8 +279,43 @@ async function readCreationTimeChunk(
     }
 
     pending = unprocessed;
-    await sleep(100 * 2 ** attempt);
+    // The wait between attempts is inside the caller's deadline too: an abort
+    // during it must settle the write at once, without the rest of the backoff
+    // and without another request.
+    await waitUnlessAborted(100 * 2 ** attempt, sendOptions);
   }
+}
+
+/** Sleep for ms, or reject as soon as the caller's signal aborts. */
+async function waitUnlessAborted(
+  ms: number,
+  sendOptions?: SendOptions,
+): Promise<void> {
+  const signal = sendOptions?.abortSignal;
+  if (signal === undefined) {
+    await sleep(ms);
+    return;
+  }
+  if (signal.aborted) throw abortReason(signal);
+
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** The reason a caller's signal carries, as the Error it is thrown as. */
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
+  return new Error(typeof reason === 'string' ? reason : 'Request aborted');
 }
 
 /** Fail the write when the caller's execute context has already ended. */
