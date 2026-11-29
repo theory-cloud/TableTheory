@@ -210,6 +210,40 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.0.0](https://github.com/theory-cloud/TableTheory/compare/v7.0.0-rc...v7.0.0) (2026-11-29)
+
+Stable promotion of `v7.0.0-rc`.
+
+
+## [7.0.0-rc](https://github.com/theory-cloud/TableTheory/compare/v6.6.0...v7.0.0-rc) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **runtime:** Go models with a `time.Time` field named `CreatedAt` or `UpdatedAt` that does not carry the timestamp tag no longer have that field managed. Add `theorydb:"created_at"` / `theorydb:"updated_at"` to opt in. Models that own the column change nothing and may drop the `RowCreatedAt` rename. See docs/migration/v7.md.
+
+### Features
+
+* **runtime:** close the TT-G1 framework gaps (opt-in timestamps, atomic increment, monotonic advance) ([#879](https://github.com/theory-cloud/TableTheory/issues/879)) ([96d8d61](https://github.com/theory-cloud/TableTheory/commit/96d8d6182d83f1a7f3eab75ac066c03d49c0208c))
+* **runtime:** promote TT-G1 primitives, CI fixes and dependency bumps to premain ([2b5d7dd](https://github.com/theory-cloud/TableTheory/commit/2b5d7dd0854590aefbeab2dc7a2bd582f7441aff))
+
+
+### Bug Fixes
+
+* **ci:** classify review-event semantic-import runs from the PR base ([fa5a671](https://github.com/theory-cloud/TableTheory/commit/fa5a67150d480f2fc5cbec63a500664b443dfa5e))
+* **ci:** classify review-event semantic-import runs from the PR base ([efb4f54](https://github.com/theory-cloud/TableTheory/commit/efb4f54c076b691137df47da3ebd9393fc713ec8))
+* **ci:** decide the security gate's entry point on real paths, and release hygiene on the base branch ([ccf0903](https://github.com/theory-cloud/TableTheory/commit/ccf0903daab4f29a990aafdf92723bc7ef99b174))
+* **ci:** make release hygiene a no-op off the release bases ([b8ca635](https://github.com/theory-cloud/TableTheory/commit/b8ca635655583a3870a805bc26e9ebe6b747d877))
+* **ci:** record the rubric and builds gates for the review-event fix ([75882c4](https://github.com/theory-cloud/TableTheory/commit/75882c42fc97c9973ce501c70b76ef71ad861bc7))
+* **ci:** record the rubric gate for the CI gate fixes ([f18f9a7](https://github.com/theory-cloud/TableTheory/commit/f18f9a76d48a5a90860c7512a73db94575106bab))
+* **ci:** resolve the Lambda-runtime gate's entry point on real paths ([795b299](https://github.com/theory-cloud/TableTheory/commit/795b2991618475ecb3e77011c7218c5f4d9ba10c))
+* **deps:** bump pyyaml from 6.0.3 to 6.0.4 in the python lambda example ([4a6f424](https://github.com/theory-cloud/TableTheory/commit/4a6f424ab1a0552638dc401d23288b84816a6198))
+* **deps:** bump the github-actions group ([a8c5ddc](https://github.com/theory-cloud/TableTheory/commit/a8c5ddc0be3e580aa91225a79c365436044cbf99))
+* **deps:** consolidate the open dependabot bumps ([#877](https://github.com/theory-cloud/TableTheory/issues/877), [#872](https://github.com/theory-cloud/TableTheory/issues/872)) ([41e4722](https://github.com/theory-cloud/TableTheory/commit/41e4722da3113cc39cdff15f7c3bf674d73f838a))
+* **deps:** re-collect the evidence records the dependency bumps reach ([1750260](https://github.com/theory-cloud/TableTheory/commit/17502602d321874717131e03bd01d6633db962e0))
+* **deps:** record the rubric gate for the dependency bumps ([ba06b89](https://github.com/theory-cloud/TableTheory/commit/ba06b89b4acec0f7dd5a449f5793e7faad1ff5be))
+* **release:** back-merge published 6.6.0 into staging ([093e64b](https://github.com/theory-cloud/TableTheory/commit/093e64b6cdef6dfa3b3d0d879ac2169beca23d8c))
+
 ## [6.6.0](https://github.com/theory-cloud/TableTheory/compare/v6.6.0-rc...v6.6.0) (2026-11-26)
 
 Stable promotion of `v6.6.0-rc`.
