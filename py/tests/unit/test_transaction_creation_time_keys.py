@@ -230,3 +230,37 @@ def test_two_puts_on_one_key_read_the_key_once() -> None:
     assert len(reads[0]["RequestItems"][_HELD_TABLE]["Keys"]) == 1, "one read asks for the key once"
     assert len(client.write_attempts) == 1, "the transaction's own write is attempted"
     assert len(client.write_attempts[0]["TransactItems"]) == 2, "both puts reach the write, unchanged"
+
+
+def test_creation_time_reads_are_grouped_per_table() -> None:
+    """Every table's keys are read in that table's own request.
+
+    Python's public transaction API is per table — ``Table.transact_write`` holds
+    the actions of the table it belongs to — so a two-table transaction cannot be
+    expressed here. What can be asserted is the grouping the batched read does:
+    a table's request names that table and only that table's keys, and the items
+    of both tables keep their own creation times.
+    """
+    client = NormalizedNumberClient(StatefulDynamoDBClient())
+    _seed(client, _HELD_TABLE, "8", _SEEDED)
+    _seed(client, _TOKEN_TABLE, "9", "2020-06-07T08:09:10.000000002Z")
+
+    client.calls.clear()
+    _table(client).transact_write([TransactPut(NumericClaim(pk=Decimal("8"), sk="STATE", value="re-held"))])
+    _table(client, _TOKEN_TABLE).transact_write([TransactPut(NumericClaim(pk=Decimal("9"), sk="STATE"))])
+
+    reads = _read_requests(client)
+    assert len(reads) == 2, "each table's puts are read in their own request"
+    assert [list(read["RequestItems"]) for read in reads] == [[_HELD_TABLE], [_TOKEN_TABLE]], (
+        "a table's read names that table alone"
+    )
+    assert [
+        len(read["RequestItems"][table]["Keys"])
+        for read, table in zip(reads, (_HELD_TABLE, _TOKEN_TABLE), strict=True)
+    ] == [
+        1,
+        1,
+    ], "each read carries its own table's key"
+
+    assert _stored_created_at(client, _HELD_TABLE, "8") == _SEEDED
+    assert _stored_created_at(client, _TOKEN_TABLE, "9") == "2020-06-07T08:09:10.000000002Z"

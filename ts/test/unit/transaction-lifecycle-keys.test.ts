@@ -348,6 +348,52 @@ void test('two puts on one key read the key once', async () => {
   );
 });
 
+void test('creation-time reads are grouped per table', async () => {
+  const { client: stateful, fake } = createStatefulDynamoDBClient();
+  await seed(fake, HELD_TABLE, '8', SEEDED);
+  const tokenStored = '2020-06-07T08:09:10.000000002Z';
+  await seed(fake, TOKEN_TABLE, '9', tokenStored);
+
+  const reads: BatchGetItemCommand[] = [];
+  const ddb = normalizingClient(stateful);
+  const send = sender(ddb);
+  const counted = {
+    async send(command: Rebuilt, options?: unknown) {
+      if (command instanceof BatchGetItemCommand) reads.push(command);
+      return send(command as never, options as never);
+    },
+  } as unknown as DynamoDBClient;
+
+  const theorydb = clientFor(counted);
+  await theorydb.transactWrite([
+    { kind: 'put', model: 'NumericClaim', item: { PK: 8, SK: 'STATE' } },
+    { kind: 'put', model: 'NumericToken', item: { PK: 9, SK: 'STATE' } },
+  ]);
+
+  assert.equal(reads.length, 2, 'one read request per table');
+  const named = reads.map((command) =>
+    Object.keys(command.input.RequestItems ?? {}),
+  );
+  assert.deepEqual(
+    named,
+    [[HELD_TABLE], [TOKEN_TABLE]],
+    'each read names one table',
+  );
+  assert.deepEqual(
+    reads.map(
+      (command) =>
+        command.input.RequestItems?.[
+          Object.keys(command.input.RequestItems ?? {})[0] ?? ''
+        ]?.Keys?.length,
+    ),
+    [1, 1],
+    'each read carries its own table\u2019s key',
+  );
+
+  assert.equal(storedCreatedAt(fake, HELD_TABLE, '8'), SEEDED);
+  assert.equal(storedCreatedAt(fake, TOKEN_TABLE, '9'), tokenStored);
+});
+
 void test('a GetItem key DynamoDB normalizes is the same item', async () => {
   // The single-put path never matched keys, so this is the control that keeps it
   // that way.

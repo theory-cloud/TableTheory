@@ -374,3 +374,67 @@ func TestTransactionAsksForADuplicatedKeyOnce(t *testing.T) {
 	assert.Equal(t, []int{1}, client.batchGetKeySizes, "one read asks for the key once")
 	assert.Equal(t, 1, client.transactCalls, "the transaction's own write is attempted")
 }
+
+// otherClaimedToken is a second table's model, so one transaction can hold models
+// from more than one table.
+//
+//nolint:govet // Field order mirrors the production model shape.
+type otherClaimedToken struct {
+	PK        string    `theorydb:"pk,attr:PK" json:"PK"`
+	SK        string    `theorydb:"sk,attr:SK" json:"SK"`
+	Value     string    `theorydb:"attr:value,omitempty" json:"value,omitempty"`
+	CreatedAt time.Time `theorydb:"created_at,attr:createdAt" json:"createdAt"`
+	UpdatedAt time.Time `theorydb:"updated_at,attr:updatedAt" json:"updatedAt"`
+}
+
+func (otherClaimedToken) TableName() string { return "claimed_tokens" }
+
+// A transaction can hold models from more than one table, and each table's
+// creation times are read in its own request: the reads are grouped by table, so
+// one table's keys never travel to another's, and every item keeps its own
+// creation time.
+func TestTransactionGroupsCreationTimeReadsByTable(t *testing.T) {
+	const storedClaim = "2019-05-06T07:08:09.000000001Z"
+	const storedToken = "2020-06-07T08:09:10.000000002Z"
+
+	client := &countingTransactionClient{Fake: fakedb.New()}
+	pk, sk := heldClaimKey(0)
+	_, err := client.Fake.PutItem(context.Background(), &dynamodb.PutItemInput{
+		TableName: aws.String("held_claims"),
+		Item: map[string]types.AttributeValue{
+			"PK":        &types.AttributeValueMemberS{Value: pk},
+			"SK":        &types.AttributeValueMemberS{Value: sk},
+			"createdAt": &types.AttributeValueMemberS{Value: storedClaim},
+		},
+	})
+	require.NoError(t, err)
+	_, err = client.Fake.PutItem(context.Background(), &dynamodb.PutItemInput{
+		TableName: aws.String("claimed_tokens"),
+		Item: map[string]types.AttributeValue{
+			"PK":        &types.AttributeValueMemberS{Value: "TOKEN#001"},
+			"SK":        &types.AttributeValueMemberS{Value: "STATE"},
+			"createdAt": &types.AttributeValueMemberS{Value: storedToken},
+		},
+	})
+	require.NoError(t, err)
+
+	db, err := tabletheory.NewWithClient(session.Config{Region: "us-east-1", Now: claimsClock()}, client)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Transact().WithContext(context.Background()).
+		Put(&heldClaim{PK: pk, SK: sk, Value: "re-held"}).
+		Put(&otherClaimedToken{PK: "TOKEN#001", SK: "STATE", Value: "re-held"}).
+		Execute())
+
+	assert.Equal(t, 2, client.batchGetCalls, "one read request per table")
+	assert.Equal(t, []string{"held_claims", "claimed_tokens"}, client.batchGetTables,
+		"each read names one table, in the order the puts were added")
+	assert.Equal(t, []int{1, 1}, client.batchGetKeySizes, "each read carries its own table's key")
+	assert.Equal(t, 1, client.transactCalls, "both tables commit in one transaction")
+	assert.Len(t, client.transactItems, 2, "the transaction carries both tables' writes")
+
+	assert.Equal(t, storedClaim, storedClaimCreatedAt(t, client.Fake, pk, sk),
+		"the first table's item keeps its creation time")
+	assert.Equal(t, storedToken, storedCreatedAt(t, client.Fake, "claimed_tokens", "TOKEN#001", "STATE"),
+		"the second table's item keeps its creation time")
+}
