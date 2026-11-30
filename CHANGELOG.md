@@ -210,6 +210,30 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.0.1](https://github.com/theory-cloud/TableTheory/compare/v7.0.1-rc...v7.0.1) (2026-11-30)
+
+Stable promotion of `v7.0.1-rc`.
+
+
+## [7.0.1-rc](https://github.com/theory-cloud/TableTheory/compare/v7.0.0...v7.0.1-rc) (2026-11-29)
+
+
+### Bug Fixes
+
+* 7.0.1 cycle — subtree publish migration, UTC lifecycle timestamps ([#888](https://github.com/theory-cloud/TableTheory/issues/888)), batched transaction pre-reads ([#889](https://github.com/theory-cloud/TableTheory/issues/889)) ([3bb13c3](https://github.com/theory-cloud/TableTheory/commit/3bb13c3fdfae8880fd72580883f355a9c45aa622))
+* **ci:** record the gates for the creation-time read fixes ([140544f](https://github.com/theory-cloud/TableTheory/commit/140544fe88f8d3f1f386584230f1618b7be4b4a7))
+* **ci:** record the gates for the publish, lifecycle and transaction fixes ([d8098f9](https://github.com/theory-cloud/TableTheory/commit/d8098f96564b47e9b9075e5903f4c8555f3c4eb1))
+* **ci:** record the Linux floor proofs for the publish, lifecycle and transaction fixes ([a58f914](https://github.com/theory-cloud/TableTheory/commit/a58f9145a636588be2e33b74e730bb7804a002da))
+* **lifecycle:** write managed created_at and updated_at in UTC ([a79c992](https://github.com/theory-cloud/TableTheory/commit/a79c992951ff15c78b78b2bd11d3873515cb3a55))
+* **publish:** point the subtree publish lane at the migrated KnowledgeTheory accounts ([c29fdd7](https://github.com/theory-cloud/TableTheory/commit/c29fdd797ed096d4eebdeb1c2949a8f3e7de8955))
+* **release:** back-merge published 7.0.0 into staging ([df302bf](https://github.com/theory-cloud/TableTheory/commit/df302bf640bb6f9f4fa8b4c321d8c600f3a3f583))
+* **release:** promote the subtree-publish pins and the creation-time read fixes to premain ([1f602d6](https://github.com/theory-cloud/TableTheory/commit/1f602d601cc49ca675b5f2d48be0c91b89a14ff3))
+* **transaction:** cover a transaction's models from more than one table ([f7d9965](https://github.com/theory-cloud/TableTheory/commit/f7d996537430cdeb24f71ab63ad41abb4e0a1959))
+* **transaction:** keep the creation-time read inside the lint budget ([a836b1a](https://github.com/theory-cloud/TableTheory/commit/a836b1a5685bbb5702e145825fedcb7f6f617f24))
+* **transaction:** match a transaction's creation-time read by key value, and ask each key once ([874e100](https://github.com/theory-cloud/TableTheory/commit/874e100caba9d0fa966fe2e6836d18ee53be0566))
+* **transaction:** read a transaction's creation-time pre-reads in one batch, inside the execute context ([1455af1](https://github.com/theory-cloud/TableTheory/commit/1455af14f86f52849ee94f6ac4e76caaf8a097b9))
+* **ts:** settle a transaction's unprocessed-key retry wait on the caller's abort ([8119848](https://github.com/theory-cloud/TableTheory/commit/8119848d52d7d606022164bf8d4a599b0483237c))
+
 ## [7.0.0](https://github.com/theory-cloud/TableTheory/compare/v7.0.0-rc...v7.0.0) (2026-11-29)
 
 Stable promotion of `v7.0.0-rc`.
