@@ -8,14 +8,19 @@ the maintainability budget keeps out of the table module itself. ``Table`` keeps
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import fields, is_dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from .encryption_support import record_binding_from_item
 from .errors import ValidationError
-from .lifecycle import WriteClock, resolve_stored_created_at, stored_lifecycle_values
+from .lifecycle import (
+    WriteClock,
+    resolve_stored_created_at,
+    resolve_stored_created_at_batch,
+    stored_lifecycle_values,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .table import Table
@@ -115,6 +120,43 @@ def stored_created_at_for(table: Table[Any], item: Any) -> str | None:
     sk = getattr(item, table._model.sk.python_name) if table._model.sk is not None else None
     key = table._to_key(pk, sk)
     return resolve_stored_created_at(table._client, table._table_name, key, created_at)
+
+
+def stored_created_at_batch_for(table: Table[Any], items: Sequence[Any]) -> list[str | None]:
+    """The creation times these writes must keep, read together.
+
+    A transactional put that carries no creation time keeps the one the item it
+    targets stores, which is a read per put, and a transaction holds up to 100
+    puts. The questions are collected here and asked in batched reads, so the
+    transaction spends one round trip on them rather than one per put.
+    """
+    created_at = table._attribute_by_role("created_at")
+    resolved: list[str | None] = [None] * len(items)
+    if created_at is None:
+        return resolved
+
+    pending: list[tuple[int, dict[str, Any]]] = []
+    for index, item in enumerate(items):
+        if not is_empty(getattr(item, created_at.python_name)):
+            # The value supplies its own creation time, and the contract stores
+            # it verbatim: there is nothing to read.
+            continue
+        pk = getattr(item, table._model.pk.python_name)
+        sk = getattr(item, table._model.sk.python_name) if table._model.sk is not None else None
+        pending.append((index, table._to_key(pk, sk)))
+
+    if not pending:
+        return resolved
+
+    stored = resolve_stored_created_at_batch(
+        table._client,
+        table._table_name,
+        created_at,
+        [key for _, key in pending],
+    )
+    for (index, _key), value in zip(pending, stored, strict=True):
+        resolved[index] = value
+    return resolved
 
 
 def stored_model(table: Table[Any], item: Any, dynamodb_item: Mapping[str, Any]) -> Any:

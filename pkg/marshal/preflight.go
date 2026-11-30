@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/theory-cloud/tabletheory/v7/internal/encryption"
+	"github.com/theory-cloud/tabletheory/v7/internal/managedtime"
 	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
 	customerrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 	"github.com/theory-cloud/tabletheory/v7/pkg/model"
@@ -200,7 +201,10 @@ func stampPreflightLifecycleFields(
 			continue
 		}
 
-		stamp := now
+		// The writer stamps in UTC, so predicting its bytes means predicting
+		// the UTC spelling. A creation time the model carries is stored exactly
+		// as the model holds it, so that value is not re-spelled here either.
+		stamp := managedtime.UTC(now)
 		if field.IsCreatedAt {
 			value, err := preflightFieldValue(model, field)
 			if err != nil {

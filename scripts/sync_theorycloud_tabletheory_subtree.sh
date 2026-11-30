@@ -79,9 +79,12 @@ resolve_stage() {
 
 default_source_s3_uri_for_stage() {
   local stage="$1"
+  # Each stage's source bucket belongs to the KnowledgeTheory account of that
+  # stage. The live bucket keeps its legacy name on purpose: it holds the
+  # published state, so the account move could not rename it.
   case "${stage}" in
-    lab) printf '%s\n' 's3://kt-sources-lab-787107040121/theorycloud/tabletheory/' ;;
-    live) printf '%s\n' 's3://kt-sources-live-787107040121/theorycloud/tabletheory/' ;;
+    lab) printf '%s\n' 's3://knowledge-theory-lab-sources-191637461429-us-east-1-an/theorycloud/tabletheory/' ;;
+    live) printf '%s\n' 's3://kt-sources-live-634809048990/theorycloud/tabletheory/' ;;
     *) return 1 ;;
   esac
 }

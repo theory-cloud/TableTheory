@@ -9,6 +9,7 @@ import (
 
 	"github.com/theory-cloud/tabletheory/v7/internal/expr"
 	"github.com/theory-cloud/tabletheory/v7/internal/fieldcodec"
+	"github.com/theory-cloud/tabletheory/v7/internal/managedtime"
 	"github.com/theory-cloud/tabletheory/v7/internal/reflectutil"
 	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
@@ -45,7 +46,7 @@ func (q *Query) marshalItemReflect(item any) (map[string]types.AttributeValue, e
 	}
 
 	itemMap := make(map[string]types.AttributeValue)
-	now := time.Now()
+	now := managedtime.Now(nil)
 
 	for _, fieldMeta := range q.rawMetadata.Fields {
 		if fieldMeta == nil {

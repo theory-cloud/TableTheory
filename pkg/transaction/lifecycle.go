@@ -1,16 +1,13 @@
 package transaction
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"reflect"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
+	"github.com/theory-cloud/tabletheory/v7/internal/managedtime"
 	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 )
 
@@ -31,11 +28,11 @@ import (
 // creating write stamps created_at and updated_at from the same instant.
 func (tx *Transaction) writeClock() time.Time {
 	if tx != nil && tx.session != nil {
-		if cfg := tx.session.Config(); cfg != nil && cfg.Now != nil {
-			return cfg.Now()
+		if cfg := tx.session.Config(); cfg != nil {
+			return managedtime.Now(cfg.Now)
 		}
 	}
-	return time.Now()
+	return managedtime.Now(nil)
 }
 
 // applyManagedTimestamps stamps the managed lifecycle attributes onto the item a
@@ -82,34 +79,6 @@ func (tx *Transaction) applyManagedTimestamps(value any, metadata *model.Metadat
 	return nil
 }
 
-// resolveStoredCreatedAt gives a transactional put that carries no creation time
-// the one the item already stores, so the creation time is a property of the
-// write and not of the value the caller happens to hold.
-func (tx *Transaction) resolveStoredCreatedAt(value any, metadata *model.Metadata, item map[string]types.AttributeValue) error {
-	createdAtField, _ := lifecycleFields(metadata)
-	if createdAtField == nil || len(item) == 0 || tx == nil || tx.session == nil {
-		return nil
-	}
-
-	carried, ok := carriedCreationTime(value, createdAtField)
-	if !ok || !carried.IsZero() {
-		return nil
-	}
-
-	key, ok := primaryKeyAttributeValues(metadata, item)
-	if !ok {
-		return nil
-	}
-
-	stored, ok, err := tx.storedCreatedAt(metadata, createdAtField, key)
-	if err != nil || !ok {
-		return err
-	}
-
-	item[createdAtField.DBName] = &types.AttributeValueMemberS{Value: stored}
-	return nil
-}
-
 // carriedCreationTime reads the creation time a model value supplies, and false
 // when the model's creation-time field is not a time.Time.
 func carriedCreationTime(value any, field *model.FieldMetadata) (time.Time, bool) {
@@ -123,50 +92,6 @@ func carriedCreationTime(value any, field *model.FieldMetadata) (time.Time, bool
 	}
 	carried, ok := fieldValue.Interface().(time.Time)
 	return carried, ok
-}
-
-// storedCreatedAt reads the creation time the item already stores, and false
-// when it stores none.
-func (tx *Transaction) storedCreatedAt(
-	metadata *model.Metadata,
-	createdAtField *model.FieldMetadata,
-	key map[string]types.AttributeValue,
-) (string, bool, error) {
-	client, err := tx.session.API()
-	if err != nil {
-		return "", false, fmt.Errorf("failed to get client to resolve the stored creation time: %w", err)
-	}
-
-	ctx := tx.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	out, err := client.GetItem(ctx, &dynamodb.GetItemInput{
-		TableName:                aws.String(metadata.TableName),
-		Key:                      key,
-		ConsistentRead:           aws.Bool(true),
-		ProjectionExpression:     aws.String("#created_at"),
-		ExpressionAttributeNames: map[string]string{"#created_at": createdAtField.DBName},
-	})
-	if err != nil {
-		var notFound *types.ResourceNotFoundException
-		if errors.As(err, &notFound) {
-			// A table the read cannot see is reported by the write, not here.
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("failed to resolve the stored creation time for %s: %w", createdAtField.DBName, err)
-	}
-	if out == nil || out.Item == nil {
-		// No item yet: this write is the creation.
-		return "", false, nil
-	}
-
-	stored, ok := out.Item[createdAtField.DBName].(*types.AttributeValueMemberS)
-	if !ok || stored.Value == "" {
-		return "", false, nil
-	}
-	return stored.Value, true, nil
 }
 
 // recordStoredTimestamps reports the lifecycle values a committed put stored
