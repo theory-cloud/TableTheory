@@ -144,9 +144,9 @@ API-key verification has two different state boundaries:
   survive warm invocations. A cold start, a new deployment, or a parallel
   execution environment starts with empty history; that is a deliberate
   process-local bound, not a distributed lock.
-- **Persistent (DynamoDB-backed).** The per-key hourly rate limit counts
-  recorded usage in DynamoDB and remains authoritative across cold starts and
-  parallel environments. The warm failure history narrows pre-authentication
+- **Persistent (DynamoDB-backed).** The per-key hourly rate limit is one atomic
+  conditional counter in DynamoDB and remains authoritative across cold starts
+  and parallel environments. The warm failure history narrows pre-authentication
   CPU work; it does not replace the persistent rate limit.
 
 Successful verifications are never cached. Revocation, rotation, and expiry take
@@ -399,7 +399,10 @@ sam deploy --guided
    the persistent per-key hourly budget an API key carries; and the
    process-local wrong-secret throttling plus bcrypt slot bounds that protect a
    warm environment. Every budget is one atomic conditional counter, so a limit
-   either admits a request or refuses it, never both.
+   either admits a request or refuses it, never both. A principal subject to two
+   caps counts in a bucket per cap: the counter key carries the budget name as
+   well as the principal, so one request spends one unit of each budget instead
+   of two units of one.
 5. **Metered Usage**: Every served request that carries a tenant is recorded as
    billable API usage, attributed flatly to the API key or user that made it, so
    reads are counted and a per-key report is a query rather than a scan. Each

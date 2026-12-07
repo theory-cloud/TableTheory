@@ -116,7 +116,7 @@ func TestAuthenticatedRequestsAreChargedToThePrincipal(t *testing.T) {
 			"ordinary authenticated reads must not be limited")
 	}
 
-	bucketID := fmt.Sprintf("rl#user#owner#%d", time.Now().Truncate(time.Hour).Unix())
+	bucketID := fmt.Sprintf("rl#%s#user#owner#%d", handlers.BudgetRequest, time.Now().Truncate(time.Hour).Unix())
 	var bucket models.RateLimitWindow
 	require.NoError(t, db.Model(&models.RateLimitWindow{}).Where("ID", "=", bucketID).First(&bucket))
 	require.GreaterOrEqual(t, bucket.Count, int64(reads),
@@ -131,23 +131,23 @@ func TestLimiterBudgetsArePerPrincipal(t *testing.T) {
 	limiter := handlers.NewLimiter(db)
 
 	for i := 0; i < 2; i++ {
-		allowed, err := limiter.Allow("addr#203.0.113.1", 2, time.Minute)
+		allowed, err := limiter.Allow("addr#203.0.113.1", handlers.BudgetRequest, 2, time.Minute)
 		require.NoError(t, err)
 		require.True(t, allowed)
 	}
-	allowed, err := limiter.Allow("addr#203.0.113.1", 2, time.Minute)
+	allowed, err := limiter.Allow("addr#203.0.113.1", handlers.BudgetRequest, 2, time.Minute)
 	require.NoError(t, err)
 	require.False(t, allowed, "the third request exceeds a two-request budget")
 
-	allowed, err = limiter.Allow("addr#203.0.113.2", 2, time.Minute)
+	allowed, err = limiter.Allow("addr#203.0.113.2", handlers.BudgetRequest, 2, time.Minute)
 	require.NoError(t, err)
 	require.True(t, allowed, "a different principal has its own budget")
 
-	allowed, err = limiter.Allow("addr#203.0.113.3", 0, time.Minute)
+	allowed, err = limiter.Allow("addr#203.0.113.3", handlers.BudgetRequest, 0, time.Minute)
 	require.NoError(t, err)
 	require.True(t, allowed, "a non-positive limit is unlimited, never zero")
 
-	allowed, err = limiter.Allow("", 10, time.Minute)
+	allowed, err = limiter.Allow("", handlers.BudgetRequest, 10, time.Minute)
 	require.Error(t, err)
 	require.False(t, allowed, "a request with no principal is refused, not admitted")
 }

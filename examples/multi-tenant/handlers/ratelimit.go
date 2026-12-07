@@ -36,7 +36,21 @@ const (
 	publicLimitWindow  = time.Minute
 )
 
-// Limiter enforces a fixed-window request budget per principal.
+// Budget names the cap a bucket counts against. One principal can be subject to
+// more than one cap — an API key has its own plan budget and also shares the
+// per-principal request budget — and each cap must count in its own bucket. Two
+// caps that share a bucket spend two units per request: the bucket reaches its
+// limit in half the requests, so a budget of three serves one request and then
+// refuses two, while neither cap is actually being enforced.
+const (
+	// BudgetRequest is the shared per-principal request cap the middleware
+	// enforces on every route.
+	BudgetRequest = "request"
+	// BudgetPlan is a key's own configured hourly budget.
+	BudgetPlan = "plan"
+)
+
+// Limiter enforces fixed-window request budgets per principal.
 type Limiter struct {
 	db  core.ExtendedDB
 	now func() time.Time
@@ -47,16 +61,21 @@ func NewLimiter(db core.ExtendedDB) *Limiter {
 	return &Limiter{db: db, now: time.Now}
 }
 
-// Allow admits one request for principal within the given window and limit. A
+// Allow admits one request for principal within the named budget and window. A
 // non-positive limit means unlimited. It fails closed: a store error refuses the
-// request rather than admitting an unbounded one.
-func (l *Limiter) Allow(principal string, limit int, window time.Duration) (bool, error) {
+// request rather than admitting an unbounded one, and a call that names no
+// budget is refused rather than silently sharing another cap's count.
+func (l *Limiter) Allow(principal, budget string, limit int, window time.Duration) (bool, error) {
 	if limit <= 0 {
 		return true, nil
 	}
 	principal = strings.TrimSpace(principal)
+	budget = strings.TrimSpace(budget)
 	if principal == "" {
 		return false, fmt.Errorf("rate limit requires a principal")
+	}
+	if budget == "" {
+		return false, fmt.Errorf("rate limit requires a budget name")
 	}
 	if window <= 0 {
 		window = time.Minute
@@ -67,7 +86,7 @@ func (l *Limiter) Allow(principal string, limit int, window time.Duration) (bool
 
 	now := l.now()
 	start := now.Truncate(window)
-	bucketID := fmt.Sprintf("rl#%s#%d", principal, start.Unix())
+	bucketID := fmt.Sprintf("rl#%s#%s#%d", budget, principal, start.Unix())
 
 	// The bucket has to exist before a conditional increment can evaluate the
 	// limit against it; a duplicate create is the normal case for every request
@@ -75,6 +94,7 @@ func (l *Limiter) Allow(principal string, limit int, window time.Duration) (bool
 	bucket := &models.RateLimitWindow{
 		ID:        bucketID,
 		Principal: principal,
+		Budget:    budget,
 		ExpiresAt: start.Add(window).Add(time.Minute).Unix(),
 	}
 	if err := l.db.Model(bucket).Create(); err != nil && !isDuplicateItem(err) {
@@ -113,14 +133,18 @@ func isDuplicateItem(err error) bool {
 // user, the authenticated API key, or — for a public exchange — the client
 // address. A request with no usable identity is charged to the anonymous bucket
 // for its address, so an unauthenticated caller still pays for what it asks for.
-func requestPrincipal(r *http.Request) (string, int, time.Duration) {
+//
+// It returns the budget name with the principal because the caller's identity and
+// the cap being counted are different things: the same key is charged to its plan
+// budget and to the shared request budget, and those must not share a bucket.
+func requestPrincipal(r *http.Request) (principal, budget string, limit int, window time.Duration) {
 	if userID, ok := userIDFromContext(r.Context()); ok {
-		return "user#" + strings.TrimPrefix(userID, "user#"), authenticatedRequestLimit, requestLimitWindow
+		return "user#" + strings.TrimPrefix(userID, "user#"), BudgetRequest, authenticatedRequestLimit, requestLimitWindow
 	}
 	if apiKeyID, ok := apiKeyIDFromContext(r.Context()); ok {
-		return "key#" + strings.TrimPrefix(apiKeyID, "key#"), authenticatedRequestLimit, requestLimitWindow
+		return "key#" + strings.TrimPrefix(apiKeyID, "key#"), BudgetRequest, authenticatedRequestLimit, requestLimitWindow
 	}
-	return "addr#" + clientAddress(r), publicRequestLimit, publicLimitWindow
+	return "addr#" + clientAddress(r), BudgetRequest, publicRequestLimit, publicLimitWindow
 }
 
 // clientAddress is the caller's address without its port. The local server binds
@@ -142,8 +166,8 @@ func RateLimitMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 	limiter := NewLimiter(db)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			principal, limit, window := requestPrincipal(r)
-			allowed, err := limiter.Allow(principal, limit, window)
+			principal, budget, limit, window := requestPrincipal(r)
+			allowed, err := limiter.Allow(principal, budget, limit, window)
 			if err != nil {
 				// Fail closed: an unreadable budget is not an unlimited budget.
 				http.Error(w, "rate limiter unavailable", http.StatusServiceUnavailable)

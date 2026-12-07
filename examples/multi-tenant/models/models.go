@@ -246,11 +246,14 @@ type Session struct {
 }
 
 // RateLimitWindow is one counting bucket for a principal. The bucket key is the
-// principal plus the window it started in, so a limit is enforced by an atomic
-// conditional increment rather than by counting rows after the fact.
+// budget, the principal, and the window it started in, so a limit is enforced by
+// an atomic conditional increment rather than by counting rows after the fact.
+// The budget is part of the key because one principal can be subject to more
+// than one cap, and two caps that share a bucket each spend the other's budget.
 type RateLimitWindow struct {
-	ID        string `theorydb:"pk" json:"id"` // rl#<principal>#<window start>
+	ID        string `theorydb:"pk" json:"id"` // rl#<budget>#<principal>#<window start>
 	Principal string `json:"principal"`
+	Budget    string `json:"budget"` // request, plan
 	Count     int64  `json:"count"`
 	ExpiresAt int64  `theorydb:"ttl" json:"expires_at"`
 }

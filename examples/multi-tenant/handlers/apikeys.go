@@ -580,7 +580,12 @@ func (h *APIKeyHandler) CheckRateLimit(keyID string) error {
 		return nil
 	}
 
-	allowed, err := h.limiter.Allow("key#"+strings.TrimPrefix(apiKey.KeyID, "key#"), apiKey.RateLimit, time.Hour)
+	allowed, err := h.limiter.Allow(
+		"key#"+strings.TrimPrefix(apiKey.KeyID, "key#"),
+		BudgetPlan,
+		apiKey.RateLimit,
+		time.Hour,
+	)
 	if err != nil {
 		return fmt.Errorf("rate limit unavailable")
 	}
