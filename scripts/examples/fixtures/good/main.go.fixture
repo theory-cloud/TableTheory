@@ -1,0 +1,36 @@
+package main
+
+// The good entrypoint fixture: it serves the shared router behind a
+// request-level limiter, and its middleware consults one public-route
+// allow-list instead of comparing the request path to a literal.
+
+import (
+	"net/http"
+)
+
+func isPublicRoute(method, path string) bool {
+	return method == http.MethodGet && path == "/health"
+}
+
+func rateLimitMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+	})
+}
+
+func authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPublicRoute(r.Method, r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func Handler() http.Handler {
+	r := NewRouter()
+	r.Use(rateLimitMiddleware)
+	handler := authMiddleware(r)
+	return handler
+}

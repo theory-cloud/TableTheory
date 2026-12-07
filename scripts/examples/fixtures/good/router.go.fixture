@@ -1,0 +1,48 @@
+package fixture
+
+// The good router fixture is the shape every examples-lint rule wants: gated
+// mutation routes and one documented public signup that refuses
+// authority-bearing fields.
+
+import (
+	"net/http"
+
+	"github.com/gorilla/mux"
+)
+
+type handler struct{}
+
+// CreateOrganization is the public signup: it refuses a caller-supplied plan.
+func (h *handler) CreateOrganization(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name       string `json:"name"`
+		Slug       string `json:"slug"`
+		OwnerEmail string `json:"owner_email"`
+		Plan       string `json:"plan"`
+	}
+	_ = r
+	if req.Plan != "" {
+		http.Error(w, "plan assignment is a server decision", http.StatusForbidden)
+		return
+	}
+}
+
+func (h *handler) DeleteUser(w http.ResponseWriter, r *http.Request) {}
+
+func (h *handler) ListUsers(w http.ResponseWriter, r *http.Request) {}
+
+// canReadEntry decides from the stored role, never unconditionally.
+func canReadEntry(role, caller, target string) bool {
+	return role == "owner" || caller == target
+}
+
+// NewRouter registers the fixture routes.
+func NewRouter() *mux.Router {
+	userHandler := &handler{}
+	r := mux.NewRouter()
+	protected := func(next http.HandlerFunc) http.HandlerFunc { return next }
+	r.HandleFunc("/organizations", userHandler.CreateOrganization).Methods("POST")
+	r.HandleFunc("/organizations/{org_id}/users", protected(userHandler.DeleteUser)).Methods("DELETE")
+	r.HandleFunc("/organizations/{org_id}/users", protected(userHandler.ListUsers)).Methods("GET")
+	return r
+}
