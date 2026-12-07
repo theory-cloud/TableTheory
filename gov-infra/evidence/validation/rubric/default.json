@@ -5,48 +5,48 @@
         "make",
         "rubric"
       ],
-      "durationSeconds": 120.123,
+      "durationSeconds": 132.0,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-29T23:17:01Z",
+      "finishedAt": "2026-12-07T12:47:36Z",
       "id": "rubric",
-      "inputsDigest": "sha256:4f20287cf8d870e56364b7adb2b08ea1f8afed9ee89729a921795a577812c41f",
-      "logDigest": "sha256:61da28a709bbde28d376ff4e16a40c8277e4617a9a02ed2026476ff87a4d9e2e",
-      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261129T231501Z-16640.log",
+      "inputsDigest": "sha256:d7ff7050c1cafa71fd39248467a4f85ef06b554945ce05a498c40e139d514946",
+      "logDigest": "sha256:efe98590dda86185610b642d971015232515c58ca210332c046c64af7a9204cf",
+      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261207T124524Z-58709.log",
       "reused": false,
-      "startedAt": "2026-11-29T23:15:01Z"
+      "startedAt": "2026-12-07T12:45:24Z"
     }
   ],
   "consumed": [
     {
-      "digest": "sha256:65a0dcc4ce40020a3c031e21a01abbd4ad2a3bf5e7f0401c84a70dbf2b4bbe7b",
+      "digest": "sha256:6d8afbb5c9b0bbc89c96d23685f2540a351391f12ca77365db9d597d820b1f9d",
       "gate": "builds",
-      "recordedAt": "2026-11-29T22:58:59Z"
+      "recordedAt": "2026-12-07T12:43:09Z"
     },
     {
-      "digest": "sha256:b4d86834d635df8804a785d2ade89705c28d4dd828f76b54e39176d120287a64",
+      "digest": "sha256:25fbde78c4a2f8c303e8bb0be3c8fe62f9c2f0ff02a8c802db2d58dbf6011961",
       "gate": "coverage",
-      "recordedAt": "2026-11-29T22:59:24Z"
+      "recordedAt": "2026-12-07T12:43:33Z"
     },
     {
-      "digest": "sha256:557b4dc3add6f2a7ab51afd697785276c28a01c6c593c584ccf590083a560042",
+      "digest": "sha256:9889e9a59a05f9fe4f1a96ec7f9edbe52f2709c3451ecb155cf8785739600042",
       "gate": "format",
-      "recordedAt": "2026-11-29T22:58:42Z"
+      "recordedAt": "2026-12-07T12:42:53Z"
     },
     {
-      "digest": "sha256:92ddc7bd704e57fd2e7b65b49882009091e50a819e72616f4600b5dd39f2e044",
+      "digest": "sha256:1e017979be266e58a08bc6eb1d8d56951230b049bafd9123080ec11309ef3c91",
       "gate": "integration",
-      "recordedAt": "2026-11-29T23:14:13Z"
+      "recordedAt": "2026-12-07T12:44:48Z"
     },
     {
-      "digest": "sha256:241351ec3c1e50e3ff996fa438695ab0cbeae9da5140fa537c0b91a56ad55289",
+      "digest": "sha256:0098d686dd2bbe537b43475f9bb7c2e18149899fee07518e70c4ee7b170d7147",
       "gate": "lint",
-      "recordedAt": "2026-11-29T22:58:48Z"
+      "recordedAt": "2026-12-07T12:42:59Z"
     },
     {
-      "digest": "sha256:eaacdadce243ce9aa7df7550f0b3b9c4682be3f9fb9af9a2c6b4eaf5ed043bf1",
+      "digest": "sha256:e6636c205e8ebf5bee9cfc919300d79516d74508afdbfe0a5364cbbe6289a6ce",
       "gate": "unit",
-      "recordedAt": "2026-11-29T23:15:01Z"
+      "recordedAt": "2026-12-07T12:45:24Z"
     }
   ],
   "description": "Catch-all rubric gate used by the staging required context: it composes independently produced records and executes only the rubric-unique checks",
@@ -67,26 +67,26 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-11-29T23:17:01Z",
+  "recordedAt": "2026-12-07T12:47:36Z",
   "releaseOnly": {
-    "digest": "sha256:550075ff8497054fc9481569d35e73e804e93727ca0e6ca39b12b6920d0ac857",
+    "digest": "sha256:374b229f7273b39aba4c4d4d19f912fdb87b2b5f67d579e32fa876f8e7ac6a3a",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "7.0.0"
+    "version": "7.0.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:2fdf8ffa16832e13f095c38f647adc450e2f145a0ed448415bc20511832eead0",
-    "fileCount": 1350,
+    "digest": "sha256:14974eaec12a25611b3b116318e6b6e9947d0f2ef01632dd33ac5b27ee54d81a",
+    "fileCount": 1372,
     "paths": [
       "**"
     ],
     "version": 2
   },
   "source": {
-    "digest": "sha256:fa4d6285619803d37c5dbb5ca9e175ac8f024af8f60d5783a1a4167152547c39",
-    "fileCount": 1348
+    "digest": "sha256:0d61ecdc9d78ab8121e00e5b331218c0d0e5d4b1336368940fe7ebd0c14cade0",
+    "fileCount": 1370
   },
   "verdict": "PASS"
 }
