@@ -276,6 +276,24 @@ func (h *UserHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Status != "" && req.Status != user.Status {
+		// A status change is authority over the target's access, so it is held
+		// to the same target-role rule as a role change: an administrator may
+		// suspend a member or a viewer, never the owner, and the owner may not
+		// suspend itself into a locked-out organization.
+		if user.Role == models.RoleOwner {
+			if caller.Role != models.RoleOwner {
+				http.Error(w, "only the owner can change the owner's status", http.StatusForbidden)
+				return
+			}
+			if normalizeUserID(caller.UserID) == normalizeUserID(user.UserID) {
+				http.Error(w, "the owner cannot change its own status", http.StatusForbidden)
+				return
+			}
+		}
+		if !isKnownUserStatus(req.Status) {
+			http.Error(w, "unknown user status", http.StatusBadRequest)
+			return
+		}
 		changes["status"] = models.Change{From: user.Status, To: req.Status}
 		user.Status = req.Status
 	}
@@ -529,6 +547,18 @@ func (h *UserHandler) checkUserLimit(orgID string) error {
 	}
 
 	return nil
+}
+
+// isKnownUserStatus reports whether a status is one the example defines. An
+// unknown status would be stored verbatim and then fail every access check in a
+// way nobody can reason about, so it is a bad request instead.
+func isKnownUserStatus(status string) bool {
+	switch status {
+	case models.UserStatusActive, models.UserStatusSuspended:
+		return true
+	default:
+		return false
+	}
 }
 
 // adjustOrgUserCount moves the organization's user counter atomically. It is the
