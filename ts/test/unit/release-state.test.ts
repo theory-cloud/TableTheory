@@ -360,6 +360,7 @@ function evidenceOf(
       transitionReleaseState(client, {
         actualModel: 'ReleaseStateActual',
         actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
         set: { status: 'active' },
         eventModel: 'ReleaseStateEvent',
         eventItem: { PK: 'RELEASE#service-b', SK: 'EVENT#1' },
@@ -381,6 +382,7 @@ function evidenceOf(
   await transitionReleaseState(client, {
     actualModel: 'ReleaseStateActual',
     actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+    expectedVersion: 0,
     set: { status: 'active' },
     eventModel: 'ReleaseStateEvent',
     eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
@@ -418,6 +420,7 @@ function evidenceOf(
     transitionReleaseState(client, {
       actualModel: 'ReleaseStateActual',
       actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+      expectedVersion: 0,
       set: { status: 'active' },
       eventModel: 'ReleaseStateEvent',
       eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
@@ -522,6 +525,7 @@ function evidenceOf(
   await transitionReleaseState(client, {
     actualModel: 'ReleaseStateBindingActual',
     actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+    expectedVersion: 0,
     set: { pinnedReleaseId: 'rel_002' },
     eventModel: 'ReleaseStateBindingEvent',
     eventItem: {
@@ -585,6 +589,7 @@ function evidenceOf(
       transitionReleaseState(client, {
         actualModel: 'ReleaseStateBindingActual',
         actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
         set: { pinnedReleaseId: 'rel_002' },
         eventModel: 'ReleaseStateBindingEvent',
         eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
@@ -609,6 +614,7 @@ function evidenceOf(
       transitionReleaseState(client, {
         actualModel: 'ReleaseStateBindingActual',
         actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
         set: { pinnedReleaseId: 'rel_002' },
         eventModel: 'ReleaseStateBindingEvent',
         eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
@@ -642,6 +648,7 @@ function evidenceOf(
       transitionReleaseState(client, {
         actualModel: 'ReleaseStateBindingActual',
         actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
         set: { pinnedReleaseId: 'rel_002' },
         eventModel: 'ReleaseStateBindingEvent',
         eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
@@ -666,6 +673,7 @@ function evidenceOf(
       transitionReleaseState(client, {
         actualModel: 'ReleaseStateBindingActual',
         actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
         set: { pinnedReleaseId: 'rel_002' },
         eventModel: 'ReleaseStateBindingEvent',
         eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
@@ -689,6 +697,7 @@ function evidenceOf(
   await transitionReleaseState(client, {
     actualModel: 'ReleaseStateBindingActual',
     actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+    expectedVersion: 0,
     set: { pinnedReleaseId: 'rel_002' },
     eventModel: 'ReleaseStateBindingEvent',
     eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
@@ -898,6 +907,7 @@ function evidenceOf(
       transitionReleaseState(client, {
         actualModel: 'ReleaseStateBindingActual',
         actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
         set: { pinnedReleaseId: '001' },
         eventModel: 'ReleaseStateBindingEvent',
         eventItem: {

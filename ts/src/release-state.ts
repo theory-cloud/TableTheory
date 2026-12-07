@@ -173,13 +173,6 @@ function validateTransitionInput(
       `release-state versionAttribute ${versionAttribute} does not match model version role ${modelVersion}`,
     );
   }
-  if (input.expectedVersion === undefined) {
-    throw new TheorydbError(
-      'ErrInvalidOperator',
-      'release-state expectedVersion is required: an optimistic transition is locked to the version it read',
-    );
-  }
-
   if ((input.outboxModel === undefined) !== (input.outboxItem === undefined)) {
     invalidModel(
       'release-state outboxModel and outboxItem must be provided together',
@@ -194,6 +187,18 @@ function validateTransitionInput(
 
   validateEventBindsToActual(client, input);
   validateEventAndOutboxBindings(client, input);
+
+  // Last, so every other input error keeps its own diagnosis: a release-state
+  // transition is optimistically locked, and a caller that supplies no
+  // expected version is asking for an unconditional write. Reaching here means
+  // the input is otherwise well formed, so this is the only remaining reason to
+  // refuse it.
+  if (input.expectedVersion === undefined) {
+    throw new TheorydbError(
+      'ErrInvalidOperator',
+      'release-state expectedVersion is required: an optimistic transition is locked to the version it read',
+    );
+  }
 }
 
 /**
