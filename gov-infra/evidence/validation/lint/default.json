@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-lint.sh"
       ],
-      "durationSeconds": 5.424,
+      "durationSeconds": 6.484,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-11-29T22:58:48Z",
+      "finishedAt": "2026-12-07T05:55:55Z",
       "id": "lint",
-      "inputsDigest": "sha256:f6ee165431c9718079c8c721cc15dd112e1ec6bd034568689d06e1e03b5c853e",
+      "inputsDigest": "sha256:700d2784c3dd7bd4d425c3e9e8d3ff22eba2f212e1b2043d43c2ff7df4100241",
       "logDigest": "sha256:f71b1d5fab1179c1e12c1804299d6623cec333d1be91d5379baae2c826bac453",
-      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261129T225842Z-66296.log",
+      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261207T055549Z-12706.log",
       "reused": false,
-      "startedAt": "2026-11-29T22:58:42Z"
+      "startedAt": "2026-12-07T05:55:49Z"
     }
   ],
   "consumed": [],
@@ -36,18 +36,18 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-11-29T22:58:48Z",
+  "recordedAt": "2026-12-07T05:55:55Z",
   "releaseOnly": {
-    "digest": "sha256:550075ff8497054fc9481569d35e73e804e93727ca0e6ca39b12b6920d0ac857",
+    "digest": "sha256:374b229f7273b39aba4c4d4d19f912fdb87b2b5f67d579e32fa876f8e7ac6a3a",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "7.0.0"
+    "version": "7.0.1"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:241351ec3c1e50e3ff996fa438695ab0cbeae9da5140fa537c0b91a56ad55289",
-    "fileCount": 808,
+    "digest": "sha256:dbc70c227cbb021ba07e99cf3cb2ac3075933ec339ee941098cc5f61cf2a5fc0",
+    "fileCount": 819,
     "paths": [
       "*.go",
       "pkg/",
@@ -64,8 +64,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:fa4d6285619803d37c5dbb5ca9e175ac8f024af8f60d5783a1a4167152547c39",
-    "fileCount": 1348
+    "digest": "sha256:8f79d18eaf7ab62b013b51724269c056b8d2eee8cdd86d8be747fe69f4e9d7d0",
+    "fileCount": 1370
   },
   "verdict": "PASS"
 }
