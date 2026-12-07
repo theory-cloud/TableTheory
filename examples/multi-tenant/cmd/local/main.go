@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -70,7 +71,10 @@ func main() {
 
 	handler := c.Handler(r)
 
-	listenAddr := resolveListenAddr()
+	listenAddr, err := resolveListenAddr()
+	if err != nil {
+		log.Fatal("Refusing to start: ", err)
+	}
 
 	// Setup server
 	srv := &http.Server{
@@ -115,11 +119,54 @@ const localListenAddr = "127.0.0.1:8080"
 // resolveListenAddr returns the address the local server binds. The checked-in
 // local harness assigns a dedicated port so parallel sessions and CI do not
 // collide; every other run keeps the documented loopback default.
-func resolveListenAddr() string {
-	if addr := strings.TrimSpace(os.Getenv("MULTI_TENANT_LISTEN_ADDR")); addr != "" {
-		return addr
+//
+// Only the port is overridable. A host outside the loopback range is refused,
+// because the local server is a development surface with no TLS, no edge
+// controls and no hardened error handling: binding it to a network interface
+// would publish it to every host that can reach this machine.
+func resolveListenAddr() (string, error) {
+	addr := strings.TrimSpace(os.Getenv("MULTI_TENANT_LISTEN_ADDR"))
+	if addr == "" {
+		addr = localListenAddr
 	}
-	return localListenAddr
+
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("listen address %q is not host:port", addr)
+	}
+	if strings.TrimSpace(port) == "" {
+		return "", fmt.Errorf("listen address %q has no port", addr)
+	}
+	if !isLoopbackHost(host) {
+		return "", fmt.Errorf("listen host %q is not loopback; the local server must not be published off-host", host)
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+// isLoopbackHost reports whether a host names the loopback interface. A literal
+// IP is checked directly; a hostname is resolved only through the local
+// resolver, and must still be loopback.
+func isLoopbackHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	addresses, err := net.LookupHost(host)
+	if err != nil {
+		return false
+	}
+	for _, address := range addresses {
+		if ip := net.ParseIP(address); ip == nil || !ip.IsLoopback() {
+			return false
+		}
+	}
+	return len(addresses) > 0
 }
 
 // createTables creates the necessary DynamoDB tables for local development
