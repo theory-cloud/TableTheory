@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-go-integration.sh"
       ],
-      "durationSeconds": 17.842,
+      "durationSeconds": 22.243,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-07T14:19:27Z",
+      "finishedAt": "2026-12-07T16:25:35Z",
       "id": "go-integration",
-      "inputsDigest": "sha256:588b62c2c4f3e80749826c2e5d29be7bf37c024aee64282d88eb2c746726d995",
-      "logDigest": "sha256:d00df4e6231988a740d372c5dd41f7f0f3aa000b134b98e88f7f741a0a6dc7df",
-      "logRef": "gov-infra/evidence/validation/local/go-integration-go-integration-20261207T141909Z-7.log",
+      "inputsDigest": "sha256:46ac613e2c044f02012303003d9075dcd3c665257c0a7482a7b553985fbad2be",
+      "logDigest": "sha256:ec4e588e2930bc1fedc5154658f4ab63f3a8e3b3d71c969ac55157756a4689cc",
+      "logRef": "gov-infra/evidence/validation/local/go-integration-go-integration-20261207T162513Z-7.log",
       "reused": false,
-      "startedAt": "2026-12-07T14:19:09Z"
+      "startedAt": "2026-12-07T16:25:13Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-07T14:19:27Z",
+  "recordedAt": "2026-12-07T16:25:35Z",
   "releaseOnly": {
     "digest": "sha256:374b229f7273b39aba4c4d4d19f912fdb87b2b5f67d579e32fa876f8e7ac6a3a",
     "fileCount": 2,
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:f55d26ab152c51387f3fc0b081c8551a9eb2d9e93d97d4a5a7acee5a5a673979",
-    "fileCount": 577,
+    "digest": "sha256:75883a41cae929ae78b8d102901df3ca62c17f014270e26b7744751f5383cdf0",
+    "fileCount": 583,
     "paths": [
       "*.go",
       "go.mod",
@@ -64,8 +64,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:e0bd1fa116531ef136cec1fd2c2983d751d03e80f47988abd24e9f63af6821d2",
-    "fileCount": 1371
+    "digest": "sha256:95f7de57a9c983c28785310743037342dccded6272880e91adc99e608b6c66fa",
+    "fileCount": 1377
   },
   "verdict": "PASS"
 }
