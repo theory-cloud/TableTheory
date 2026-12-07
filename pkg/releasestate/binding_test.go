@@ -400,10 +400,10 @@ func TestTransitionBindingRejectsStringNumberConfusion(t *testing.T) {
 }
 
 type bindingEmbeddedActual struct {
-	PK      string `theorydb:"pk,attr:PK"`
-	SK      string `theorydb:"sk,attr:SK"`
-	Version int64  `theorydb:"version"`
+	PK string `theorydb:"pk,attr:PK"`
+	SK string `theorydb:"sk,attr:SK"`
 	BindingEmbeddedFields
+	Version int64 `theorydb:"version"`
 }
 
 type BindingEmbeddedFields struct {
@@ -464,8 +464,8 @@ func TestTransitionOutboxPartitionUsesTablePKNotIndexKey(t *testing.T) {
 type bindingJSONTagActual struct {
 	PK              string `theorydb:"pk,attr:PK"`
 	SK              string `theorydb:"sk,attr:SK"`
-	Version         int64  `theorydb:"version"`
 	PinnedReleaseID string `json:"pinnedReleaseId"`
+	Version         int64  `theorydb:"version"`
 }
 
 func TestTransitionBindingUsesStoredAttributeNamesNotJSONTags(t *testing.T) {

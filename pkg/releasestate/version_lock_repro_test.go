@@ -16,8 +16,8 @@ import (
 type transitionCustomCounterActual struct {
 	PK            string `theorydb:"pk"`
 	SK            string `theorydb:"sk"`
-	CustomCounter int64
 	Status        string
+	CustomCounter int64
 }
 
 // TestReproVersionLockRequiresExpectedVersion proves a transition without an
