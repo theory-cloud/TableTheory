@@ -7,8 +7,10 @@ work. A delete is therefore only allowed after the target has been *proved* to
 be a strict descendant of an explicitly owned root, with symlinks resolved and
 every broad or ambiguous target refused before anything is removed.
 
-The rules are deliberately the same in all three runtimes (this module, its
-shell twin ``cleanup_safety.sh`` and its Node twin ``cleanup-safety.mjs``):
+The rules are deliberately the same in this module and its shell twin
+``cleanup_safety.sh``; the two are kept in step by hand. There is no Node twin
+to keep in step: the Node tooling in ``scripts/`` removes only a scratch tree it
+created itself with ``mkdtemp``, which is the ownership proof recorded for it.
 
 * the owned root and the target must both be absolute, so an empty or relative
   override can never fall back to the process working directory;
