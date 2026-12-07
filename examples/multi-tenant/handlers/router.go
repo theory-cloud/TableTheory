@@ -12,8 +12,15 @@ import (
 //
 // Both entrypoints serve this one table — the local dev server (cmd/local) and
 // the Lambda adapter (cmd/lambda) — so local and deployed routing cannot drift
-// apart. It performs no I/O, starts nothing, and leaves middleware (logging,
-// in-request authentication for the local server) to the caller.
+// apart. It performs no I/O, starts nothing, and applies no middleware: each
+// entrypoint declares the chain it serves, in the order it must run, because
+// the order is a property of how that entrypoint establishes identity.
+//
+// Metering belongs to that chain and is applied by both entrypoints immediately
+// after authentication (see MeterMiddleware): a mux router runs the middleware
+// it registers before any middleware its caller adds, so a route table that
+// registered metering itself would meter the local server's requests before
+// its authentication had attached an organization to bill.
 func NewRouter(db core.ExtendedDB) *mux.Router {
 	orgHandler := NewOrganizationHandler(db)
 	userHandler := NewUserHandler(db)
@@ -23,9 +30,6 @@ func NewRouter(db core.ExtendedDB) *mux.Router {
 	sessionHandler := NewSessionHandler(db)
 
 	r := mux.NewRouter()
-	// Metering belongs to the route table rather than to one entrypoint: every
-	// request either entrypoint serves is billed usage.
-	r.Use(MeterMiddleware(db))
 
 	// protected composes the two gates every organization-scoped route needs:
 	// the URL organization must match the caller's trusted binding, and the

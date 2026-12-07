@@ -159,11 +159,20 @@ func RateLimitMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 }
 
 // MeterMiddleware records every authenticated request as billed API usage, so a
-// read is usage and not only the writes a caller chose to report. It is applied
-// by the shared router, which is why both entrypoints meter identically.
+// read is usage and not only the writes a caller chose to report.
 //
-// Metering runs before the handler: the request was admitted by the limiter, so
-// it is served, and a served request is what a plan's request limit counts.
+// It bills a request only once an entrypoint has attached the caller's
+// organization, so each entrypoint applies it itself, immediately after
+// authentication and before the limiter: authenticate, meter, bound, serve.
+// Applying it from NewRouter cannot work for both entrypoints — a mux router
+// runs the middleware it registers before any middleware its caller adds, so
+// the route table would meter the local server's requests before
+// authMiddleware had attached a tenant (cmd/local's exact-wiring test pins
+// this). The Lambda path attaches the authorizer's principal before it enters
+// the router and applies the same middleware in the same order.
+//
+// Metering runs before the handler: the request is being served, and a served
+// request is what a plan's request limit counts.
 func MeterMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -145,6 +145,11 @@ func serveAPI(ctx context.Context, event events.APIGatewayProxyRequest) (events.
 
 	recorder := &recorder{}
 	router := handlers.NewRouter(database)
+	// The route table applies no middleware of its own: this entrypoint declares
+	// the chain in the order it must run. The authorizer already attached the
+	// caller's identity to the request above, so metering has an organization
+	// to bill, and the limiter then charges the request to the same principal.
+	router.Use(handlers.MeterMiddleware(database))
 	// The request limiter is part of the route table's contract, not an edge
 	// feature: authentication resolved the principal from the authorizer
 	// context, so the request is charged to that principal here.

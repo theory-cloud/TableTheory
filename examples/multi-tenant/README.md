@@ -402,9 +402,13 @@ sam deploy --guided
    either admits a request or refuses it, never both.
 5. **Metered Usage**: Every served request that carries a tenant is recorded as
    billable API usage, attributed flatly to the API key or user that made it, so
-   reads are counted and a per-key report is a query rather than a scan. Plan
-   caps cover users, projects, storage, bandwidth and API requests; a
-   non-positive limit means unlimited.
+   reads are counted and a per-key report is a query rather than a scan. Each
+   entrypoint applies metering itself, immediately after it authenticates the
+   caller (`cmd/local` inside its route-table middleware, `cmd/lambda` before it
+   enters the table) — a shared route table cannot meter correctly on its own,
+   because it cannot know when a request's tenant exists yet. Plan caps cover
+   users, projects, storage, bandwidth and API requests; a non-positive limit
+   means unlimited.
 6. **Audit Trail**: All actions logged with 90-day retention
 7. **MFA Support**: Optional two-factor authentication
 

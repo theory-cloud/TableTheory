@@ -153,13 +153,22 @@ this wave did or did not do about it.
 | TT-3 | `p2-tt-3` | closed — plans are assigned on the server after billing authority | `repro_tt23456_before` | `repro_tt3_after` |
 | TT-4 | `p2-tt-4` | closed — invitations consume atomically, limits and middleware enforced | `repro_tt23456_before` | `repro_tt4_after`, `tt4_middleware_after` |
 | TT-5 | `p2-tt-5` | closed — a plain admin cannot suspend the owner | `repro_tt23456_before` | `repro_tt5_after` |
-| TT-6 | `p2-tt-6` | closed — API-key counting, read metering, bandwidth cap | `repro_tt23456_before`, `repro_tt6_limiter_before` | `repro_tt6_after`, `tt6_controls_after` |
+| TT-6 | `p2-tt-6` | closed — API-key counting, read metering on both entrypoints' exact wiring, bandwidth cap | `repro_tt23456_before`, `repro_tt6_limiter_before` | `repro_tt6_after`, `tt6_controls_after`, `repro_tt6_entrypoint_wiring` |
 | TT-SCAN-VERSION-LOCK | `p2-tt-version-lock` | closed — the expected version is required and the version condition always applies | `repro_version_lock_before` | `repro_version_lock_after` |
 | EXAMPLES-LINT-TT | `p2-examples-lint` | closed — four shared invariants with positive and negative fixtures | `examples_lint_selftest` (policy probe against the pre-gate tree) | `examples_lint_after`, `examples_lint_selftest` |
 
 Repro tests, by name:
 
 - `examples/multi-tenant/cmd/local/security_repro_test.go`: `TestReproTT1ForgedTokenWithTheRetiredHarnessSecretIsRefused`.
+- `examples/multi-tenant/cmd/local/metering_repro_test.go`:
+  `TestReproTT6LocalEntrypointMetersAuthenticatedReads` — R3's exact-wiring reproduction. It drives a signed-in read
+  through the handler `main` serves (`newLocalHandler`) and requires exactly one usage row with the caller's
+  organization and user (and the API key, on a key-authenticated read). It fails at the R2 head — the read was served
+  as `200` and nothing was billed — because the shared route table registered metering ahead of the entrypoint's
+  authentication, and passes once each entrypoint applies metering itself after authentication. The public exchanges
+  (no tenant identity yet) and a refused unauthenticated request are its non-applicable controls.
+- `examples/multi-tenant/cmd/lambda/route_matrix_test.go`: `TestAPIGatewayMetersServedReads` — the Lambda entrypoint's
+  half of the same pin, driven through `dispatch`, so moving metering into the entrypoints cannot drop it on either path.
 - `examples/multi-tenant/handlers/security_repro_test.go`: `TestReproTT2OrganizationListingIsMembershipScoped`,
   `TestReproTT3PublicSignupCannotSelectAPaidPlan`, `TestReproTT4InvitationAcceptIsAtomic` (ten parallel accepts of one
   token; exactly one success), `TestReproTT4InvitationAcceptEnforcesUserLimit`,

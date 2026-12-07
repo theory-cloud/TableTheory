@@ -50,26 +50,9 @@ func main() {
 		}
 	}
 
-	// Serve the example's single route table, shared with the Lambda entrypoint
-	// (cmd/lambda) so local and deployed routing cannot drift apart.
-	r := handlers.NewRouter(db)
-
-	// Apply middleware. Authentication resolves the principal, then the request
-	// limiter charges the request to that principal — or, on a public exchange,
-	// to the caller's address. Public routes pass through both.
-	r.Use(loggingMiddleware)
-	r.Use(authMiddleware(db))
-	r.Use(handlers.RateLimitMiddleware(db))
-
-	// Setup CORS
-	c := cors.New(cors.Options{
-		AllowedOrigins:   []string{"http://localhost:3000", "http://localhost:8080"},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"*"},
-		AllowCredentials: true,
-	})
-
-	handler := c.Handler(r)
+	// Serve the handler this entrypoint composes; main and the tests that pin
+	// the entrypoint's behavior drive the same constructor.
+	handler := newLocalHandler(db)
 
 	listenAddr, err := resolveListenAddr()
 	if err != nil {
@@ -109,6 +92,39 @@ func main() {
 	}
 
 	fmt.Println("Server exited")
+}
+
+// newLocalHandler composes the handler the local server serves: the example's
+// single route table, shared with the Lambda entrypoint (cmd/lambda) so local
+// and deployed routing cannot drift apart, plus the local entrypoint's
+// middleware in the order it must run.
+//
+// It is the constructor main serves and the constructor this entrypoint's tests
+// drive, so the order under test is the order that runs. Authentication
+// resolves the principal first; every gate that needs an identity therefore
+// runs after it.
+func newLocalHandler(db core.ExtendedDB) http.Handler {
+	r := handlers.NewRouter(db)
+
+	// Authentication resolves the principal; metering then bills the request to
+	// that principal's organization; the limiter charges the request to the same
+	// principal — or, on a public exchange, to the caller's address. Each gate
+	// that needs an identity is registered after the gate that establishes it,
+	// because a mux router runs middleware in registration order. Public routes
+	// pass through every gate.
+	r.Use(loggingMiddleware)
+	r.Use(authMiddleware(db))
+	r.Use(handlers.MeterMiddleware(db))
+	r.Use(handlers.RateLimitMiddleware(db))
+
+	// Setup CORS
+	c := cors.New(cors.Options{
+		AllowedOrigins:   []string{"http://localhost:3000", "http://localhost:8080"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"*"},
+		AllowCredentials: true,
+	})
+	return c.Handler(r)
 }
 
 // localListenAddr binds the example's local server to loopback only. The local

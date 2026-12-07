@@ -99,7 +99,10 @@ func TestUsageStatsAttributeOnlyTheKeysOwnTraffic(t *testing.T) {
 	}
 
 	db := securityReproDB(t, org, project, first, second)
-	router := NewRouter(db)
+	// Metering is applied the way each entrypoint applies it — around the route
+	// table, once the caller's identity is attached — because the route table
+	// itself registers no middleware.
+	router := MeterMiddleware(db)(NewRouter(db))
 
 	for i := 0; i < 3; i++ {
 		rec := serveRoute(router, securityReproRequest(

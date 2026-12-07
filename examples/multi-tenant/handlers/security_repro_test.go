@@ -363,7 +363,11 @@ func TestReproTT6BandwidthUsageIsBounded(t *testing.T) {
 }
 
 // TestReproTT6ReadsAreMetered proves reads are billable usage, not only
-// explicitly recorded writes.
+// explicitly recorded writes. Metering is applied here the way each entrypoint
+// applies it — around the route table, after the caller's identity is known —
+// because the route table itself no longer registers middleware. The
+// end-to-end proof through the local entrypoint's own wiring is
+// cmd/local's TestReproTT6LocalEntrypointMetersAuthenticatedReads.
 func TestReproTT6ReadsAreMetered(t *testing.T) {
 	const keyID = "key#metered"
 
@@ -377,7 +381,7 @@ func TestReproTT6ReadsAreMetered(t *testing.T) {
 	}
 
 	db := securityReproDB(t, org, key, testProject("project#one", "One"))
-	router := NewRouter(db)
+	router := MeterMiddleware(db)(NewRouter(db))
 
 	rec := serveRoute(router, securityReproRequest(
 		http.MethodGet,
