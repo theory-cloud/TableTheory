@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -32,8 +33,11 @@ import unittest.mock
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parent
+LIB_DIR = HARNESS_DIR.parent / "lib"
 sys.path.insert(0, str(HARNESS_DIR))
+sys.path.insert(0, str(LIB_DIR))
 
+import cleanup_safety  # noqa: E402
 import run_examples_local as harness  # noqa: E402
 import lambda_runtime  # noqa: E402
 
@@ -829,8 +833,12 @@ class LambdaImagePinTests(unittest.TestCase):
         return harness.build_profile(PROFILE, Path("/tmp/checkout"), "run-1")
 
     def runtime(self, profile) -> lambda_runtime.LambdaRuntime:
+        # The runtime proves its scratch tree at construction, so a test that
+        # builds one must hand it an owned path exactly as the harness does.
         return lambda_runtime.LambdaRuntime(
-            harness.Harness(env={}, ports={}), profile, Path("/tmp/scratch")
+            harness.Harness(env={}, ports={}),
+            profile,
+            lambda_runtime.SCRATCH_ROOT / profile.project,
         )
 
     def test_runtime_module_names_no_image_literal(self) -> None:
@@ -1015,6 +1023,124 @@ class ConcurrencyIsolationTests(unittest.TestCase):
             harness.container_id(self.harness_a, self.profile_a, "dynamodb-local"), container_a
         )
         harness.wait_for_dynamodb_local(self.harness_a, self.profile_a.url("dynamodb"))
+
+
+class CleanupSafetyTests(unittest.TestCase):
+    """The harness may only delete a scratch tree it owns (docs/162 R2).
+
+    The harness derives its scratch directory from the manifest, so a manifest
+    value is a delete-target ingress. These cases prove the two things that
+    make such a delete safe: the value cannot carry a path separator at all,
+    and the delete itself refuses every target that is not a strict descendant
+    of the owned scratch root - while a sentinel kept outside the deletion root
+    survives, so a "delete nothing" stub cannot pass.
+    """
+
+    def case(self) -> tuple[Path, Path, Path]:
+        """A sandbox: the owned root, a tree inside it, and a sibling sentinel."""
+        sandbox = Path(tempfile.mkdtemp(prefix="tabletheory-cleanup-"))
+        self.addCleanup(shutil.rmtree, sandbox, True)
+        owned = sandbox / "owned"
+        (owned / "deep").mkdir(parents=True)
+        (owned / "deep" / "file.txt").write_text("keep\n", encoding="utf-8")
+        # The sentinel is addressed directly, never through the owned root: a
+        # path like `owned/../sentinel` would stop resolving once the root was
+        # deleted and would report survival for the wrong reason.
+        sentinel = sandbox / "sentinel"
+        sentinel.write_text("keep\n", encoding="utf-8")
+        return sandbox, owned, sentinel
+
+    def test_owned_tree_is_deleted_and_the_sentinel_survives(self) -> None:
+        _, owned, sentinel = self.case()
+
+        cleanup_safety.safe_rmtree(owned / "deep", owned, label="owned tree")
+
+        self.assertFalse((owned / "deep").exists())
+        self.assertTrue(sentinel.is_file(), "a sentinel outside the deletion root was destroyed")
+
+    def test_traversal_out_of_the_owned_root_is_refused(self) -> None:
+        _, owned, sentinel = self.case()
+
+        with self.assertRaises(cleanup_safety.UnsafeCleanup):
+            cleanup_safety.safe_rmtree(owned / ".." / "sentinel", owned, label="traversal")
+
+        self.assertTrue(sentinel.is_file())
+
+    def test_broad_and_ambiguous_roots_are_refused(self) -> None:
+        sandbox, owned, _ = self.case()
+        home = Path(os.path.expanduser("~"))
+        for label, target, root in (
+            ("filesystem root", Path("/"), owned),
+            ("home", home, owned),
+            ("checkout", harness.ROOT, owned),
+            ("relative target", "owned/deep", owned),
+            ("empty target", "", owned),
+            ("home as root", home / "scratch", home),
+            ("home ancestor as root", home.parent / "x", home.parent),
+            ("shared temp as root", Path(tempfile.gettempdir()) / "x", Path(tempfile.gettempdir())),
+            ("absolute traversal", owned / ".." / ".." / "escape", owned),
+        ):
+            with self.subTest(label=label):
+                with self.assertRaises(cleanup_safety.UnsafeCleanup):
+                    cleanup_safety.resolve_owned_target(target, root, label=label)
+        # This checkout may own a delete inside itself - that is what
+        # `make clean` and the harness scratch tree do - but it may never be
+        # removed as a tree.
+        with self.assertRaises(cleanup_safety.UnsafeCleanup):
+            cleanup_safety.resolve_run_root(harness.ROOT, label="checkout as run root")
+
+    def test_symlinked_target_is_refused_not_followed(self) -> None:
+        _, owned, sentinel = self.case()
+        link = owned / "link"
+        link.symlink_to(sentinel)
+
+        with self.assertRaises(cleanup_safety.UnsafeCleanup):
+            cleanup_safety.safe_rmtree(link, owned, label="symlink")
+
+        self.assertTrue(sentinel.is_file(), "a symlinked target was followed and its target removed")
+
+    def test_pre_fix_shape_destroys_what_the_guard_refuses(self) -> None:
+        """The defect is real: the unguarded delete destroys the sentinel.
+
+        This runs only inside disposable state. Without it the refusal cases
+        above would prove nothing about the behaviour they replaced.
+        """
+        _, owned, sentinel = self.case()
+        # The pre-fix shape: a caller computes one level above the tree it
+        # meant to clean and removes it with errors ignored. The sentinel lives
+        # one level up, so it is destroyed and nothing reports it.
+        legacy_target = owned.parent
+
+        shutil.rmtree(legacy_target, ignore_errors=True)
+
+        self.assertFalse(sentinel.exists(), "the pre-fix shape did not reproduce the defect")
+
+    def test_manifest_name_cannot_carry_a_path_separator(self) -> None:
+        for name in ("../../escape", "/absolute", "name/child", "..", "", "Upper"):
+            with self.subTest(profile_name=name):
+                with self.assertRaises(harness.HarnessFailure):
+                    harness.project_name(name, harness.ROOT, "run-1")
+
+    def test_runtime_refuses_an_unowned_scratch_directory(self) -> None:
+        sandbox, _, _ = self.case()
+        profile = harness.build_profile(PROFILE, harness.ROOT, "run-1")
+
+        with self.assertRaises(cleanup_safety.UnsafeCleanup):
+            lambda_runtime.LambdaRuntime(
+                harness.Harness(env={}, ports={}), profile, sandbox / "elsewhere"
+            )
+
+    def test_task_name_that_leaves_the_scratch_tree_is_refused(self) -> None:
+        profile = harness.build_profile(PROFILE, harness.ROOT, "run-1")
+        runtime = lambda_runtime.LambdaRuntime(
+            harness.Harness(env={}, ports={}),
+            profile,
+            lambda_runtime.SCRATCH_ROOT / profile.project,
+        )
+        for name in ("..", ".", "nested/task", "/absolute", ""):
+            with self.subTest(task=name):
+                with self.assertRaises((lambda_runtime.LambdaFailure, cleanup_safety.UnsafeCleanup)):
+                    runtime._task_dir(name)
 
 
 if __name__ == "__main__":

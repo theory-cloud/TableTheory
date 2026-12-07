@@ -24,6 +24,7 @@ import re
 import shlex
 import shutil
 import socket
+import sys
 import time
 import tomllib
 import urllib.error
@@ -31,7 +32,17 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+LIB_DIR = Path(__file__).resolve().parents[1] / "lib"
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+import cleanup_safety  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
+# The one directory this harness is allowed to create and remove build scratch
+# in. Every delete under it is proved against this root, so a manifest value
+# that tries to escape it is refused instead of followed.
+SCRATCH_ROOT = ROOT / "tmp" / "examples-local"
 DIGEST_PIN_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 PREFLIGHT_PACKAGE = "./scripts/local/cmd/examples-local-lambda-preflight"
 RIE_PORT = 8080
@@ -125,7 +136,13 @@ class LambdaRuntime:
     def __init__(self, harness, profile, scratch: Path) -> None:
         self.harness = harness
         self.profile = profile
-        self.scratch = scratch
+        # Prove and resolve the scratch tree before anything is created or
+        # removed inside it. The value is derived from the manifest, so it is
+        # proved to be a strict descendant of the owned root here rather than
+        # trusted, and an escape is refused instead of deleted.
+        self.scratch = cleanup_safety.resolve_owned_target(
+            scratch, SCRATCH_ROOT, label="Lambda scratch directory"
+        )
         self.network = f"{profile.project}_default"
         self.functions: dict[str, LambdaFunction] = {}
         self._service_ips: dict[str, str] = {}
@@ -242,9 +259,20 @@ class LambdaRuntime:
         return image
 
     def _task_dir(self, name: str) -> Path:
-        path = self.scratch / name
-        if path.exists():
-            shutil.rmtree(path)
+        """Create (and first clear) one task directory inside the owned scratch tree.
+
+        The task name comes from the harness, but it is still proved to be a
+        single path segment and then proved to live under the owned scratch
+        root, so a name that tries to leave the tree is refused rather than
+        deleted.
+        """
+        if not name or name in {".", ".."} or Path(name).name != name or os.sep in name:
+            raise LambdaFailure(f"task name {name!r} is not a single path segment")
+        path = cleanup_safety.safe_rmtree(
+            self.scratch / name,
+            SCRATCH_ROOT,
+            label=f"Lambda task directory {name!r}",
+        )
         path.mkdir(parents=True)
         return path
 
@@ -483,4 +511,8 @@ class LambdaRuntime:
             function.stop()
         self.functions.clear()
         if self.scratch.exists():
-            shutil.rmtree(self.scratch, ignore_errors=True)
+            # No ignore_errors: an unsafe or unremovable scratch tree must be
+            # reported, never silently skipped.
+            cleanup_safety.safe_rmtree(
+                self.scratch, SCRATCH_ROOT, label="Lambda scratch directory"
+            )
