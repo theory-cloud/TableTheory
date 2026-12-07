@@ -25,6 +25,10 @@ docker-up:
 
 # Stop local services
 docker-down:
+	@if [ -n "$${COMPOSE_PROJECT_NAME:-}" ]; then \
+		echo "docker-down: refusing to run with COMPOSE_PROJECT_NAME set ($${COMPOSE_PROJECT_NAME}); the teardown would target that compose project instead of this example" >&2; \
+		exit 1; \
+	fi
 	docker compose down
 
 # Run the API server locally. The bearer-token signing secret is generated for
@@ -62,10 +66,13 @@ test-one:
 	AWS_SECRET_ACCESS_KEY=dummy \
 	go test -v -run $(TEST) ./...
 
-# Clean up
+# Clean up. `rm -rf bin` without a trailing slash removes a symlinked bin
+# instead of resolving through it, and the cd anchors the delete to this example
+# so `make -f .../examples/multi-tenant/Makefile clean` cannot remove another
+# project's bin directory.
 clean:
 	go clean
-	rm -rf bin/
+	@cd "$(patsubst %/,%,$(dir $(abspath $(firstword $(MAKEFILE_LIST)))))" && rm -rf -- bin
 
 # Build for deployment. bin/bootstrap is the file the SAM template's
 # provided.al2023 runtime runs through the "bootstrap" handler.

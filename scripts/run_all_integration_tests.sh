@@ -18,6 +18,16 @@ NC='\033[0m' # No Color
 
 DYNAMODB_LOCAL_IMAGE="${DYNAMODB_LOCAL_IMAGE:-amazon/dynamodb-local:3.1.0@sha256:7ef4a2c45b58c2901e70a4f28e0953a422c2c631baaaf5e2c15e0805740c7752}"
 
+# Test logs go in a directory this run created. A fixed /tmp/<name>.$$ path is
+# world-writable and guessable: a planted symlink there would make the redirect
+# truncate an arbitrary file and the later delete remove the link, leaving no
+# record of what was destroyed.
+WORKDIR="$(mktemp -d)"
+cleanup() { rm -rf -- "${WORKDIR}"; }
+trap cleanup EXIT
+TEST_LOG="${WORKDIR}/test_output.log"
+BENCH_LOG="${WORKDIR}/bench_output.log"
+
 # Check if Docker is available
 if ! command -v docker &> /dev/null; then
     echo -e "${RED}Error: Docker is not installed or not in PATH${NC}"
@@ -63,7 +73,7 @@ run_test() {
     
     echo -n "Testing $test_name... "
     
-    if go test -v "$test_path" > /tmp/test_output_$$.log 2>&1; then
+    if go test -v "$test_path" > "${TEST_LOG}" 2>&1; then
         echo -e "${GREEN}PASSED${NC}"
         ((PASSED++))
     else
@@ -73,10 +83,9 @@ run_test() {
         
         # Show error summary
         echo -e "${YELLOW}  Error summary:${NC}"
-        grep -E "(FAIL|panic:|Error:|error:)" /tmp/test_output_$$.log | head -5 | sed 's/^/    /'
+        grep -E "(FAIL|panic:|Error:|error:)" "${TEST_LOG}" | head -5 | sed 's/^/    /'
     fi
     
-    rm -f /tmp/test_output_$$.log
 }
 
 # Run each integration test
@@ -103,7 +112,7 @@ echo -e "${BLUE}Benchmark Tests:${NC}"
 echo "---------------"
 
 # Run benchmarks with short duration
-if go test -bench=. -benchtime=1s ./tests/benchmarks/query_bench_test.go > /tmp/bench_output_$$.log 2>&1; then
+if go test -bench=. -benchtime=1s ./tests/benchmarks/query_bench_test.go > "${BENCH_LOG}" 2>&1; then
     echo -e "Query Benchmarks... ${GREEN}PASSED${NC}"
     ((PASSED++))
 else
@@ -111,7 +120,6 @@ else
     ((FAILED++))
     FAILED_TESTS+=("Query Benchmarks")
 fi
-rm -f /tmp/bench_output_$$.log
 
 # Summary
 echo ""

@@ -346,11 +346,21 @@ else
   report "missing ${lane}; the lane script is part of the release wiring"
 fi
 
+# The self-test scratch tree is a script-scope variable so the EXIT trap can
+# still name it after the function that created it has returned. The trap is a
+# function, never a command string: TMPDIR is caller controlled, and
+# interpolating the path into a command would let a quote in TMPDIR retarget or
+# extend the delete.
+self_test_scratch=""
+
+cleanup_self_test_scratch() {
+  [[ -n "${self_test_scratch}" ]] || return 0
+  rm -rf -- "${self_test_scratch}"
+}
+
 run_self_test() {
-  local scratch
-  scratch="$(mktemp -d "${TMPDIR:-/tmp}/tabletheory-release-pr-check-lane.XXXXXX")"
-  # shellcheck disable=SC2064 # the path is expanded now; the local is gone at EXIT
-  trap "rm -rf '${scratch}'" EXIT
+  self_test_scratch="$(mktemp -d "${TMPDIR:-/tmp}/tabletheory-release-pr-check-lane.XXXXXX")"
+  trap cleanup_self_test_scratch EXIT
 
   local guard="${root}/scripts/verify-release-pr-check-lane.sh"
   local cases=0
@@ -376,7 +386,7 @@ run_self_test() {
 
   new_fixture() {
     local name="$1"
-    local dir="${scratch}/${name}"
+    local dir="${self_test_scratch}/${name}"
     mkdir -p "${dir}/.github/workflows" "${dir}/scripts"
     cp "${config}" "${dir}/.github/release-lane.json"
     cp "${workflows}"/*.yml "${dir}/.github/workflows/"
@@ -607,7 +617,7 @@ PY
   # 15. The head-binding resolver itself. A stub `gh` answers the pull request
   #     read, so every hostile answer runs through the real validation.
   local resolver="${root}/scripts/resolve-release-pr-head.sh"
-  local stub_dir="${scratch}/stub"
+  local stub_dir="${self_test_scratch}/stub"
   mkdir -p "${stub_dir}"
   cat >"${stub_dir}/gh" <<'STUB'
 #!/usr/bin/env bash

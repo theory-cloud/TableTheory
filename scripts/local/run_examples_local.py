@@ -30,7 +30,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import signal
 import socket
 import subprocess
@@ -46,11 +45,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-import lambda_runtime
+LIB_DIR = Path(__file__).resolve().parents[1] / "lib"
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+import cleanup_safety  # noqa: E402
+import lambda_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS_DIR = Path(__file__).resolve().parent
 MANIFEST_PATH = HARNESS_DIR / "examples-local.json"
+# The one directory this harness is allowed to create and remove scratch in.
+# Every delete below is proved against it.
+SCRATCH_ROOT = ROOT / "tmp" / "examples-local"
 
 CLASSES = ("L1", "L2", "L3", "I")
 MILESTONES = ("T2", "T3", "T4a", "T4b")
@@ -66,6 +73,10 @@ STANDARD_ENDPOINT_ENV = {
 }
 DIGEST_PIN_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 PINNED_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Docker's own rule for a compose project name. The harness also uses the
+# project name as this run's scratch directory name, so the same rule is what
+# keeps a manifest value from carrying a path separator or a parent reference.
+COMPOSE_PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 # Lambda runtime images the harness starts. The manifest carries one entry per
 # runtime so the image reference is pinned in exactly one place.
 LAMBDA_RUNTIMES = ("go", "node", "python")
@@ -219,9 +230,21 @@ def project_name(profile_name: str, root: Path, run_id: str) -> str:
     Two harness instances in different checkouts, or two runs in the same
     checkout, get different project names and therefore different containers
     and networks. ``--run-id`` makes the value reproducible for debugging.
+
+    The result is also the name of this run's scratch directory, so it is
+    restricted to what Docker accepts for a compose project (a lowercase
+    letter or digit followed by lowercase letters, digits, dashes and
+    underscores). That refuses ``/``, ``.`` and ``..`` at the source instead of
+    letting a manifest value reach a path join that could leave the scratch
+    root.
     """
     material = f"{root.resolve()}|{run_id}".encode("utf-8")
-    return f"{profile_name}-{hashlib.sha256(material).hexdigest()[:10]}"
+    project = f"{profile_name}-{hashlib.sha256(material).hexdigest()[:10]}"
+    if not COMPOSE_PROJECT_RE.match(project):
+        raise HarnessFailure(
+            f"profile name {profile_name!r} does not form a valid compose project name ({project!r})"
+        )
+    return project
 
 
 def lambda_image(spec: dict) -> str:
@@ -3705,12 +3728,12 @@ def run_cdk_multilang_synth(harness: Harness) -> str:
     tsx = CDK_MULTILANG / "node_modules" / ".bin" / "tsx"
     if not tsx.exists():
         raise HarnessFailure(f"the cdk-multilang toolchain is missing {tsx}")
-    scratch = ROOT / "tmp" / "examples-local" / f"cdk-synth-{os.getpid()}"
+    scratch = SCRATCH_ROOT / f"cdk-synth-{os.getpid()}"
     templates: list[dict] = []
     try:
         for index, cwd in enumerate((CDK_MULTILANG, ROOT), start=1):
             outdir = scratch / f"run-{index}"
-            shutil.rmtree(outdir, ignore_errors=True)
+            cleanup_safety.safe_rmtree(outdir, SCRATCH_ROOT, label="CDK synth output directory")
             harness.run(
                 [str(tsx), str(CDK_MULTILANG / "bin" / "app.ts")],
                 cwd=cwd,
@@ -3732,7 +3755,7 @@ def run_cdk_multilang_synth(harness: Harness) -> str:
         )
         counts = _synth_assertions(templates[0], ROOT)
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        cleanup_safety.safe_rmtree(scratch, SCRATCH_ROOT, label="CDK synth scratch directory")
     return (
         "synth from two working directories is identical and path-free; "
         f"{counts['AWS::Lambda::Function']} functions, {counts['AWS::DynamoDB::Table']} tables, "
@@ -3920,7 +3943,7 @@ def main(argv: list[str] | None = None) -> int:
             preflight(harness, profile)
             prepare(harness)
             harness.runtime = lambda_runtime.LambdaRuntime(
-                harness, profile, ROOT / "tmp" / "examples-local" / profile.project
+                harness, profile, SCRATCH_ROOT / profile.project
             )
             harness.runtime.preflight()
             print(

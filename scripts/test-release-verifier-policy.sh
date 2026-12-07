@@ -191,7 +191,14 @@ commit_watch_branch() {
   local toolchain="$7"
   local py_path_mode="${8:-canonical}"
 
-  git -C "${repo}" rm -r --quiet . >/dev/null 2>&1 || true
+  # The fixture repo is created by this script under its own mktemp root, so
+  # the working tree is disposable; the reset itself is not optional. A masked
+  # failure would leave the previous branch's files staged, and the commit below
+  # would then pass its assertion for the wrong reason.
+  if ! git -C "${repo}" rm -r --quiet --ignore-unmatch . >/dev/null 2>&1; then
+    echo "release-verifier-policy: FAIL (fixture reset failed for ${branch})" >&2
+    exit 1
+  fi
   write_version_files "${repo}" "${stable}" "${premain}" "${ts}" "${py}" "${toolchain}" "${py_path_mode}"
   git -C "${repo}" add .
   git -C "${repo}" commit -q --allow-empty -m "fixture ${branch}"
