@@ -187,7 +187,73 @@ class StubDdb {
       transitionReleaseState(client, {
         actualModel: 'ReleaseStateActual',
         actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
         set: { version: 2 },
+        eventModel: 'ReleaseStateEvent',
+        eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
+      }),
+    (e) => e instanceof TheorydbError && e.code === 'ErrInvalidModel',
+  );
+  assert.equal(ddb.sent.length, 0);
+}
+
+{
+  // A transition with no expected version is refused instead of running
+  // unconditionally: the optimistic lock is the point of the helper.
+  const ddb = new StubDdb();
+  const client = new TheorydbClient(ddb as unknown as DynamoDBClient).register(
+    ReleaseStateActual,
+    ReleaseStateEvent,
+  );
+
+  await assert.rejects(
+    () =>
+      transitionReleaseState(client, {
+        actualModel: 'ReleaseStateActual',
+        actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        set: { status: 'active' },
+        eventModel: 'ReleaseStateEvent',
+        eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
+      }),
+    (e) =>
+      e instanceof TheorydbError &&
+      e.code === 'ErrInvalidOperator' &&
+      /expectedVersion is required/.test(e.message),
+  );
+  assert.equal(ddb.sent.length, 0);
+}
+
+{
+  // A model with no version role cannot be locked on, so a counter of the
+  // caller's own naming is never accepted in its place.
+  const NoVersionActual = defineModel({
+    name: 'NoVersionActual',
+    table: { name: 'release_state_contract' },
+    keys: {
+      partition: { attribute: 'PK', type: 'S' },
+      sort: { attribute: 'SK', type: 'S' },
+    },
+    attributes: [
+      { attribute: 'PK', type: 'S', roles: ['pk'] },
+      { attribute: 'SK', type: 'S', roles: ['sk'] },
+      { attribute: 'customCounter', type: 'N', optional: true },
+    ],
+  });
+
+  const ddb = new StubDdb();
+  const client = new TheorydbClient(ddb as unknown as DynamoDBClient).register(
+    NoVersionActual,
+    ReleaseStateEvent,
+  );
+
+  await assert.rejects(
+    () =>
+      transitionReleaseState(client, {
+        actualModel: 'NoVersionActual',
+        actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
+        versionAttribute: 'customCounter',
+        set: { status: 'active' },
         eventModel: 'ReleaseStateEvent',
         eventItem: { PK: 'RELEASE#service-a', SK: 'EVENT#1' },
       }),
@@ -487,6 +553,7 @@ function evidenceOf(
       transitionReleaseState(client, {
         actualModel: 'ReleaseStateBindingActual',
         actualKey: { PK: 'RELEASE#service-a', SK: 'ACTUAL' },
+        expectedVersion: 0,
         set: { pinnedReleaseId: 'rel_002' },
         eventModel: 'ReleaseStateBindingEvent',
         eventItem: {

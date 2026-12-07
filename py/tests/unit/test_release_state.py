@@ -125,6 +125,7 @@ def test_transition_release_state_requires_shared_context_and_blocks_version_set
             actual_key={"PK": "RELEASE#service-a", "SK": "ACTUAL"},
             set_values={"status": "active"},
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
+            expected_version=0,
         )
 
     shared = FakeDynamoDBClient()
@@ -137,6 +138,7 @@ def test_transition_release_state_requires_shared_context_and_blocks_version_set
             actual_key={"PK": "RELEASE#service-a", "SK": "ACTUAL"},
             set_values={"version": 2},
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
+            expected_version=0,
         )
 
 
@@ -291,6 +293,7 @@ def test_transition_release_state_accepts_set_binding_by_attribute_name() -> Non
             release_id="rel_001",
         ),
         event_binding={"releaseId": "set:previousReleaseId"},
+        expected_version=0,
     )
 
     assert len(client.calls) == 1
@@ -314,6 +317,7 @@ def test_transition_release_state_rejects_mismatched_event_binding() -> None:
                 release_id="rel_001",
             ),
             event_binding={"releaseId": "set:pinned_release_id"},
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -332,6 +336,7 @@ def test_transition_release_state_rejects_missing_event_bound_attribute() -> Non
             set_values={"pinned_release_id": "rel_002"},
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
             event_binding={"missingAttr": "set:pinned_release_id"},
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -350,6 +355,7 @@ def test_transition_release_state_rejects_unknown_event_binding_source() -> None
             set_values={"pinned_release_id": "rel_002"},
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
             event_binding={"releaseId": "guess:pinned_release_id"},
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -368,6 +374,7 @@ def test_transition_release_state_rejects_unknown_set_binding_field() -> None:
             set_values={"pinned_release_id": "rel_002"},
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
             event_binding={"releaseId": "set:unknown"},
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -390,6 +397,7 @@ def test_transition_release_state_accepts_actual_key_binding() -> None:
             release_id="ACTUAL",
         ),
         event_binding={"releaseId": "actual:sk"},
+        expected_version=0,
     )
 
     assert len(client.calls) == 1
@@ -412,6 +420,7 @@ def test_transition_release_state_accepts_matching_outbox_binding() -> None:
         outbox_item=ReleaseStateOutbox(pk="RELEASE#service-a", sk="OUTBOX#1", status="active"),
         outbox_table=outbox_table,
         outbox_binding={"status": "set:status"},
+        expected_version=0,
     )
 
     assert len(client.calls) == 1
@@ -434,6 +443,7 @@ def test_transition_release_state_rejects_mismatched_outbox_binding() -> None:
             outbox_item=ReleaseStateOutbox(pk="RELEASE#service-a", sk="OUTBOX#1", status="inactive"),
             outbox_table=outbox_table,
             outbox_binding={"status": "set:status"},
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -454,6 +464,7 @@ def test_transition_release_state_rejects_mismatched_outbox_partition() -> None:
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
             outbox_item=ReleaseStateOutbox(pk="RELEASE#service-b", sk="OUTBOX#1"),
             outbox_table=outbox_table,
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -484,6 +495,7 @@ def test_transition_release_state_allows_differently_keyed_outbox_model() -> Non
         ),
         outbox_table=outbox_table,
         outbox_binding={"status": "set:status"},
+        expected_version=0,
     )
 
     assert len(client.calls) == 1
@@ -658,6 +670,7 @@ def test_transition_release_state_outbox_binding_requires_outbox_item() -> None:
             set_values={"status": "active"},
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
             outbox_binding={"status": "set:status"},
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -675,6 +688,7 @@ def test_transition_release_state_rejects_mismatched_event_partition() -> None:
             actual_key={"PK": "RELEASE#service-a", "SK": "ACTUAL"},
             set_values={"status": "active"},
             event_item=ReleaseStateEvent(pk="RELEASE#service-b", sk="EVENT#1"),
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -704,6 +718,7 @@ def test_transition_release_state_includes_outbox_in_one_transaction() -> None:
         event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
         outbox_item=ReleaseStateOutbox(pk="RELEASE#service-a", sk="OUTBOX#1"),
         outbox_table=outbox_table,
+        expected_version=0,
     )
 
     client.assert_no_pending()
@@ -730,6 +745,7 @@ def test_transition_release_state_propagates_rejected_transaction() -> None:
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
             outbox_item=ReleaseStateOutbox(pk="RELEASE#service-a", sk="OUTBOX#1"),
             outbox_table=outbox_table,
+            expected_version=0,
         )
 
     assert len(client.calls) == 1
@@ -797,6 +813,7 @@ def test_redacted_tables_sharing_one_raw_client_issue_one_transaction() -> None:
         actual_key={"PK": "RELEASE#service-a", "SK": "ACTUAL"},
         set_values={"status": "active"},
         event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
+        expected_version=0,
     )
 
     assert len(client.calls) == 1
@@ -823,6 +840,7 @@ def test_three_redacted_tables_sharing_one_raw_client_issue_one_transaction() ->
         outbox_item=ReleaseStateOutbox(pk="RELEASE#service-a", sk="OUTBOX#1", status="active"),
         outbox_table=outbox_table,
         outbox_binding={"status": "set:status"},
+        expected_version=0,
     )
 
     assert len(client.calls) == 1
@@ -842,6 +860,7 @@ def test_redacted_tables_with_different_raw_clients_fail_before_submission() -> 
             actual_key={"PK": "RELEASE#service-a", "SK": "ACTUAL"},
             set_values={"status": "active"},
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
+            expected_version=0,
         )
 
     assert first.calls == []
@@ -860,6 +879,7 @@ def test_redacted_tables_with_different_table_names_fail_before_submission() -> 
             actual_key={"PK": "RELEASE#service-a", "SK": "ACTUAL"},
             set_values={"status": "active"},
             event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
+            expected_version=0,
         )
 
     assert client.calls == []
@@ -887,7 +907,27 @@ def test_redacted_derived_table_keeps_canonical_client_and_redaction() -> None:
         actual_key={"PK": "RELEASE#service-a", "SK": "ACTUAL"},
         set_values={"status": "active"},
         event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
+        expected_version=0,
     )
 
     assert len(client.calls) == 1
     client.assert_no_pending()
+
+
+def test_transition_release_state_requires_expected_version() -> None:
+    client = FakeDynamoDBClient()
+    actual_table = _actual_table(client)
+    event_table = _event_table(client)
+
+    # A transition with no expected version would run unconditionally, so it is
+    # refused before anything is submitted: the optimistic lock is the point.
+    with pytest.raises(ValidationError, match="expected_version is required"):
+        transition_release_state(
+            actual_table,
+            event_table,
+            actual_key={"PK": "RELEASE#service-a", "SK": "ACTUAL"},
+            set_values={"status": "active"},
+            event_item=ReleaseStateEvent(pk="RELEASE#service-a", sk="EVENT#1"),
+        )
+
+    assert client.calls == []

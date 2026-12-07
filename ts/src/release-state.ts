@@ -95,9 +95,9 @@ export async function transitionReleaseState(
           builder.set(field, value);
         }
         builder.add(versionAttribute, 1);
-        if (input.expectedVersion !== undefined) {
-          builder.conditionVersion(input.expectedVersion);
-        }
+        // Validation has already refused a transition without an expected
+        // version, so the optimistic lock is always applied.
+        builder.conditionVersion(input.expectedVersion as number);
       },
     },
     {
@@ -163,9 +163,20 @@ function validateTransitionInput(
     .attributes.find((attribute) =>
       attribute.roles?.includes('version'),
     )?.attribute;
-  if (modelVersion && versionAttribute !== modelVersion) {
+  if (modelVersion === undefined) {
+    invalidModel(
+      `release-state actual model ${input.actualModel} has no version role to lock on`,
+    );
+  }
+  if (versionAttribute !== modelVersion) {
     invalidModel(
       `release-state versionAttribute ${versionAttribute} does not match model version role ${modelVersion}`,
+    );
+  }
+  if (input.expectedVersion === undefined) {
+    throw new TheorydbError(
+      'ErrInvalidOperator',
+      'release-state expectedVersion is required: an optimistic transition is locked to the version it read',
     );
   }
 

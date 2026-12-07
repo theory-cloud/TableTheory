@@ -132,6 +132,22 @@ Partition identity is checked automatically: an event row whose partition does
 not match the actual row is rejected, and an outbox row is held to the same rule
 when both models name their partition attribute the same way.
 
+### The optimistic lock is required
+
+A release-state transition is always optimistically locked. Go's
+`ExpectedVersion`, TypeScript's `expectedVersion`, and Python's
+`expected_version` are **required**: a transition that supplies none is refused
+before anything is submitted, because the alternative is an unconditional write
+disguised as a locked one. Read the actual row and pass the version you read;
+a stale version then fails as a conditional-check failure, which is the signal
+to re-read and retry.
+
+The lock is bound to the model's version role, not to a name of the caller's
+choosing. A model with no `theorydb:"version"` role (Go) — or no `version` role
+in its DMS definition (TypeScript, Python) — cannot be a transition target, and
+a plain counter field is never accepted in its place: conditioning one attribute
+while incrementing another is exactly the bypass this rule closes.
+
 A release-state consumer should make the remaining binding explicit. The
 transition helper accepts an optional map from row attribute to a transition
 source:
