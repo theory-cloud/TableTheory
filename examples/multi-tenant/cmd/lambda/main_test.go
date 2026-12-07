@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 )
 
 // These tests exercise the entrypoint's own adapter and authorizer code — the
@@ -25,14 +28,42 @@ import (
 
 const testJWTSecret = "test-secret"
 
+// testSessionID names the session the standard test caller's token points at.
+const testSessionID = "test-session-identifier"
+
 // validClaims returns an unexpired token payload for the standard test caller.
 func validClaims() auth.Claims {
 	return auth.Claims{
 		Subject:   "user123",
 		OrgID:     "orgabc",
+		Issuer:    auth.Issuer,
+		Audience:  auth.Audience,
+		JTI:       testSessionID,
 		IssuedAt:  time.Now().Unix(),
 		ExpiresAt: time.Now().Add(time.Hour).Unix(),
 	}
+}
+
+// stubSessions replaces the entrypoint's session resolver for one test, so the
+// authorizer's claim-to-session binding can be exercised without a database.
+// live maps a session identifier to whether the store still honours it.
+func stubSessions(t *testing.T, live map[string]bool) {
+	t.Helper()
+	previous := resolveSession
+	resolveSession = func(claims auth.Claims) (*models.Session, bool) {
+		if !live[claims.JTI] {
+			return nil, false
+		}
+		return &models.Session{
+			ID:       "session#" + claims.JTI,
+			JTI:      claims.JTI,
+			OrgID:    claims.OrgID,
+			UserID:   claims.Subject,
+			Issuer:   auth.Issuer,
+			Audience: auth.Audience,
+		}, true
+	}
+	t.Cleanup(func() { resolveSession = previous })
 }
 
 // signedToken signs claims with the test secret, so the authorizer accepts it.
@@ -41,6 +72,22 @@ func signedToken(t *testing.T, claims auth.Claims) string {
 	token, err := auth.Sign(testJWTSecret, claims)
 	require.NoError(t, err)
 	return token
+}
+
+// hostileSignedToken signs an arbitrary claim set with the test secret. It is
+// the attacker's own capability — anybody who knows a secret can produce one —
+// so it is used for the cases where the claims, not the signature, must be
+// refused. auth.Sign deliberately refuses to mint them.
+func hostileSignedToken(t *testing.T, claims auth.Claims) string {
+	t.Helper()
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payloadJSON, err := json.Marshal(claims)
+	require.NoError(t, err)
+	signingInput := header + "." + base64.RawURLEncoding.EncodeToString(payloadJSON)
+
+	mac := hmac.New(sha256.New, []byte(testJWTSecret))
+	mac.Write([]byte(signingInput))
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // unsignedToken builds an "alg":"none" token by hand, the classic JWT bypass.
@@ -55,6 +102,7 @@ func unsignedToken(t *testing.T) string {
 func TestDispatch_JWTAuthorizerAllowsBearerToken(t *testing.T) {
 	t.Setenv("FUNCTION_TYPE", "jwt_authorizer")
 	t.Setenv("JWT_SECRET", testJWTSecret)
+	stubSessions(t, map[string]bool{testSessionID: true})
 
 	const methodARN = "arn:aws:execute-api:us-east-1:123456789012:api/dev/GET/organizations"
 	raw, err := json.Marshal(events.APIGatewayCustomAuthorizerRequestTypeRequest{
@@ -105,8 +153,9 @@ func TestDispatch_JWTAuthorizerDenies(t *testing.T) {
 		{"forged signature", map[string]string{"Authorization": "Bearer " + forged}},
 		{"unsigned alg none", map[string]string{"Authorization": "Bearer " + unsignedToken(t)}},
 		{"wrong secret", map[string]string{"Authorization": "Bearer " + signedTokenWithSecret(t, "other-secret", validClaims())}},
-		{"expired", map[string]string{"Authorization": "Bearer " + signedToken(t, auth.Claims{Subject: "user123", OrgID: "orgabc", ExpiresAt: time.Now().Add(-time.Minute).Unix()})}},
-		{"empty organization", map[string]string{"Authorization": "Bearer " + signedToken(t, auth.Claims{Subject: "user123", OrgID: "", ExpiresAt: time.Now().Add(time.Hour).Unix()})}},
+		{"expired", map[string]string{"Authorization": "Bearer " + signedToken(t, claimsWith(func(c *auth.Claims) { c.ExpiresAt = time.Now().Add(-time.Minute).Unix() }))}},
+		{"token naming no session", map[string]string{"Authorization": "Bearer " + signedToken(t, claimsWith(func(c *auth.Claims) { c.JTI = "session-the-server-never-issued" }))}},
+		{"token with a foreign audience", map[string]string{"Authorization": "Bearer " + hostileSignedToken(t, claimsWith(func(c *auth.Claims) { c.Audience = "another-api" }))}},
 	}
 
 	for _, tc := range denied {
@@ -119,6 +168,14 @@ func TestDispatch_JWTAuthorizerDenies(t *testing.T) {
 	}
 }
 
+// claimsWith returns the standard caller's complete claims with one field
+// changed, so a hostile case differs from a valid token in exactly one way.
+func claimsWith(mutate func(*auth.Claims)) auth.Claims {
+	claims := validClaims()
+	mutate(&claims)
+	return claims
+}
+
 func signedTokenWithSecret(t *testing.T, secret string, claims auth.Claims) string {
 	t.Helper()
 	token, err := auth.Sign(secret, claims)
@@ -129,6 +186,7 @@ func signedTokenWithSecret(t *testing.T, secret string, claims auth.Claims) stri
 func TestDispatch_JWTAuthorizerDeniesWhenSecretMissing(t *testing.T) {
 	t.Setenv("FUNCTION_TYPE", "jwt_authorizer")
 	t.Setenv("JWT_SECRET", "")
+	stubSessions(t, map[string]bool{testSessionID: true})
 
 	raw, err := json.Marshal(events.APIGatewayCustomAuthorizerRequestTypeRequest{
 		MethodArn: "arn:aws:execute-api:us-east-1:123456789012:api/dev/GET/organizations",
@@ -259,6 +317,7 @@ func TestAuthorizeAPIKey_DeniesWithoutKey(t *testing.T) {
 func TestDispatch_RequestAuthorizerEventsAllowAndDeny(t *testing.T) {
 	t.Setenv("FUNCTION_TYPE", "jwt_authorizer")
 	t.Setenv("JWT_SECRET", testJWTSecret)
+	stubSessions(t, map[string]bool{testSessionID: true})
 
 	// A default-authorized route: no Auth override in the template, so it runs
 	// through JWTAuthorizer.
@@ -283,7 +342,7 @@ func TestDispatch_RequestAuthorizerEventsAllowAndDeny(t *testing.T) {
 	}{
 		{"no authorization header at all", nil},
 		{"empty token after the scheme", map[string]string{"Authorization": "Bearer "}},
-		{"token with an empty tenant", map[string]string{"Authorization": "Bearer " + signedToken(t, auth.Claims{Subject: "user123", OrgID: "", ExpiresAt: time.Now().Add(time.Hour).Unix()})}},
+		{"token naming no session", map[string]string{"Authorization": "Bearer " + signedToken(t, claimsWith(func(c *auth.Claims) { c.JTI = "no-such-session" }))}},
 	}
 	for _, tc := range denied {
 		_, err := dispatch(context.Background(), requestAuthorizerEvent(t, methodARN, tc.headers))

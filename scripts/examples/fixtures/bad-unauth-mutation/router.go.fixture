@@ -1,0 +1,22 @@
+package fixture
+
+// The hostile fixture: a mutation route registered without any authorization
+// gate, and no reviewed public-mutation entry to justify it.
+
+import (
+	"net/http"
+
+	"github.com/gorilla/mux"
+)
+
+type handler struct{}
+
+func (h *handler) DeleteUser(w http.ResponseWriter, r *http.Request) {}
+
+// NewRouter registers a mutation route that anybody can reach.
+func NewRouter() *mux.Router {
+	userHandler := &handler{}
+	r := mux.NewRouter()
+	r.HandleFunc("/organizations/{org_id}/users/{user_id}", userHandler.DeleteUser).Methods("DELETE")
+	return r
+}

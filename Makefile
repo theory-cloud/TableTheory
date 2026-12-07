@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 
-.PHONY: all build test test-unit unit-cover clean lint fmt fmt-check docker-up docker-down docker-clean integration contract-tests example-local examples-local examples-local-selftest examples-local-down generate-contract-models verify-generated-models generate-api-reference verify-api-reference sync-runtime-docs-site verify-runtime-docs-site verify-generative-artifacts benchmark stress test-all verify-coverage verify-go-modules verify-ci-toolchain verify-planning-docs sec rubric rubric-fast stage-theorycloud-tabletheory-subtree verify-theorycloud-tabletheory-subtree sync-theorycloud-tabletheory-subtree trigger-theorycloud-publish
+.PHONY: all build test test-unit unit-cover clean lint fmt fmt-check docker-up docker-down docker-clean integration contract-tests example-local examples-local examples-lint examples-lint-selftest examples-local-selftest examples-local-down generate-contract-models verify-generated-models generate-api-reference verify-api-reference sync-runtime-docs-site verify-runtime-docs-site verify-generative-artifacts benchmark stress test-all verify-coverage verify-go-modules verify-ci-toolchain verify-planning-docs sec rubric rubric-fast stage-theorycloud-tabletheory-subtree verify-theorycloud-tabletheory-subtree sync-theorycloud-tabletheory-subtree trigger-theorycloud-publish
 
 # Variables
 GOMOD := github.com/theory-cloud/tabletheory/v7
@@ -80,6 +80,17 @@ examples-local: examples-local-selftest
 # real two-instance concurrency isolation test (needs Docker).
 examples-local-selftest:
 	@python3 ./scripts/local/test_examples_local.py
+
+# Enforce the four shared examples invariants (EXL-1 no unauthenticated
+# mutation seam, EXL-2 no public test seam, EXL-3 no middleware bypass, EXL-4 no
+# hardcoded authorized guard) on this repository's example trees. The checker
+# lives in scripts/examples/lint_examples.py; the self-test below proves each
+# rule still rejects a hostile fixture.
+examples-lint:
+	@bash ./scripts/verify-examples-lint.sh
+
+examples-lint-selftest:
+	@bash ./scripts/test-examples-lint-policy.sh
 
 # Remove leftover harness containers and networks from any run.
 examples-local-down:

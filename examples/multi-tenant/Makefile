@@ -27,20 +27,24 @@ docker-up:
 docker-down:
 	docker compose down
 
-# Run the API server locally. JWT_SECRET is the local development secret the
-# server verifies bearer tokens with; mint a token with `make token USER=...`.
+# Run the API server locally. The bearer-token signing secret is generated for
+# this process when JWT_SECRET is not already set: it is never a checked-in
+# constant, and nothing outside the server needs it. Sign in with
+# `make token ORG=<slug> EMAIL=<email> PASSWORD=<password>`.
 run:
-	AWS_ENDPOINT_URL=http://localhost:8000 \
+	@AWS_ENDPOINT_URL=http://localhost:8000 \
 	AWS_REGION=us-east-1 \
 	AWS_ACCESS_KEY_ID=dummy \
 	AWS_SECRET_ACCESS_KEY=dummy \
-	JWT_SECRET=dev-secret-change-me \
+	JWT_SECRET="$${JWT_SECRET:-$$(python3 -c 'import secrets; print(secrets.token_hex(32))')}" \
 	go run cmd/local/main.go
 
-# Mint an HS256 bearer token for local development. Usage:
-#   make token USER=user123 ORG=orgabc [TTL=3600]
+# Sign in to a running local server and print the bearer token it issued.
+# Usage: make token ORG=acme EMAIL=owner@acme.test PASSWORD=owner-password
+# The CLI cannot mint a token: signing happens on the server, which is the only
+# holder of the signing secret.
 token:
-	go run ./cmd/token -secret dev-secret-change-me -user $(USER) -org $(ORG) -ttl $(or $(TTL),3600)
+	go run ./cmd/token -base-url $(or $(BASE_URL),http://127.0.0.1:8080) -org $(ORG) -email $(EMAIL) -password $(PASSWORD)
 
 # Run tests
 test:

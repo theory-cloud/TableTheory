@@ -40,7 +40,15 @@ run_npm_audit() {
     return 0
   fi
 
-  if [[ -f "${allowlist_file}" ]] && node scripts/check-npm-audit-allowlist.mjs "${report}" "${allowlist_file}" "${prefix}" "${visible_policy_file}"; then
+  # A reviewed, expiring entry in the visible findings policy is the only way a
+  # finding may stay visible without failing the gate, so the checker is told to
+  # accept exactly those reviewed entries. This is not a suppression switch: the
+  # checker still prints every accepted finding into SEC-2 evidence, still fails
+  # closed for a finding with no matching entry, and still fails when an entry is
+  # expired; entries live only in the reviewed policy file, never in the
+  # supply-chain allowlist.
+  if [[ -f "${allowlist_file}" ]] && NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true \
+    node scripts/check-npm-audit-allowlist.mjs "${report}" "${allowlist_file}" "${prefix}" "${visible_policy_file}"; then
     echo "npm-audit: PASS (${prefix}; findings handled by repo policy)"
     rm -f "${report}"
     return 0

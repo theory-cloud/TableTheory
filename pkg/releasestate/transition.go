@@ -56,8 +56,10 @@ type TransitionAppendEventInput struct {
 	// OutboxBinding is the same contract for the outbox row. Outbox rows also
 	// inherit the generic same-name partition-key binding.
 	OutboxBinding map[string]string
-	// ExpectedVersion, when non-nil, adds an optimistic-lock condition against
-	// the model's theorydb:"version" field before incrementing it.
+	// ExpectedVersion is required: the transition is optimistically locked
+	// against the model's theorydb:"version" field, and a transition with no
+	// expected version would run unconditionally. A caller that does not know
+	// the current version must read it first.
 	ExpectedVersion *int64
 	// VersionField names the version attribute to increment. Empty defaults to
 	// "version", matching the release-state contract fixture.
@@ -104,17 +106,39 @@ func validateTransitionInput(input TransitionAppendEventInput) error {
 		return err
 	}
 
-	return validateEventAndOutboxBindings(input)
+	if err := validateEventAndOutboxBindings(input); err != nil {
+		return err
+	}
+
+	// Last, so every other input error keeps its own diagnosis: a release-state
+	// transition is optimistically locked, and a caller that supplies no
+	// expected version is asking for an unconditional write. Reaching here means
+	// the input is otherwise well formed, so this is the only remaining reason
+	// to refuse it.
+	if input.ExpectedVersion == nil {
+		return fmt.Errorf(
+			"%w: an expected version is required; read the actual row and pass the version the transition is locked to",
+			theorydbErrors.ErrInvalidOperator,
+		)
+	}
+
+	return nil
 }
 
 // validateTransitionVersionField rejects a version field that would condition
-// and increment different attributes. The optimistic-lock condition compares
-// the model's tagged version field, so incrementing a caller-named field would
-// leave the checked field unchanged and let stale transitions pass.
+// and increment different attributes, and rejects a model that carries no tagged
+// version field at all. The optimistic-lock condition compares the model's
+// theorydb:"version" field, so incrementing a caller-named counter would leave
+// the checked field unchanged and let stale transitions pass; a model with no
+// version field cannot be conditioned in the first place, and treating a plain
+// counter as one is exactly the bypass this closes.
 func validateTransitionVersionField(actual any, versionField string) error {
 	name, dbName, found := versionFieldName(actual)
 	if !found {
-		return nil
+		return fmt.Errorf(
+			"%w: actual model %T has no theorydb:\"version\" field; an optimistic transition needs one to lock on",
+			theorydbErrors.ErrInvalidModel, actual,
+		)
 	}
 	if versionField == name || versionField == dbName {
 		return nil

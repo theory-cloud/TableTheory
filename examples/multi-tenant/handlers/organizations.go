@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -87,11 +88,12 @@ func redactOrganizations(orgs []models.Organization) []models.Organization {
 // CreateOrganization creates a new organization
 func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name       string `json:"name"`
-		Slug       string `json:"slug"`
-		OwnerEmail string `json:"owner_email"`
-		Plan       string `json:"plan"`
-		Domain     string `json:"domain,omitempty"`
+		Name          string `json:"name"`
+		Slug          string `json:"slug"`
+		OwnerEmail    string `json:"owner_email"`
+		OwnerPassword string `json:"owner_password"`
+		Plan          string `json:"plan"`
+		Domain        string `json:"domain,omitempty"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -99,19 +101,28 @@ func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Validate required fields
+	// Validate required fields. Signup establishes the owner's credential: the
+	// example has no other way to learn a password, and an organization whose
+	// owner can never sign in is not a usable account.
 	if req.Name == "" || req.Slug == "" || req.OwnerEmail == "" {
 		http.Error(w, "name, slug, and owner_email are required", http.StatusBadRequest)
 		return
 	}
-
-	// Default to free plan if not specified
-	if req.Plan == "" {
-		req.Plan = models.PlanFree
+	if len(req.OwnerPassword) < minPasswordLength {
+		http.Error(w, "owner_password must be at least 8 characters", http.StatusBadRequest)
+		return
 	}
 
-	// Get plan limits based on plan type
-	limits := getPlanLimits(req.Plan)
+	// Plan assignment is a server decision. Signup is public, so a
+	// caller-supplied plan would be an escalation path straight to the
+	// unlimited tier; the only plan a stranger may create is the free one, and
+	// a paid plan arrives through AssignPlan after billing is on file.
+	if plan := strings.TrimSpace(req.Plan); plan != "" && plan != models.PlanFree {
+		http.Error(w, "plan assignment is a server decision; signup creates a free organization", http.StatusForbidden)
+		return
+	}
+	req.Plan = models.PlanFree
+	limits := getPlanLimits(models.PlanFree)
 
 	// Check if slug exists
 	var existing models.Organization
@@ -143,11 +154,6 @@ func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.
 		BillingInfo: models.BillingInfo{
 			BillingEmail: req.OwnerEmail,
 		},
-	}
-
-	// Set trial end date for paid plans
-	if req.Plan != models.PlanFree {
-		org.TrialEndsAt = time.Now().AddDate(0, 0, 14) // 14-day trial
 	}
 
 	// Save organization
@@ -182,6 +188,12 @@ func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.
 		// Rollback organization creation
 		h.db.Model(org).Delete()
 		http.Error(w, fmt.Sprintf("failed to create owner user: %v", err), http.StatusInternalServerError)
+		return
+	}
+	if err := storeCredential(h.db, owner, req.OwnerPassword); err != nil {
+		h.db.Model(owner).Delete()
+		h.db.Model(org).Delete()
+		http.Error(w, "failed to store owner credentials", http.StatusInternalServerError)
 		return
 	}
 
@@ -305,36 +317,204 @@ func (h *OrganizationHandler) UpdateOrganizationSettings(w http.ResponseWriter, 
 	json.NewEncoder(w).Encode(redactOrganization(&org))
 }
 
-// ListOrganizations lists organizations. The route is not bound to one
-// organization URL, but it still requires an active stored user principal so a
-// suspended, invited, deleted, or missing user cannot enumerate tenants.
-func (h *OrganizationHandler) ListOrganizations(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := callerOrgUser(h.db, r.Context()); !ok {
+// AssignPlan applies a plan to an organization on the server's authority. It is
+// the only way an organization leaves the free tier: the caller must be the
+// organization's owner, and the organization must already carry a billing
+// customer written by the billing path. A caller can request a plan; it cannot
+// grant itself one.
+func (h *OrganizationHandler) AssignPlan(w http.ResponseWriter, r *http.Request) {
+	orgID := normalizeOrgID(mux.Vars(r)["org_id"])
+
+	boundOrgID, ok := orgIDFromContext(r.Context())
+	if !ok {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-
-	// This would typically be admin-only and include pagination
-	var orgs []models.Organization
-
-	query := h.db.Model(&models.Organization{})
-
-	// Add filters based on query parameters
-	if status := r.URL.Query().Get("status"); status != "" {
-		query = query.Where("Status", "=", status)
+	if normalizeOrgID(boundOrgID) != orgID {
+		http.Error(w, "organization not found", http.StatusNotFound)
+		return
 	}
 
-	if plan := r.URL.Query().Get("plan"); plan != "" {
-		query = query.Where("Plan", "=", plan)
+	_, userID, ok := requireOrganizationRole(w, h.db, r, models.RoleOwner)
+	if !ok {
+		return
 	}
 
-	if err := query.All(&orgs); err != nil {
+	var req struct {
+		Plan string `json:"plan"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	plan := strings.TrimSpace(req.Plan)
+	if !isKnownPlan(plan) {
+		http.Error(w, "unknown plan", http.StatusBadRequest)
+		return
+	}
+
+	var org models.Organization
+	if err := h.db.Model(&models.Organization{}).
+		Where("ID", "=", orgID).
+		First(&org); err != nil {
+		if err == derrors.ErrItemNotFound {
+			http.Error(w, "organization not found", http.StatusNotFound)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
+	if err := assignPlan(h.db, &org, plan); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+
+	h.logAuditEvent(orgID, userID, "update", "organization_plan", orgID,
+		map[string]models.Change{"plan": {From: org.Plan, To: plan}}, true, "")
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(redactOrganization(&org))
+}
+
+// assignPlan is the server's plan authority: it refuses a paid plan for an
+// organization with no billing customer on file and otherwise applies the plan
+// and its limits. It is deliberately the only writer of a plan's limits.
+func assignPlan(db core.ExtendedDB, org *models.Organization, plan string) error {
+	if org == nil {
+		return fmt.Errorf("organization is required")
+	}
+	if !isKnownPlan(plan) {
+		return fmt.Errorf("unknown plan")
+	}
+	if plan != models.PlanFree && strings.TrimSpace(org.BillingInfo.CustomerID) == "" {
+		return fmt.Errorf("billing verification is required before a paid plan is assigned")
+	}
+
+	previous := org.Plan
+	org.Plan = plan
+	org.Limits = getPlanLimits(plan)
+	if plan == models.PlanFree {
+		org.TrialEndsAt = time.Time{}
+	} else {
+		org.TrialEndsAt = time.Now().AddDate(0, 0, 14)
+	}
+	if err := db.Model(org).Update(); err != nil {
+		org.Plan = previous
+		return fmt.Errorf("failed to assign plan")
+	}
+	return nil
+}
+
+// isKnownPlan reports whether a plan name is one this example defines.
+func isKnownPlan(plan string) bool {
+	switch plan {
+	case models.PlanFree, models.PlanStarter, models.PlanPro, models.PlanEnterprise:
+		return true
+	default:
+		return false
+	}
+}
+
+// ListOrganizations lists the organizations the caller is a member of. The route
+// is not bound to one organization URL, so membership — not authentication
+// alone — is what scopes it: the caller's stored user row names the email whose
+// memberships are read, and only those organizations are returned. A
+// suspended, invited, deleted, or missing user principal is refused before any
+// tenant is read.
+func (h *OrganizationHandler) ListOrganizations(w http.ResponseWriter, r *http.Request) {
+	caller, _, ok := callerOrgUser(h.db, r.Context())
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	orgIDs, ok := h.memberOrganizationIDs(caller)
+	if !ok {
+		http.Error(w, "failed to read memberships", http.StatusInternalServerError)
+		return
+	}
+	if len(orgIDs) == 0 {
+		// A principal with no membership sees no tenant, not every tenant.
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode([]models.Organization{})
+		return
+	}
+
+	status := r.URL.Query().Get("status")
+	plan := r.URL.Query().Get("plan")
+
+	orgs := make([]models.Organization, 0, len(orgIDs))
+	for _, orgID := range orgIDs {
+		var org models.Organization
+		if err := h.db.Model(&models.Organization{}).
+			Where("ID", "=", orgID).
+			First(&org); err != nil {
+			if err == derrors.ErrItemNotFound {
+				// A stale membership row is not an error and not a listing entry.
+				continue
+			}
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if status != "" && org.Status != status {
+			continue
+		}
+		if plan != "" && org.Plan != plan {
+			continue
+		}
+		orgs = append(orgs, org)
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(redactOrganizations(orgs))
+}
+
+// memberOrganizationIDs returns the organizations the caller holds an active
+// membership in, in a stable order. Membership is the caller's own identity:
+// every user row carrying the caller's email address, in any tenant, is one
+// membership, plus the organization the caller's session is bound to. Reading
+// the whole tenant table would enumerate every other organization in the
+// deployment, which is exactly what this scoping prevents.
+func (h *OrganizationHandler) memberOrganizationIDs(caller *models.User) ([]string, bool) {
+	seen := make(map[string]struct{}, 2)
+	orgIDs := make([]string, 0, 2)
+
+	add := func(orgID string) {
+		normalized := normalizeOrgID(orgID)
+		if normalized == "" {
+			return
+		}
+		if _, duplicate := seen[normalized]; duplicate {
+			return
+		}
+		seen[normalized] = struct{}{}
+		orgIDs = append(orgIDs, normalized)
+	}
+
+	add(caller.OrgID)
+
+	email := strings.TrimSpace(caller.Email)
+	if email == "" {
+		return orgIDs, true
+	}
+
+	var memberships []models.User
+	if err := h.db.Model(&models.User{}).
+		Where("Email", "=", email).
+		All(&memberships); err != nil {
+		return nil, false
+	}
+	for i := range memberships {
+		// Only an active row is a membership: an invited or suspended row has
+		// not been granted access to its tenant.
+		if memberships[i].Status != models.UserStatusActive {
+			continue
+		}
+		add(memberships[i].OrgID)
+	}
+	sort.Strings(orgIDs)
+	return orgIDs, true
 }
 
 // getPlanLimits returns the limits for a given plan
@@ -344,7 +524,8 @@ func getPlanLimits(plan string) models.PlanLimits {
 		return models.PlanLimits{
 			MaxUsers:       3,
 			MaxProjects:    1,
-			MaxStorage:     1 * 1024 * 1024 * 1024, // 1GB
+			MaxStorage:     1 * 1024 * 1024 * 1024,   // 1GB
+			MaxBandwidth:   100 * 1024 * 1024 * 1024, // 100GB of transfer
 			MaxAPIRequests: 10000,
 			MaxComputeTime: 100,
 			CustomDomain:   false,
@@ -356,7 +537,8 @@ func getPlanLimits(plan string) models.PlanLimits {
 		return models.PlanLimits{
 			MaxUsers:       10,
 			MaxProjects:    5,
-			MaxStorage:     10 * 1024 * 1024 * 1024, // 10GB
+			MaxStorage:     10 * 1024 * 1024 * 1024,       // 10GB
+			MaxBandwidth:   1 * 1024 * 1024 * 1024 * 1024, // 1TB of transfer
 			MaxAPIRequests: 100000,
 			MaxComputeTime: 1000,
 			CustomDomain:   false,
@@ -368,7 +550,8 @@ func getPlanLimits(plan string) models.PlanLimits {
 		return models.PlanLimits{
 			MaxUsers:       50,
 			MaxProjects:    20,
-			MaxStorage:     100 * 1024 * 1024 * 1024, // 100GB
+			MaxStorage:     100 * 1024 * 1024 * 1024,       // 100GB
+			MaxBandwidth:   10 * 1024 * 1024 * 1024 * 1024, // 10TB of transfer
 			MaxAPIRequests: 1000000,
 			MaxComputeTime: 10000,
 			CustomDomain:   true,
@@ -381,6 +564,7 @@ func getPlanLimits(plan string) models.PlanLimits {
 			MaxUsers:       -1, // unlimited
 			MaxProjects:    -1,
 			MaxStorage:     -1,
+			MaxBandwidth:   -1,
 			MaxAPIRequests: -1,
 			MaxComputeTime: -1,
 			CustomDomain:   true,
