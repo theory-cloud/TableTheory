@@ -134,7 +134,19 @@ func serveAPI(ctx context.Context, event events.APIGatewayProxyRequest) (events.
 	if err != nil {
 		return events.APIGatewayProxyResponse{}, fmt.Errorf("initialize TableTheory: %w", err)
 	}
+	return serveAPIWithStore(ctx, event, database, nil)
+}
 
+// serveAPIWithStore is the composition serveAPI serves, with the store and
+// metering's failure reporter chosen by the caller: nil logs, and this
+// entrypoint's tests pass a reporter so a failed usage write is observable
+// through the chain an invocation really runs.
+func serveAPIWithStore(
+	ctx context.Context,
+	event events.APIGatewayProxyRequest,
+	database core.ExtendedDB,
+	report handlers.MeterReporter,
+) (events.APIGatewayProxyResponse, error) {
 	request, err := httpRequest(ctx, event)
 	if err != nil {
 		return events.APIGatewayProxyResponse{
@@ -149,7 +161,7 @@ func serveAPI(ctx context.Context, event events.APIGatewayProxyRequest) (events.
 	// the chain in the order it must run. The authorizer already attached the
 	// caller's identity to the request above, so metering has an organization
 	// to bill, and the limiter then charges the request to the same principal.
-	router.Use(handlers.MeterMiddleware(database))
+	router.Use(handlers.MeterMiddlewareWithReporter(database, report))
 	// The request limiter is part of the route table's contract, not an edge
 	// feature: authentication resolved the principal from the authorizer
 	// context, so the request is charged to that principal here.

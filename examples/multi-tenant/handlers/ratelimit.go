@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -158,6 +159,34 @@ func RateLimitMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 	}
 }
 
+// MeterFailure describes a usage row the store did not persist. It carries the
+// attribution the row would have had, so an operator can tell which tenant went
+// unbilled, and the store's own error rather than a summary of it.
+type MeterFailure struct {
+	OrgID    string
+	UserID   string
+	APIKeyID string
+	Method   string
+	Path     string
+	Err      error
+}
+
+// Error renders the failure for a log line.
+func (f MeterFailure) Error() string {
+	return fmt.Sprintf("record usage for %s %s (org %q): %v", f.Method, f.Path, f.OrgID, f.Err)
+}
+
+// MeterReporter receives every metered-write failure. Telemetry is a seam an
+// operator replaces — a log, a metric, a dead-letter queue — because the request
+// path itself must keep serving.
+type MeterReporter func(failure MeterFailure)
+
+// logMeterFailure is the default reporter: the failure is recorded with its
+// tenant and cause, and never with the credential the caller presented.
+func logMeterFailure(failure MeterFailure) {
+	log.Printf("metering failed: %s", failure.Error())
+}
+
 // MeterMiddleware records every authenticated request as billed API usage, so a
 // read is usage and not only the writes a caller chose to report.
 //
@@ -173,25 +202,45 @@ func RateLimitMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 //
 // Metering runs before the handler: the request is being served, and a served
 // request is what a plan's request limit counts.
+//
+// A usage write that fails is reported through the default logger; see
+// MeterMiddlewareWithReporter to install another reporter.
 func MeterMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
+	return MeterMiddlewareWithReporter(db, nil)
+}
+
+// MeterMiddlewareWithReporter is MeterMiddleware with the failure reporter
+// chosen by the caller. A nil reporter logs.
+//
+// Metering is billing telemetry about a request the server has already
+// answered, so a store fault is not turned into the caller's error: the request
+// is served. What the middleware does not do is stay silent. Before this
+// reporter existed the write error was discarded, so a store the framework
+// could not write to looked exactly like a tenant that owed nothing.
+func MeterMiddlewareWithReporter(db core.ExtendedDB, report MeterReporter) func(http.Handler) http.Handler {
+	if report == nil {
+		report = logMeterFailure
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			recordMeteredRequest(db, r)
+			if failure, failed := recordMeteredRequest(db, r); failed {
+				report(failure)
+			}
 			next.ServeHTTP(w, r)
 		})
 	}
 }
 
 // recordMeteredRequest writes one usage row for a request that carries an
-// organization identity. A public exchange has no tenant yet, so it is not
-// billable to anyone.
-func recordMeteredRequest(db core.ExtendedDB, r *http.Request) {
+// organization identity, and reports whether the row was persisted. A public
+// exchange has no tenant yet, so it is not billable to anyone.
+func recordMeteredRequest(db core.ExtendedDB, r *http.Request) (MeterFailure, bool) {
 	if db == nil || r == nil {
-		return
+		return MeterFailure{}, false
 	}
 	orgID, ok := orgIDFromContext(r.Context())
 	if !ok {
-		return
+		return MeterFailure{}, false
 	}
 
 	now := time.Now().UTC()
@@ -217,9 +266,17 @@ func recordMeteredRequest(db core.ExtendedDB, r *http.Request) {
 		resource.UserID = userID
 	}
 
-	// Metering is best effort. A metering failure must not fail a request the
-	// consumer already made, and the limiter has already bounded the work.
-	_ = db.Model(resource).Create()
+	if err := db.Model(resource).Create(); err != nil {
+		return MeterFailure{
+			OrgID:    orgID,
+			UserID:   resource.UserID,
+			APIKeyID: resource.APIKeyID,
+			Method:   r.Method,
+			Path:     r.URL.Path,
+			Err:      err,
+		}, true
+	}
+	return MeterFailure{}, false
 }
 
 // meteredProjectID returns the project a request names in its path, when it names

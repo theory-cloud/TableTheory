@@ -104,6 +104,15 @@ func main() {
 // resolves the principal first; every gate that needs an identity therefore
 // runs after it.
 func newLocalHandler(db core.ExtendedDB) http.Handler {
+	return newLocalHandlerWithMeterReporting(db, nil)
+}
+
+// newLocalHandlerWithMeterReporting is newLocalHandler with metering's failure
+// reporter chosen by the caller: nil logs, and this entrypoint's tests pass a
+// reporter so a failed usage write is observable through the exact chain main
+// serves. It exists so the whole composition — including what happens when a
+// usage write fails — is the composition under test rather than a mock of it.
+func newLocalHandlerWithMeterReporting(db core.ExtendedDB, report handlers.MeterReporter) http.Handler {
 	r := handlers.NewRouter(db)
 
 	// Authentication resolves the principal; metering then bills the request to
@@ -114,7 +123,7 @@ func newLocalHandler(db core.ExtendedDB) http.Handler {
 	// pass through every gate.
 	r.Use(loggingMiddleware)
 	r.Use(authMiddleware(db))
-	r.Use(handlers.MeterMiddleware(db))
+	r.Use(handlers.MeterMiddlewareWithReporter(db, report))
 	r.Use(handlers.RateLimitMiddleware(db))
 
 	// Setup CORS

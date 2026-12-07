@@ -416,6 +416,13 @@ sam deploy --guided
    item whose secondary-index key value is an empty string, so the model omits
    the attribute (`theorydb:"index:...,sparse,omitempty"`); omitting it is what
    makes the index sparse and what lets a projectless request be written at all.
+
+   A usage write that fails is reported, not discarded: the request the caller
+   already made is still answered, and the failure reaches the entrypoint's
+   metering reporter (a log line by default, `MeterMiddlewareWithReporter` to
+   send it elsewhere) with the tenant and the store's error. A tenant whose
+   usage could not be recorded is therefore visible to an operator instead of
+   looking like a tenant that owed nothing.
 6. **Audit Trail**: All actions logged with 90-day retention
 7. **MFA Support**: Optional two-factor authentication
 
