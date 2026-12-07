@@ -53,9 +53,12 @@ func main() {
 	// (cmd/lambda) so local and deployed routing cannot drift apart.
 	r := handlers.NewRouter(db)
 
-	// Apply middleware
+	// Apply middleware. Authentication resolves the principal, then the request
+	// limiter charges the request to that principal — or, on a public exchange,
+	// to the caller's address. Public routes pass through both.
 	r.Use(loggingMiddleware)
 	r.Use(authMiddleware(db))
+	r.Use(handlers.RateLimitMiddleware(db))
 
 	// Setup CORS
 	c := cors.New(cors.Options{
@@ -133,6 +136,7 @@ func createTables(db core.ExtendedDB) error {
 		&models.UsageReport{},
 		&models.Session{},
 		&models.Credential{},
+		&models.RateLimitWindow{},
 	}
 
 	for _, model := range models {

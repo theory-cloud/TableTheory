@@ -234,6 +234,16 @@ type Session struct {
 	RevokedAt time.Time `json:"revoked_at,omitempty"`
 }
 
+// RateLimitWindow is one counting bucket for a principal. The bucket key is the
+// principal plus the window it started in, so a limit is enforced by an atomic
+// conditional increment rather than by counting rows after the fact.
+type RateLimitWindow struct {
+	ID        string `theorydb:"pk" json:"id"` // rl#<principal>#<window start>
+	Principal string `json:"principal"`
+	Count     int64  `json:"count"`
+	ExpiresAt int64  `theorydb:"ttl" json:"expires_at"`
+}
+
 // Credential is the stored password verifier for one user. It is a separate row
 // so a user document can be returned to its owner without ever carrying the
 // verifier, and so the verifier is written once, at signup or at invitation

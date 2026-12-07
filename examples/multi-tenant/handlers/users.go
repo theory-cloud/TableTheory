@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
@@ -343,7 +344,7 @@ func (h *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update organization user count
-	h.updateOrgUserCount(orgID, -1)
+	adjustOrgUserCount(h.db, orgID, -1)
 
 	// Log audit event
 	h.logAuditEvent(orgID, deleterID, "delete", "user", userID, nil, true, "")
@@ -351,7 +352,12 @@ func (h *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// AcceptInvitation accepts a user invitation
+// AcceptInvitation accepts a user invitation. Acceptance is a one-shot claim:
+// the invitation, the new user, the user's credential and the organization's
+// user count all change in a single DynamoDB transaction, and the transaction
+// refuses unless the invitation still exists and the organization is still under
+// its user limit. Ten parallel accepts of one token therefore produce exactly one
+// user; the other nine lose the conditional delete and are refused.
 func (h *UserHandler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Token     string `json:"token"`
@@ -363,6 +369,19 @@ func (h *UserHandler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// The accepted invitation is the moment the example learns this user's
+	// password, so the verifier is stored with the user and the caller leaves
+	// with a server-issued session instead of a placeholder token.
+	if len(req.Password) < minPasswordLength {
+		http.Error(w, "password must be at least 8 characters", http.StatusBadRequest)
+		return
+	}
+	secret, err := auth.Secret()
+	if err != nil {
+		http.Error(w, "session signing is not configured", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -385,20 +404,34 @@ func (h *UserHandler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The accepted invitation is the moment the example learns this user's
-	// password, so the verifier is stored now and the caller leaves with a
-	// server-issued session instead of a placeholder token.
-	if len(req.Password) < minPasswordLength {
-		http.Error(w, "password must be at least 8 characters", http.StatusBadRequest)
+	// The organization's plan limit applies to acceptance exactly as it applies
+	// to inviting: an invitation is not a way around it.
+	var org models.Organization
+	if err := h.db.Model(&models.Organization{}).
+		Where("ID", "=", invitation.OrgID).
+		First(&org); err != nil {
+		if err == derrors.ErrItemNotFound {
+			http.Error(w, "organization not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	secret, err := auth.Secret()
-	if err != nil {
-		http.Error(w, "session signing is not configured", http.StatusServiceUnavailable)
+	if org.Limits.MaxUsers > 0 && org.UserCount >= org.Limits.MaxUsers {
+		http.Error(
+			w,
+			fmt.Sprintf("organization has reached user limit (%d)", org.Limits.MaxUsers),
+			http.StatusForbidden,
+		)
 		return
 	}
 
-	// Create user
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		http.Error(w, "failed to hash password", http.StatusInternalServerError)
+		return
+	}
+
 	userID := uuid.New().String()
 	user := &models.User{
 		ID:          fmt.Sprintf("%s#user#%s", invitation.OrgID, userID),
@@ -410,36 +443,65 @@ func (h *UserHandler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 		FirstName:   req.FirstName,
 		LastName:    req.LastName,
 		Role:        invitation.Role,
-		Status:      "active",
+		Status:      models.UserStatusActive,
 		Projects:    invitation.Projects,
 		Permissions: getRolePermissions(invitation.Role),
 		InvitedBy:   invitation.InvitedBy,
 	}
-
-	if err := h.db.Model(user).Create(); err != nil {
-		http.Error(w, "failed to create user", http.StatusInternalServerError)
-		return
-	}
-	if err := storeCredential(h.db, user, req.Password); err != nil {
-		h.db.Model(user).Delete()
-		http.Error(w, "failed to store credentials", http.StatusInternalServerError)
-		return
+	credential := &models.Credential{
+		ID:           credentialIDFor(user.ID),
+		OrgID:        user.OrgID,
+		UserID:       user.UserID,
+		PasswordHash: string(hashedPassword),
 	}
 
-	// Delete invitation
-	h.db.Model(&invitation).Delete()
-
-	// Update organization user count
-	h.updateOrgUserCount(invitation.OrgID, 1)
-
-	// Log audit event
-	h.logAuditEvent(invitation.OrgID, user.UserID, "accept_invitation", "user", user.UserID, nil, true, "")
+	// One transaction, four conditions: the invitation must still exist (the
+	// claim), the user row must not (idempotency), the organization must be
+	// under its limit (the quota), and the counter must move with the user.
+	err = h.db.TransactWrite(r.Context(), func(tx core.TransactionBuilder) error {
+		tx.Delete(&invitation, core.TransactCondition{
+			Kind: core.TransactConditionKindPrimaryKeyExists,
+		}).
+			Create(user, core.TransactCondition{
+				Kind: core.TransactConditionKindPrimaryKeyNotExists,
+			}).
+			Create(credential, core.TransactCondition{
+				Kind: core.TransactConditionKindPrimaryKeyNotExists,
+			})
+		if org.Limits.MaxUsers > 0 {
+			tx.UpdateWithBuilder(&org, func(ub core.UpdateBuilder) error {
+				ub.Increment("UserCount")
+				return nil
+			}, core.TransactCondition{
+				Kind:     core.TransactConditionKindField,
+				Field:    "UserCount",
+				Operator: "<",
+				Value:    org.Limits.MaxUsers,
+			})
+			return nil
+		}
+		tx.UpdateWithBuilder(&org, func(ub core.UpdateBuilder) error {
+			ub.Increment("UserCount")
+			return nil
+		})
+		return nil
+	})
+	if err != nil {
+		// Either the invitation was already claimed or the organization filled
+		// up while this request was in flight. Both are refusals, and the reason
+		// is deliberately not disclosed.
+		http.Error(w, "invitation is no longer available", http.StatusForbidden)
+		return
+	}
 
 	session, token, err := issueSession(h.db, secret, user)
 	if err != nil {
 		http.Error(w, "failed to issue session", http.StatusInternalServerError)
 		return
 	}
+
+	// Log audit event
+	h.logAuditEvent(invitation.OrgID, user.UserID, "accept_invitation", "user", user.UserID, nil, true, "")
 
 	response := map[string]any{
 		"user":       user,
@@ -469,16 +531,19 @@ func (h *UserHandler) checkUserLimit(orgID string) error {
 	return nil
 }
 
-func (h *UserHandler) updateOrgUserCount(orgID string, delta int) {
-	var org models.Organization
-	if err := h.db.Model(&models.Organization{}).
-		Where("ID", "=", orgID).
-		First(&org); err != nil {
+// adjustOrgUserCount moves the organization's user counter atomically. It is the
+// delete path's counterpart to the accept path's transactional increment, so the
+// counter never drifts from the directory it describes.
+func adjustOrgUserCount(db core.ExtendedDB, orgID string, delta int) {
+	if db == nil || delta == 0 {
 		return
 	}
-
-	org.UserCount += delta
-	h.db.Model(&org).Update()
+	update := db.Model(&models.Organization{}).
+		Where("ID", "=", normalizeOrgID(orgID)).
+		UpdateBuilder().
+		Add("UserCount", int64(delta)).
+		Condition("UserCount", ">=", int64(-delta))
+	_ = update.Execute()
 }
 
 func getRolePermissions(role string) []string {

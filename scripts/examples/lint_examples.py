@@ -74,7 +74,13 @@ TEST_SEAM_HEADERS = re.compile(
 TEST_SEAM_ROUTES = re.compile(r"""(?i)["']/(?:[^"']*/)?(?:test|debug|dev-only|seed|impersonate|sudo)(?:/[^"']*)?["']""")
 
 PATH_LITERAL_BRANCH = re.compile(r"r\.URL\.Path\s*==")
-RATE_LIMIT_USE = re.compile(r"\.Use\(\s*[A-Za-z0-9_]*[Rr]ate[Ll]imit")
+RATE_LIMIT_USE = re.compile(r"\.Use\(\s*[A-Za-z0-9_.]*[Rr]ate[Ll]imit")
+
+# The one function allowed to decide which requests are public. The decision is
+# reviewable there; everywhere else a path comparison is an ad-hoc exemption.
+ALLOW_LIST_FUNCTIONS = frozenset(
+    {"IsPublicRoute", "isPublicRoute", "publicRoutes", "isPublicExchange", "publicExchange", "isPublicRequest"}
+)
 ROUTER_BUILD = re.compile(r"\bNewRouter\(")
 
 
@@ -184,18 +190,29 @@ def check_file(
     display = _display(path)
     lines = text.splitlines()
 
-    # EXL-3: no inline path bypass.
+    # EXL-3: no ad-hoc path exemption. A path comparison is only legitimate
+    # inside the single shared allow-list helper, where it is reviewable.
+    function_bodies = _function_bodies(text)
     for number, line in enumerate(lines, start=1):
-        if PATH_LITERAL_BRANCH.search(line):
-            violations.append(
-                Violation(
-                    "EXL-3",
-                    display,
-                    number,
-                    "middleware decides its exemptions from a path literal; the decision must come "
-                    "from one shared public-route allow-list so no route can be exempted ad hoc",
-                )
+        if not PATH_LITERAL_BRANCH.search(line):
+            continue
+        owner_function = ""
+        for name, start, body in function_bodies:
+            end = start + body.count("\n")
+            if start <= number <= end:
+                owner_function = name
+                break
+        if owner_function in ALLOW_LIST_FUNCTIONS:
+            continue
+        violations.append(
+            Violation(
+                "EXL-3",
+                display,
+                number,
+                "middleware decides its exemptions from a path literal; the decision must come "
+                "from the single shared public-route allow-list so no route can be exempted ad hoc",
             )
+        )
 
     # EXL-3: an entrypoint serving the router must apply a request-level limiter.
     router_line = _serves_shared_router(text)
@@ -234,7 +251,7 @@ def check_file(
                 )
             )
 
-    bodies = {name: (start, body) for name, start, body in _function_bodies(text)}
+    bodies = {name: (start, body) for name, start, body in function_bodies}
     if bodies_by_name:
         merged = dict(bodies_by_name)
         merged.update(bodies)

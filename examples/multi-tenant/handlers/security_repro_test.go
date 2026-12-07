@@ -123,6 +123,8 @@ func TestReproTT3PublicSignupCannotSelectAPaidPlan(t *testing.T) {
 // TestReproTT4InvitationAcceptIsAtomic is the ten-goroutine single-token race
 // for TT-4: one invitation, ten parallel accepts, exactly one success.
 func TestReproTT4InvitationAcceptIsAtomic(t *testing.T) {
+	t.Setenv("JWT_SECRET", "repro-signing-secret")
+
 	org := &models.Organization{
 		ID:        testOrgID,
 		Slug:      "acme",
@@ -162,7 +164,7 @@ func TestReproTT4InvitationAcceptIsAtomic(t *testing.T) {
 			rec := serveRoute(router, httptest.NewRequest(
 				http.MethodPost,
 				"/invitations/accept",
-				strings.NewReader(`{"token":"single-use-token","password":"pw","first_name":"I","last_name":"N"}`),
+				strings.NewReader(`{"token":"single-use-token","password":"invitee-password","first_name":"I","last_name":"N"}`),
 			))
 			mu.Lock()
 			responses = append(responses, rec.Code)
@@ -194,6 +196,8 @@ func TestReproTT4InvitationAcceptIsAtomic(t *testing.T) {
 // TestReproTT4InvitationAcceptEnforcesUserLimit proves the accept path applies
 // the same plan limit the invite path applies.
 func TestReproTT4InvitationAcceptEnforcesUserLimit(t *testing.T) {
+	t.Setenv("JWT_SECRET", "repro-signing-secret")
+
 	org := &models.Organization{
 		ID:        testOrgID,
 		Slug:      "acme",
@@ -221,7 +225,7 @@ func TestReproTT4InvitationAcceptEnforcesUserLimit(t *testing.T) {
 	rec := serveRoute(router, httptest.NewRequest(
 		http.MethodPost,
 		"/invitations/accept",
-		strings.NewReader(`{"token":"limit-token","password":"pw"}`),
+		strings.NewReader(`{"token":"limit-token","password":"invitee-password"}`),
 	))
 	require.Equal(t, http.StatusForbidden, rec.Code,
 		"accepting an invitation must not create a user past the plan limit")

@@ -144,7 +144,12 @@ func serveAPI(ctx context.Context, event events.APIGatewayProxyRequest) (events.
 	}
 
 	recorder := &recorder{}
-	handlers.NewRouter(database).ServeHTTP(recorder, request)
+	router := handlers.NewRouter(database)
+	// The request limiter is part of the route table's contract, not an edge
+	// feature: authentication resolved the principal from the authorizer
+	// context, so the request is charged to that principal here.
+	router.Use(handlers.RateLimitMiddleware(database))
+	router.ServeHTTP(recorder, request)
 
 	return events.APIGatewayProxyResponse{
 		StatusCode: recorder.statusCode(),
