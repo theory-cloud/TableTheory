@@ -1,5 +1,30 @@
 {
   "$schema": "https://theory.cloud/tabletheory/schemas/visible-npm-audit-findings.schema.json",
   "purpose": "Findings listed here are intentionally visible in SEC-2 evidence and are not supply-chain allowlist suppressions.",
-  "findings": []
+  "findings": [
+    {
+      "project": "examples/cdk-multilang",
+      "package": "minimatch",
+      "advisory": "GHSA-3924-r96c-gp9w",
+      "node": "node_modules/aws-cdk-lib/node_modules/minimatch",
+      "visibility": "visible",
+      "status": "upstream-bundled-pending-fix",
+      "reviewed_on": "2026-12-07",
+      "expires_on": "2026-12-14",
+      "remove_when": "Remove when the pinned aws-cdk-lib bundles minimatch >= 11.0.10, the patched version for GHSA-3924-r96c-gp9w. Recheck the npm dist-tag `latest` for aws-cdk-lib before 2026-12-14; if 2.278.0 is still latest and still bundles 11.0.9, the entry must be re-reviewed by the operator rather than renewed silently.",
+      "justification": "minimatch 11.0.9 is bundled inside aws-cdk-lib 2.278.0 in examples/cdk-multilang (inBundle: true), and GHSA-3924-r96c-gp9w covers 11.0.6 - 11.0.9. aws-cdk-lib 2.278.0 is the newest published release (dist-tag latest, rechecked 2026-12-07), so no aws-cdk-lib upgrade fixes this yet; npm overrides cannot replace a copy shipped inside the aws-cdk-lib tarball; and npm's only other remedy is a downgrade to 2.277.0, which fails the repo's own CDK_LIB_FLOOR 2.278.0 guard and re-opens GHSA-g3hv-75wg-m249. Operator evidence: Option A decision for R2, factory-receipts/waves/2026-12-06-remediation-wave/m3-tt-operator-decision-r2.md (wave_t2_fa_fw_20261206, milestone M3-TT, THE-3762), which authorizes exactly this advisory for the minimatch 11.0.9 copy bundled in aws-cdk-lib 2.278.0, expiring 2026-12-14, with an upstream recheck/removal once CDK bundles minimatch 11.0.10 or later. scripts/test-npm-audit-policy.sh pins this exact entry set and fails when the bundled version moves, the expiry is missing or expired, or any entry outside this authorized pair appears."
+    },
+    {
+      "project": "examples/cdk-multilang",
+      "package": "aws-cdk-lib",
+      "advisory": "minimatch",
+      "node": "node_modules/aws-cdk-lib",
+      "visibility": "visible",
+      "status": "upstream-bundled-pending-fix",
+      "reviewed_on": "2026-12-07",
+      "expires_on": "2026-12-14",
+      "remove_when": "Remove together with the sibling bundled minimatch GHSA-3924-r96c-gp9w entry when the pinned aws-cdk-lib bundles minimatch >= 11.0.10.",
+      "justification": "Derived parent entry required by npm's audit report shape, not a second risk acceptance: npm reports aws-cdk-lib itself as vulnerable (via: [\"minimatch\"], vulnerable range >= 2.278.0, fixAvailable = downgrade to 2.277.0) solely because it ships the minimatch 11.0.9 copy covered by the sibling GHSA-3924-r96c-gp9w entry. The pair excepts exactly one bundled copy: no other advisory and no other package is excepted, and scripts/test-npm-audit-policy.sh fails when any entry outside the pair exists. Same operator evidence (Option A decision for R2, factory-receipts/waves/2026-12-06-remediation-wave/m3-tt-operator-decision-r2.md, milestone M3-TT, THE-3762) and the same 2026-12-14 expiry; recheck on removal when aws-cdk-lib bundles minimatch 11.0.10 or later."
+    }
+  ]
 }
