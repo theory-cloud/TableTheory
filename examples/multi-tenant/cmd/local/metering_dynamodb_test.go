@@ -12,6 +12,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -29,6 +31,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/internal/dynamodbprobe"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
@@ -117,6 +120,12 @@ type meteringTenant struct {
 // every identifier keeps concurrently running tests and previous runs apart.
 func newMeteringTenant(t *testing.T, db core.ExtendedDB) *meteringTenant {
 	t.Helper()
+
+	// The credential exchange below mints a token, and minting needs the
+	// deployment's signing secret. A test supplies its own per-run value: the
+	// example ships none, and inheriting whatever the shell happens to export
+	// would make this fixture depend on ambient state instead of on the code.
+	t.Setenv(auth.EnvSecret, newTestSigningSecret(t))
 
 	nonce := strconv.FormatInt(time.Now().UnixNano(), 36)
 	tenant := &meteringTenant{
@@ -382,6 +391,19 @@ func (f *meteringTenant) rowsWithKey(rows []models.Resource, keyID string) []mod
 		}
 	}
 	return matched
+}
+
+// newTestSigningSecret mints one signing secret for this run. It is never a
+// checked-in constant: a fixture value that appeared in the repository would be
+// a credential an attacker could present, which is the defect this example
+// exists to demonstrate the absence of.
+func newTestSigningSecret(t *testing.T) string {
+	t.Helper()
+
+	raw := make([]byte, 32)
+	_, err := rand.Read(raw)
+	require.NoError(t, err)
+	return hex.EncodeToString(raw)
 }
 
 // isLoopbackDynamoDBEndpoint reports whether the endpoint is the local harness.
