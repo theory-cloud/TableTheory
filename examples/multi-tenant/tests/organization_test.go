@@ -297,28 +297,32 @@ func TestOrganizationPlanLimits(t *testing.T) {
 	db := setupTestDB(t)
 	handler := handlers.NewOrganizationHandler(db)
 
+	// A public signup creates a free organization: plan assignment is a server
+	// decision, so any caller-supplied plan beyond free is refused outright.
 	plans := []struct {
-		plan             string
-		expectedUsers    int
-		expectedProjects int
-		expectedAPIReqs  int
-		hasCustomDomain  bool
-		hasSSO           bool
+		plan          string
+		expectedUsers int
+		expectedProj  int
+		expectedAPIs  int
+		escalation    bool
 	}{
-		{"free", 3, 1, 10000, false, false},
-		{"starter", 10, 5, 100000, false, false},
-		{"pro", 50, 20, 1000000, true, true},
-		{"enterprise", -1, -1, -1, true, true}, // -1 means unlimited
+		{"", 3, 1, 10000, false},
+		{"free", 3, 1, 10000, false},
+		{"starter", 0, 0, 0, true},
+		{"pro", 0, 0, 0, true},
+		{"enterprise", 0, 0, 0, true},
 	}
 
-	for _, p := range plans {
-		t.Run(p.plan+" plan limits", func(t *testing.T) {
+	for i, p := range plans {
+		t.Run(p.plan+" plan signup", func(t *testing.T) {
 			payload := map[string]any{
-				"name":           p.plan + " Test Corp",
-				"slug":           fmt.Sprintf("%s-test-corp-%d", p.plan, time.Now().UnixNano()),
-				"owner_email":    p.plan + "@test.com",
+				"name":           "Plan Test Corp",
+				"slug":           fmt.Sprintf("plan-test-corp-%d-%d", i, time.Now().UnixNano()),
+				"owner_email":    "plan@test.com",
 				"owner_password": "owner-password-4",
-				"plan":           p.plan,
+			}
+			if p.plan != "" {
+				payload["plan"] = p.plan
 			}
 
 			body, _ := json.Marshal(payload)
@@ -328,18 +332,22 @@ func TestOrganizationPlanLimits(t *testing.T) {
 			rr := httptest.NewRecorder()
 			handler.CreateOrganization(rr, req)
 
+			if p.escalation {
+				require.Equal(t, http.StatusForbidden, rr.Code,
+					"a public signup must not select the %s plan", p.plan)
+				return
+			}
+
 			require.Equal(t, http.StatusOK, rr.Code)
 
 			var resp map[string]any
-			err := json.Unmarshal(rr.Body.Bytes(), &resp)
-			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+			require.Equal(t, models.PlanFree, resp["plan"])
 
 			limits := resp["limits"].(map[string]any)
 			assert.Equal(t, float64(p.expectedUsers), limits["max_users"])
-			assert.Equal(t, float64(p.expectedProjects), limits["max_projects"])
-			assert.Equal(t, float64(p.expectedAPIReqs), limits["max_api_requests"])
-			assert.Equal(t, p.hasCustomDomain, limits["custom_domain"])
-			assert.Equal(t, p.hasSSO, limits["sso"])
+			assert.Equal(t, float64(p.expectedProj), limits["max_projects"])
+			assert.Equal(t, float64(p.expectedAPIs), limits["max_api_requests"])
 		})
 	}
 }

@@ -194,6 +194,18 @@ DELETE /sessions/current
 Authorization: Bearer {token}
 ```
 
+#### Assign Plan (server authority)
+```http
+PUT /organizations/{org_id}/plan
+Authorization: Bearer {token}
+
+{ "plan": "pro" }
+```
+
+Owner only, and only after billing has written a customer id on the
+organization. Until then a paid plan is refused with `403`, which is what
+keeps plan assignment a server decision rather than a caller-supplied field.
+
 #### Get Organization
 ```http
 GET /organizations/{org_id}

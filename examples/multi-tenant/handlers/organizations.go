@@ -113,13 +113,16 @@ func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Default to free plan if not specified
-	if req.Plan == "" {
-		req.Plan = models.PlanFree
+	// Plan assignment is a server decision. Signup is public, so a
+	// caller-supplied plan would be an escalation path straight to the
+	// unlimited tier; the only plan a stranger may create is the free one, and
+	// a paid plan arrives through AssignPlan after billing is on file.
+	if plan := strings.TrimSpace(req.Plan); plan != "" && plan != models.PlanFree {
+		http.Error(w, "plan assignment is a server decision; signup creates a free organization", http.StatusForbidden)
+		return
 	}
-
-	// Get plan limits based on plan type
-	limits := getPlanLimits(req.Plan)
+	req.Plan = models.PlanFree
+	limits := getPlanLimits(models.PlanFree)
 
 	// Check if slug exists
 	var existing models.Organization
@@ -151,11 +154,6 @@ func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.
 		BillingInfo: models.BillingInfo{
 			BillingEmail: req.OwnerEmail,
 		},
-	}
-
-	// Set trial end date for paid plans
-	if req.Plan != models.PlanFree {
-		org.TrialEndsAt = time.Now().AddDate(0, 0, 14) // 14-day trial
 	}
 
 	// Save organization
@@ -317,6 +315,105 @@ func (h *OrganizationHandler) UpdateOrganizationSettings(w http.ResponseWriter, 
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(redactOrganization(&org))
+}
+
+// AssignPlan applies a plan to an organization on the server's authority. It is
+// the only way an organization leaves the free tier: the caller must be the
+// organization's owner, and the organization must already carry a billing
+// customer written by the billing path. A caller can request a plan; it cannot
+// grant itself one.
+func (h *OrganizationHandler) AssignPlan(w http.ResponseWriter, r *http.Request) {
+	orgID := normalizeOrgID(mux.Vars(r)["org_id"])
+
+	boundOrgID, ok := orgIDFromContext(r.Context())
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if normalizeOrgID(boundOrgID) != orgID {
+		http.Error(w, "organization not found", http.StatusNotFound)
+		return
+	}
+
+	_, userID, ok := requireOrganizationRole(w, h.db, r, models.RoleOwner)
+	if !ok {
+		return
+	}
+
+	var req struct {
+		Plan string `json:"plan"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	plan := strings.TrimSpace(req.Plan)
+	if !isKnownPlan(plan) {
+		http.Error(w, "unknown plan", http.StatusBadRequest)
+		return
+	}
+
+	var org models.Organization
+	if err := h.db.Model(&models.Organization{}).
+		Where("ID", "=", orgID).
+		First(&org); err != nil {
+		if err == derrors.ErrItemNotFound {
+			http.Error(w, "organization not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	if err := assignPlan(h.db, &org, plan); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+
+	h.logAuditEvent(orgID, userID, "update", "organization_plan", orgID,
+		map[string]models.Change{"plan": {From: org.Plan, To: plan}}, true, "")
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(redactOrganization(&org))
+}
+
+// assignPlan is the server's plan authority: it refuses a paid plan for an
+// organization with no billing customer on file and otherwise applies the plan
+// and its limits. It is deliberately the only writer of a plan's limits.
+func assignPlan(db core.ExtendedDB, org *models.Organization, plan string) error {
+	if org == nil {
+		return fmt.Errorf("organization is required")
+	}
+	if !isKnownPlan(plan) {
+		return fmt.Errorf("unknown plan")
+	}
+	if plan != models.PlanFree && strings.TrimSpace(org.BillingInfo.CustomerID) == "" {
+		return fmt.Errorf("billing verification is required before a paid plan is assigned")
+	}
+
+	previous := org.Plan
+	org.Plan = plan
+	org.Limits = getPlanLimits(plan)
+	if plan == models.PlanFree {
+		org.TrialEndsAt = time.Time{}
+	} else {
+		org.TrialEndsAt = time.Now().AddDate(0, 0, 14)
+	}
+	if err := db.Model(org).Update(); err != nil {
+		org.Plan = previous
+		return fmt.Errorf("failed to assign plan")
+	}
+	return nil
+}
+
+// isKnownPlan reports whether a plan name is one this example defines.
+func isKnownPlan(plan string) bool {
+	switch plan {
+	case models.PlanFree, models.PlanStarter, models.PlanPro, models.PlanEnterprise:
+		return true
+	default:
+		return false
+	}
 }
 
 // ListOrganizations lists the organizations the caller is a member of. The route

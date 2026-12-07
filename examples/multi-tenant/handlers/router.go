@@ -51,6 +51,7 @@ func NewRouter(db core.ExtendedDB) *mux.Router {
 	r.HandleFunc("/organizations", orgHandler.ListOrganizations).Methods("GET")
 	r.HandleFunc("/organizations/{org_id}", protected(orgHandler.GetOrganization)).Methods("GET")
 	r.HandleFunc("/organizations/{org_id}/settings", protected(orgHandler.UpdateOrganizationSettings)).Methods("PUT")
+	r.HandleFunc("/organizations/{org_id}/plan", protected(orgHandler.AssignPlan)).Methods("PUT")
 
 	// User routes. Invitation acceptance is a public token exchange.
 	r.HandleFunc("/organizations/{org_id}/invitations", protected(userHandler.InviteUser)).Methods("POST")

@@ -41,6 +41,8 @@ func securityReproDB(t *testing.T, seed ...any) core.ExtendedDB {
 		&models.APIKey{},
 		&models.Invitation{},
 		&models.AuditLog{},
+		&models.Session{},
+		&models.Credential{},
 	} {
 		require.NoError(t, db.CreateTable(model))
 	}
