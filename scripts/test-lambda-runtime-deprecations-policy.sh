@@ -30,8 +30,15 @@ wrapper="scripts/verify-lambda-runtime-deprecations.sh"
 surface_a="examples/cdk-multilang/lib/multilang-demo-stack.ts"
 surface_b="examples/cdk-multilang/lib/tabletheory-ttl-archive.ts"
 
+# shellcheck source=scripts/lib/cleanup_safety.sh
+source "${repo_root}/scripts/lib/cleanup_safety.sh"
+
 tmpdir="$(mktemp -d)"
-trap 'rm -rf "${tmpdir}"' EXIT
+# The synthetic tree deliberately links this checkout's ts/ into itself, so the
+# remove is proved to be this run's own scratch directory before it runs, rather
+# than relying on rm's no-follow behaviour alone.
+cleanup_tmpdir() { cleanup_safety_rm_tree "${tmpdir}" "policy scratch directory"; }
+trap cleanup_tmpdir EXIT
 
 expect_success_contains() {
   local expected="$1"
@@ -698,7 +705,7 @@ write_surface "${synthetic}" "${template_a}" "Globals:
 expect_failure_reports_a_fail_line \
   "declares 'provided.al2', which AWS has deprecated" \
   node "${symlinked_checker}"
-rm -f "${symlinked_root}"
+rm -f -- "${symlinked_root}"
 
 # Ordinary valid sources and joined work keep passing after the hostile cases.
 write_healthy_tree "${synthetic}"

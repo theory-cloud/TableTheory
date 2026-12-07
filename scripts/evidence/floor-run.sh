@@ -219,7 +219,16 @@ cleanup_ownership="for path in gov-infra/evidence/validation gov-infra/evidence/
 # The profile is the point of this helper: always ask the collector for it, so a
 # gate whose first profile is the default host cannot be recorded by accident
 # inside a floor container.
-collector="python3 scripts/evidence/validation_evidence.py collect --profile ${profile} ${collector_args[*]:-}"
+# The collector argv is spliced into the container's shell script, and that
+# shell runs with this checkout mounted read-write, so every element is quoted
+# before it is spliced. `--review-ref` in particular is a free-form caller
+# value: unquoted, `--review-ref 'x; rm -rf "$PWD"/ts'` would run as a second
+# command inside the container and delete the real host checkout through the
+# read-write mount.
+collector="python3 scripts/evidence/validation_evidence.py collect --profile $(printf '%q' "${profile}")"
+for collector_argument in "${collector_args[@]+"${collector_args[@]}"}"; do
+  collector+=" $(printf '%q' "${collector_argument}")"
+done
 
 echo "floor-run: profile=${profile} image=${image} platform=linux/arm64" >&2
 post_cleanup() {

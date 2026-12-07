@@ -12,6 +12,16 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
+# Every log this test writes lives in a directory this run created. A fixed
+# /tmp/<name>.$$ path is world-writable and guessable: a planted symlink there
+# would make the redirect truncate an arbitrary file and the later delete
+# remove the link, leaving no record of what was destroyed.
+workdir="$(mktemp -d)"
+cleanup() { rm -rf -- "${workdir}"; }
+trap cleanup EXIT
+good_log="${workdir}/good.log"
+bad_log="${workdir}/bad.log"
+
 python="${PYTHON:-python3}"
 lint="${python} scripts/examples/lint_examples.py"
 fixtures="scripts/examples/fixtures"
@@ -31,17 +41,14 @@ run_lint() {
 }
 
 # The good fixture must pass every rule.
-if ! run_lint "${fixtures}/good" >/tmp/examples-lint-good.$$ 2>&1; then
-  cat /tmp/examples-lint-good.$$ >&2 || true
-  rm -f /tmp/examples-lint-good.$$
-  fail "the good fixture was rejected"
+if ! run_lint "${fixtures}/good" >"${good_log}" 2>&1; then
+  cat "${good_log}" >&2 || true
+    fail "the good fixture was rejected"
 fi
-grep -q "violations=0" /tmp/examples-lint-good.$$ || {
-  cat /tmp/examples-lint-good.$$ >&2 || true
-  rm -f /tmp/examples-lint-good.$$
-  fail "the good fixture reported violations"
+grep -q "violations=0" "${good_log}" || {
+  cat "${good_log}" >&2 || true
+    fail "the good fixture reported violations"
 }
-rm -f /tmp/examples-lint-good.$$
 
 # Each hostile fixture must be rejected with its own rule id.
 check_bad() {
@@ -49,17 +56,14 @@ check_bad() {
   local rule="$2"
   local label="$3"
 
-  if run_lint "${fixtures}/${fixture}" >/tmp/examples-lint-bad.$$ 2>&1; then
-    cat /tmp/examples-lint-bad.$$ >&2 || true
-    rm -f /tmp/examples-lint-bad.$$
-    fail "${label}: the hostile fixture was accepted"
+  if run_lint "${fixtures}/${fixture}" >"${bad_log}" 2>&1; then
+    cat "${bad_log}" >&2 || true
+      fail "${label}: the hostile fixture was accepted"
   fi
-  if ! grep -q "${rule} " /tmp/examples-lint-bad.$$; then
-    cat /tmp/examples-lint-bad.$$ >&2 || true
-    rm -f /tmp/examples-lint-bad.$$
-    fail "${label}: the rejection did not name ${rule}"
+  if ! grep -q "${rule} " "${bad_log}"; then
+    cat "${bad_log}" >&2 || true
+      fail "${label}: the rejection did not name ${rule}"
   fi
-  rm -f /tmp/examples-lint-bad.$$
   echo "examples-lint-policy: PASS ${rule} rejects ${label}"
 }
 
