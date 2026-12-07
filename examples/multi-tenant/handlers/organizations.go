@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -318,36 +319,105 @@ func (h *OrganizationHandler) UpdateOrganizationSettings(w http.ResponseWriter, 
 	json.NewEncoder(w).Encode(redactOrganization(&org))
 }
 
-// ListOrganizations lists organizations. The route is not bound to one
-// organization URL, but it still requires an active stored user principal so a
-// suspended, invited, deleted, or missing user cannot enumerate tenants.
+// ListOrganizations lists the organizations the caller is a member of. The route
+// is not bound to one organization URL, so membership — not authentication
+// alone — is what scopes it: the caller's stored user row names the email whose
+// memberships are read, and only those organizations are returned. A
+// suspended, invited, deleted, or missing user principal is refused before any
+// tenant is read.
 func (h *OrganizationHandler) ListOrganizations(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := callerOrgUser(h.db, r.Context()); !ok {
+	caller, _, ok := callerOrgUser(h.db, r.Context())
+	if !ok {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
-	// This would typically be admin-only and include pagination
-	var orgs []models.Organization
-
-	query := h.db.Model(&models.Organization{})
-
-	// Add filters based on query parameters
-	if status := r.URL.Query().Get("status"); status != "" {
-		query = query.Where("Status", "=", status)
-	}
-
-	if plan := r.URL.Query().Get("plan"); plan != "" {
-		query = query.Where("Plan", "=", plan)
-	}
-
-	if err := query.All(&orgs); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	orgIDs, ok := h.memberOrganizationIDs(caller)
+	if !ok {
+		http.Error(w, "failed to read memberships", http.StatusInternalServerError)
 		return
+	}
+	if len(orgIDs) == 0 {
+		// A principal with no membership sees no tenant, not every tenant.
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode([]models.Organization{})
+		return
+	}
+
+	status := r.URL.Query().Get("status")
+	plan := r.URL.Query().Get("plan")
+
+	orgs := make([]models.Organization, 0, len(orgIDs))
+	for _, orgID := range orgIDs {
+		var org models.Organization
+		if err := h.db.Model(&models.Organization{}).
+			Where("ID", "=", orgID).
+			First(&org); err != nil {
+			if err == derrors.ErrItemNotFound {
+				// A stale membership row is not an error and not a listing entry.
+				continue
+			}
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if status != "" && org.Status != status {
+			continue
+		}
+		if plan != "" && org.Plan != plan {
+			continue
+		}
+		orgs = append(orgs, org)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(redactOrganizations(orgs))
+}
+
+// memberOrganizationIDs returns the organizations the caller holds an active
+// membership in, in a stable order. Membership is the caller's own identity:
+// every user row carrying the caller's email address, in any tenant, is one
+// membership, plus the organization the caller's session is bound to. Reading
+// the whole tenant table would enumerate every other organization in the
+// deployment, which is exactly what this scoping prevents.
+func (h *OrganizationHandler) memberOrganizationIDs(caller *models.User) ([]string, bool) {
+	seen := make(map[string]struct{}, 2)
+	orgIDs := make([]string, 0, 2)
+
+	add := func(orgID string) {
+		normalized := normalizeOrgID(orgID)
+		if normalized == "" {
+			return
+		}
+		if _, duplicate := seen[normalized]; duplicate {
+			return
+		}
+		seen[normalized] = struct{}{}
+		orgIDs = append(orgIDs, normalized)
+	}
+
+	add(caller.OrgID)
+
+	email := strings.TrimSpace(caller.Email)
+	if email == "" {
+		return orgIDs, true
+	}
+
+	var memberships []models.User
+	if err := h.db.Model(&models.User{}).
+		Where("Email", "=", email).
+		All(&memberships); err != nil {
+		return nil, false
+	}
+	for i := range memberships {
+		// Only an active row is a membership: an invited or suspended row has
+		// not been granted access to its tenant.
+		if memberships[i].Status != models.UserStatusActive {
+			continue
+		}
+		add(memberships[i].OrgID)
+	}
+	sort.Strings(orgIDs)
+	return orgIDs, true
 }
 
 // getPlanLimits returns the limits for a given plan
