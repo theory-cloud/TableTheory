@@ -409,6 +409,13 @@ sam deploy --guided
    because it cannot know when a request's tenant exists yet. Plan caps cover
    users, projects, storage, bandwidth and API requests; a non-positive limit
    means unlimited.
+
+   Project and API-key attribution are *sparse* index keys: a usage row that
+   names no project, or was made without a key, carries neither the attribute
+   nor an empty value, so the row stays out of that index. DynamoDB rejects an
+   item whose secondary-index key value is an empty string, so the model omits
+   the attribute (`theorydb:"index:...,sparse,omitempty"`); omitting it is what
+   makes the index sparse and what lets a projectless request be written at all.
 6. **Audit Trail**: All actions logged with 90-day retention
 7. **MFA Support**: Optional two-factor authentication
 

@@ -144,10 +144,16 @@ type ResourceQuota struct {
 
 // Resource represents a billable resource (API calls, storage, compute)
 type Resource struct {
-	ID           string            `theorydb:"pk" json:"id"`
-	OrgID        string            `theorydb:"" json:"org_id"`
-	ResourceID   string            `theorydb:"" json:"resource_id"`
-	ProjectID    string            `theorydb:"index:gsi-project-resources,pk,sparse" json:"project_id"`
+	ID         string `theorydb:"pk" json:"id"`
+	OrgID      string `theorydb:"" json:"org_id"`
+	ResourceID string `theorydb:"" json:"resource_id"`
+	// ProjectID and APIKeyID are sparse index keys: a usage row that names no
+	// project, or was made without a key, must leave the index rather than carry
+	// an empty key. `omitempty` is what produces that absence, and it has to be
+	// there — DynamoDB rejects an item whose secondary-index key value is an
+	// empty string, so a sparse key attribute that is not omitted fails the
+	// whole write.
+	ProjectID    string            `theorydb:"index:gsi-project-resources,pk,sparse,omitempty" json:"project_id,omitempty"`
 	Timestamp    time.Time         `theorydb:"index:gsi-project-resources,sk" json:"timestamp"`
 	Type         string            `json:"type"` // api_call, storage, compute, bandwidth
 	Name         string            `json:"name"`
@@ -160,7 +166,7 @@ type Resource struct {
 	// APIKeyID is the flat, indexed attribution of a recorded call. A metered
 	// request is charged to the key that made it, so a per-key report is a query
 	// instead of a scan of nested metadata that never matched.
-	APIKeyID  string    `theorydb:"index:gsi-apikey-usage,pk,sparse" json:"api_key_id,omitempty"`
+	APIKeyID  string    `theorydb:"index:gsi-apikey-usage,pk,sparse,omitempty" json:"api_key_id,omitempty"`
 	CreatedAt time.Time `theorydb:"created_at" json:"created_at"`
 }
 
