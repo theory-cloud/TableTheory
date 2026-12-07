@@ -43,6 +43,7 @@ func securityReproDB(t *testing.T, seed ...any) core.ExtendedDB {
 		&models.AuditLog{},
 		&models.Session{},
 		&models.Credential{},
+		&models.RateLimitWindow{},
 	} {
 		require.NoError(t, db.CreateTable(model))
 	}
@@ -276,7 +277,8 @@ func TestReproTT5AdminCannotSuspendOwner(t *testing.T) {
 }
 
 // TestReproTT6RateLimitCountsAPIKeyUsage is the exhausted-limit control for
-// TT-6: a key at its limit must be refused, and its usage must be attributed.
+// TT-6: a key at its budget must be refused, and the budget must be the key's own
+// count rather than a scan of nested usage metadata that never matched.
 func TestReproTT6RateLimitCountsAPIKeyUsage(t *testing.T) {
 	const keyID = "key#limited"
 
@@ -289,6 +291,8 @@ func TestReproTT6RateLimitCountsAPIKeyUsage(t *testing.T) {
 		Active:    true,
 		RateLimit: 1,
 	}
+	// A historical usage row is a billing record, not the budget: the limiter
+	// counts admitted requests in its own window.
 	usage := &models.Resource{
 		ID:           fmt.Sprintf("%s#resource#%s", testOrgID, "usage-1"),
 		OrgID:        testOrgID,
@@ -300,12 +304,15 @@ func TestReproTT6RateLimitCountsAPIKeyUsage(t *testing.T) {
 		Quantity:     1,
 		Unit:         "requests",
 		BillingCycle: time.Now().Format("2006-01"),
+		APIKeyID:     keyID,
 		Metadata:     map[string]string{"api_key_id": keyID},
 	}
 
 	db := securityReproDB(t, org, project, key, usage)
 	handler := NewAPIKeyHandler(db)
 
+	require.NoError(t, handler.CheckRateLimit(keyID),
+		"the key's one allowed request must be admitted")
 	require.Error(t, handler.CheckRateLimit(keyID),
 		"a key that already used its one allowed request must be refused")
 }

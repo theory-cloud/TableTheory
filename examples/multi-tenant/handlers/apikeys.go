@@ -24,11 +24,14 @@ import (
 type APIKeyHandler struct {
 	db       core.ExtendedDB
 	verifier *keyVerifier
+	// limiter is the same counter the request middleware uses, so a key's
+	// budget is enforced identically whichever entrypoint made the request.
+	limiter *Limiter
 }
 
 // NewAPIKeyHandler creates a new API key handler
 func NewAPIKeyHandler(db core.ExtendedDB) *APIKeyHandler {
-	return &APIKeyHandler{db: db, verifier: newKeyVerifier()}
+	return &APIKeyHandler{db: db, verifier: newKeyVerifier(), limiter: NewLimiter(db)}
 }
 
 // CreateAPIKey creates a new API key for programmatic access
@@ -562,34 +565,28 @@ func (v *keyVerifier) clearFailures(keyID string) {
 	delete(v.failures, keyID)
 }
 
-// CheckRateLimit checks if the API key has exceeded its rate limit
+// CheckRateLimit enforces an API key's hourly request budget. The budget is a
+// per-key counter incremented by a conditional write, not a count of stored rows:
+// the previous implementation scanned a nested metadata attribute that never
+// matched, so it always saw zero requests and the limit never fired.
 func (h *APIKeyHandler) CheckRateLimit(keyID string) error {
-	// In production, this would use Redis or similar for accurate rate limiting
-	// For this example, we'll use a simple DynamoDB approach
-
-	hourAgo := time.Now().Add(-1 * time.Hour)
-
-	// Count requests in the last hour
-	// Count requests in the last hour
-	count64, err := h.db.Model(&models.Resource{}).
-		Where("Metadata.api_key_id", "=", keyID).
-		Where("Timestamp", ">", hourAgo).
-		Count()
-	if err != nil {
-		return err
-	}
-	count := int(count64)
-
-	// Get API key to check limit
 	var apiKey models.APIKey
-	h.db.Model(&models.APIKey{}).
+	if err := h.db.Model(&models.APIKey{}).
 		Where("KeyID", "=", keyID).
-		First(&apiKey)
-
-	if count >= apiKey.RateLimit {
-		return fmt.Errorf("rate limit exceeded (%d/%d requests per hour)", count, apiKey.RateLimit)
+		First(&apiKey); err != nil {
+		return fmt.Errorf("invalid API key")
+	}
+	if apiKey.RateLimit <= 0 {
+		return nil
 	}
 
+	allowed, err := h.limiter.Allow("key#"+strings.TrimPrefix(apiKey.KeyID, "key#"), apiKey.RateLimit, time.Hour)
+	if err != nil {
+		return fmt.Errorf("rate limit unavailable")
+	}
+	if !allowed {
+		return fmt.Errorf("rate limit exceeded (%d requests per hour)", apiKey.RateLimit)
+	}
 	return nil
 }
 
@@ -612,7 +609,7 @@ func (h *APIKeyHandler) includeUsageStats(apiKey *models.APIKey) apiKeyUsageStat
 	}
 
 	if err := h.db.Model(&models.Resource{}).
-		Where("Metadata.api_key_id", "=", apiKey.KeyID).
+		Where("APIKeyID", "=", apiKey.KeyID).
 		Where("Timestamp", ">", thirtyDaysAgo).
 		All(&resources); err != nil {
 		return stats

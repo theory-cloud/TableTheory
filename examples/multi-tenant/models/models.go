@@ -43,6 +43,7 @@ type PlanLimits struct {
 	MaxUsers       int    `json:"max_users"`
 	MaxProjects    int    `json:"max_projects"`
 	MaxStorage     int64  `json:"max_storage"`      // bytes
+	MaxBandwidth   int64  `json:"max_bandwidth"`    // bytes per month
 	MaxAPIRequests int    `json:"max_api_requests"` // per month
 	MaxComputeTime int    `json:"max_compute_time"` // minutes per month
 	CustomDomain   bool   `json:"custom_domain"`
@@ -146,7 +147,7 @@ type Resource struct {
 	ID           string            `theorydb:"pk" json:"id"`
 	OrgID        string            `theorydb:"" json:"org_id"`
 	ResourceID   string            `theorydb:"" json:"resource_id"`
-	ProjectID    string            `theorydb:"index:gsi-project-resources,pk" json:"project_id"`
+	ProjectID    string            `theorydb:"index:gsi-project-resources,pk,sparse" json:"project_id"`
 	Timestamp    time.Time         `theorydb:"index:gsi-project-resources,sk" json:"timestamp"`
 	Type         string            `json:"type"` // api_call, storage, compute, bandwidth
 	Name         string            `json:"name"`
@@ -156,7 +157,11 @@ type Resource struct {
 	UserID       string            `json:"user_id,omitempty"`
 	Metadata     map[string]string `theorydb:"json" json:"metadata,omitempty"`
 	BillingCycle string            `json:"billing_cycle"` // YYYY-MM
-	CreatedAt    time.Time         `theorydb:"created_at" json:"created_at"`
+	// APIKeyID is the flat, indexed attribution of a recorded call. A metered
+	// request is charged to the key that made it, so a per-key report is a query
+	// instead of a scan of nested metadata that never matched.
+	APIKeyID  string    `theorydb:"index:gsi-apikey-usage,pk,sparse" json:"api_key_id,omitempty"`
+	CreatedAt time.Time `theorydb:"created_at" json:"created_at"`
 }
 
 // APIKey represents an API key for programmatic access

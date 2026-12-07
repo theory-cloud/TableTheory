@@ -23,6 +23,9 @@ func NewRouter(db core.ExtendedDB) *mux.Router {
 	sessionHandler := NewSessionHandler(db)
 
 	r := mux.NewRouter()
+	// Metering belongs to the route table rather than to one entrypoint: every
+	// request either entrypoint serves is billed usage.
+	r.Use(MeterMiddleware(db))
 
 	// protected composes the two gates every organization-scoped route needs:
 	// the URL organization must match the caller's trusted binding, and the

@@ -117,10 +117,12 @@ func (h *ResourceHandler) RecordUsage(w http.ResponseWriter, r *http.Request) {
 		BillingCycle: time.Now().Format("2006-01"),
 	}
 
-	// Add API key to metadata
+	// Attribute the usage both flatly (queryable per key) and in metadata (the
+	// record a human reads).
 	if resource.Metadata == nil {
 		resource.Metadata = make(map[string]string)
 	}
+	resource.APIKeyID = apiKeyID
 	resource.Metadata["api_key_id"] = apiKeyID
 
 	// Save resource record
@@ -310,7 +312,13 @@ func (h *ResourceHandler) checkResourceLimits(orgID, projectID, resourceType str
 			return fmt.Errorf("compute time limit exceeded (%d/%d minutes)", int(currentUsage+quantity), org.Limits.MaxComputeTime)
 		}
 	case models.ResourceTypeStorage:
-		// Check project-level storage limit
+		// The organization's plan caps stored bytes as well as each project's
+		// own quota, so a project cannot outgrow the plan that pays for it. A
+		// non-positive limit means unlimited, matching every other limit here.
+		if org.Limits.MaxStorage > 0 && int64(currentUsage+quantity) > org.Limits.MaxStorage {
+			return fmt.Errorf("organization storage limit exceeded (%d/%d bytes)", int64(currentUsage+quantity), org.Limits.MaxStorage)
+		}
+
 		var project models.Project
 		h.db.Model(&models.Project{}).
 			Where("ID", "=", fmt.Sprintf("%s#%s", orgID, projectID)).
@@ -318,6 +326,12 @@ func (h *ResourceHandler) checkResourceLimits(orgID, projectID, resourceType str
 
 		if project.Resources.StorageLimit > 0 && project.Resources.StorageUsed+int64(quantity) > project.Resources.StorageLimit {
 			return fmt.Errorf("project storage limit exceeded")
+		}
+	case models.ResourceTypeBandwidth:
+		// Transfer is a capped resource like any other: without this case the
+		// route accepted an unbounded number of bytes and billed nothing.
+		if org.Limits.MaxBandwidth > 0 && int64(currentUsage+quantity) > org.Limits.MaxBandwidth {
+			return fmt.Errorf("bandwidth limit exceeded (%d/%d bytes)", int64(currentUsage+quantity), org.Limits.MaxBandwidth)
 		}
 	}
 

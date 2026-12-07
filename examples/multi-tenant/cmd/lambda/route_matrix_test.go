@@ -99,6 +99,9 @@ func newRouteMatrix(t *testing.T) *routeMatrix {
 		&models.Resource{},
 		&models.APIKey{},
 		&models.UsageReport{},
+		&models.Session{},
+		&models.Credential{},
+		&models.RateLimitWindow{},
 	} {
 		if err := database.EnsureTable(model); err != nil {
 			var existsErr *ddbtypes.ResourceInUseException

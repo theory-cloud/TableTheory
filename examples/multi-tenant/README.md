@@ -394,11 +394,19 @@ sam deploy --guided
 3. **Active Principal Authorization**: Every protected route requires an active
    stored user or an active, unexpired API key; directory and organization
    usage reads are limited to owners/admins and self as described above
-4. **Two Rate-Limit Boundaries**: Process-local wrong-secret throttling and
-   bcrypt slot bounds for a warm environment, plus the persistent
-   DynamoDB-backed per-key hourly limit
-5. **Audit Trail**: All actions logged with 90-day retention
-6. **MFA Support**: Optional two-factor authentication
+4. **Three Rate-Limit Boundaries**: A request limiter on every route — per
+   principal when authenticated, per client address on the public exchanges;
+   the persistent per-key hourly budget an API key carries; and the
+   process-local wrong-secret throttling plus bcrypt slot bounds that protect a
+   warm environment. Every budget is one atomic conditional counter, so a limit
+   either admits a request or refuses it, never both.
+5. **Metered Usage**: Every served request that carries a tenant is recorded as
+   billable API usage, attributed flatly to the API key or user that made it, so
+   reads are counted and a per-key report is a query rather than a scan. Plan
+   caps cover users, projects, storage, bandwidth and API requests; a
+   non-positive limit means unlimited.
+6. **Audit Trail**: All actions logged with 90-day retention
+7. **MFA Support**: Optional two-factor authentication
 
 ## Cost Model
 

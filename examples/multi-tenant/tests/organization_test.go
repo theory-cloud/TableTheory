@@ -54,6 +54,7 @@ func setupTestDB(t *testing.T) core.ExtendedDB {
 		&models.UsageReport{},
 		&models.Session{},
 		&models.Credential{},
+		&models.RateLimitWindow{},
 	}
 
 	for _, model := range models {
@@ -94,13 +95,14 @@ func TestCreateOrganization(t *testing.T) {
 				"slug":           baseSlug,
 				"owner_email":    "test@test.com",
 				"owner_password": "owner-password-1",
-				"plan":           "starter",
 			},
 			expectedStatus: http.StatusOK,
 			checkResponse: func(t *testing.T, resp map[string]any) {
 				assert.Equal(t, "Test Corp", resp["name"])
 				assert.Equal(t, baseSlug, resp["slug"])
-				assert.Equal(t, "starter", resp["plan"])
+				// Signup creates a free organization: a paid plan is assigned by
+				// the server after billing, never selected by the caller.
+				assert.Equal(t, "free", resp["plan"])
 				assert.Equal(t, "active", resp["status"])
 				assert.NotEmpty(t, resp["id"])
 				assert.NotEmpty(t, resp["owner_id"])

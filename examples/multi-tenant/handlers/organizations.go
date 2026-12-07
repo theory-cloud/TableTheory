@@ -524,7 +524,8 @@ func getPlanLimits(plan string) models.PlanLimits {
 		return models.PlanLimits{
 			MaxUsers:       3,
 			MaxProjects:    1,
-			MaxStorage:     1 * 1024 * 1024 * 1024, // 1GB
+			MaxStorage:     1 * 1024 * 1024 * 1024,   // 1GB
+			MaxBandwidth:   100 * 1024 * 1024 * 1024, // 100GB of transfer
 			MaxAPIRequests: 10000,
 			MaxComputeTime: 100,
 			CustomDomain:   false,
@@ -536,7 +537,8 @@ func getPlanLimits(plan string) models.PlanLimits {
 		return models.PlanLimits{
 			MaxUsers:       10,
 			MaxProjects:    5,
-			MaxStorage:     10 * 1024 * 1024 * 1024, // 10GB
+			MaxStorage:     10 * 1024 * 1024 * 1024,       // 10GB
+			MaxBandwidth:   1 * 1024 * 1024 * 1024 * 1024, // 1TB of transfer
 			MaxAPIRequests: 100000,
 			MaxComputeTime: 1000,
 			CustomDomain:   false,
@@ -548,7 +550,8 @@ func getPlanLimits(plan string) models.PlanLimits {
 		return models.PlanLimits{
 			MaxUsers:       50,
 			MaxProjects:    20,
-			MaxStorage:     100 * 1024 * 1024 * 1024, // 100GB
+			MaxStorage:     100 * 1024 * 1024 * 1024,       // 100GB
+			MaxBandwidth:   10 * 1024 * 1024 * 1024 * 1024, // 10TB of transfer
 			MaxAPIRequests: 1000000,
 			MaxComputeTime: 10000,
 			CustomDomain:   true,
@@ -561,6 +564,7 @@ func getPlanLimits(plan string) models.PlanLimits {
 			MaxUsers:       -1, // unlimited
 			MaxProjects:    -1,
 			MaxStorage:     -1,
+			MaxBandwidth:   -1,
 			MaxAPIRequests: -1,
 			MaxComputeTime: -1,
 			CustomDomain:   true,

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 	derrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
@@ -154,4 +156,70 @@ func RateLimitMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// MeterMiddleware records every authenticated request as billed API usage, so a
+// read is usage and not only the writes a caller chose to report. It is applied
+// by the shared router, which is why both entrypoints meter identically.
+//
+// Metering runs before the handler: the request was admitted by the limiter, so
+// it is served, and a served request is what a plan's request limit counts.
+func MeterMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			recordMeteredRequest(db, r)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// recordMeteredRequest writes one usage row for a request that carries an
+// organization identity. A public exchange has no tenant yet, so it is not
+// billable to anyone.
+func recordMeteredRequest(db core.ExtendedDB, r *http.Request) {
+	if db == nil || r == nil {
+		return
+	}
+	orgID, ok := orgIDFromContext(r.Context())
+	if !ok {
+		return
+	}
+
+	now := time.Now().UTC()
+	metadata := map[string]string{"method": r.Method, "path": r.URL.Path}
+	resource := &models.Resource{
+		ID:           fmt.Sprintf("%s#resource#%s", orgID, uuid.New().String()),
+		OrgID:        orgID,
+		ResourceID:   fmt.Sprintf("resource#%s", uuid.New().String()),
+		ProjectID:    meteredProjectID(r),
+		Timestamp:    now,
+		Type:         models.ResourceTypeAPI,
+		Name:         r.Method + " " + r.URL.Path,
+		Quantity:     1,
+		Unit:         "requests",
+		BillingCycle: now.Format("2006-01"),
+		Metadata:     metadata,
+	}
+	if apiKeyID, ok := apiKeyIDFromContext(r.Context()); ok {
+		resource.APIKeyID = apiKeyID
+		metadata["api_key_id"] = apiKeyID
+	}
+	if userID, ok := userIDFromContext(r.Context()); ok {
+		resource.UserID = userID
+	}
+
+	// Metering is best effort. A metering failure must not fail a request the
+	// consumer already made, and the limiter has already bounded the work.
+	_ = db.Model(resource).Create()
+}
+
+// meteredProjectID returns the project a request names in its path, when it names
+// one, so project usage keeps counting project traffic.
+func meteredProjectID(r *http.Request) string {
+	for _, segment := range strings.Split(r.URL.Path, "/") {
+		if strings.HasPrefix(segment, "project#") {
+			return segment
+		}
+	}
+	return ""
 }
