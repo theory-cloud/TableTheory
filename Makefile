@@ -24,6 +24,11 @@ DYNAMODB_LOCAL_IMAGE ?= amazon/dynamodb-local:3.1.0@sha256:7ef4a2c45b58c2901e70a
 # shared :8000 convention). docker-up resolves the same endpoint so a suite run
 # on another port never silently starts a second, unused local backend.
 DYNAMODB_ENDPOINT ?= http://localhost:8000
+# Deletes below are repository-relative. Anchoring them to the directory that
+# holds this Makefile is what stops `make -f /path/to/Makefile clean` (or any
+# other invocation from a foreign working directory) from removing an unrelated
+# project's ts/coverage, py/build or build/lambda trees.
+REPO_DIR := $(patsubst %/,%,$(dir $(abspath $(firstword $(MAKEFILE_LIST)))))
 DDB_LOCAL_PROBE := go run ./internal/dynamodbprobe/cmd/dynamodb-local-check -endpoint $(DYNAMODB_ENDPOINT)
 
 # Default target
@@ -166,11 +171,11 @@ lint:
 # Clean build artifacts
 clean:
 	@echo "Cleaning..."
-	@rm -f coverage*.out coverage.html gosec.sarif
-	@rm -f py/coverage.xml py/coverage-*.txt py/coverage-*.json py/.coverage
-	@rm -f gov-infra/evidence/*-output.log gov-infra/evidence/DOC-5-parity.log
-	@rm -rf ts/coverage ts/dist py/build py/dist build/lambda
-	@go clean -cache
+	@cd "$(REPO_DIR)" && rm -f -- coverage*.out coverage.html gosec.sarif
+	@cd "$(REPO_DIR)" && rm -f -- py/coverage.xml py/coverage-*.txt py/coverage-*.json py/.coverage
+	@cd "$(REPO_DIR)" && rm -f -- gov-infra/evidence/*-output.log gov-infra/evidence/DOC-5-parity.log
+	@cd "$(REPO_DIR)" && rm -rf -- ts/coverage ts/dist py/build py/dist build/lambda
+	@cd "$(REPO_DIR)" && go clean -cache
 
 # Start DynamoDB Local
 docker-up:
@@ -220,7 +225,11 @@ docker-down:
 # Remove DynamoDB Local container (useful for cleanup)
 docker-clean:
 	@echo "Removing DynamoDB Local container..."
-	@if [ -f docker-compose.yml ]; then \
+	@cd "$(REPO_DIR)" && if [ -n "$${COMPOSE_PROJECT_NAME:-}" ]; then \
+		echo "docker-clean: refusing to run with COMPOSE_PROJECT_NAME set ($${COMPOSE_PROJECT_NAME}); the teardown would target that compose project instead of this checkout" >&2; \
+		exit 1; \
+	fi
+	@cd "$(REPO_DIR)" && if [ -f docker-compose.yml ]; then \
 		docker compose down; \
 		echo "Containers removed"; \
 	elif docker ps -a --format '{{.Names}}' | grep -qx 'dynamodb-local'; then \
