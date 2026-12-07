@@ -87,9 +87,10 @@
     "@aws-sdk/client-sts": "^3.1092.0"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
     "fast-xml-parser": "5.7.3",
     "flatted": "^3.4.2",
-    "minimatch": "11.0.1"
+    "minimatch": "11.0.10"
   },
   "devDependencies": {
     "@aws-sdk/client-dynamodb": "^3.1175.0",
