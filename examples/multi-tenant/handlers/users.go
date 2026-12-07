@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
-	"golang.org/x/crypto/bcrypt"
 
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 	derrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
@@ -385,10 +385,16 @@ func (h *UserHandler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Hash password
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	// The accepted invitation is the moment the example learns this user's
+	// password, so the verifier is stored now and the caller leaves with a
+	// server-issued session instead of a placeholder token.
+	if len(req.Password) < minPasswordLength {
+		http.Error(w, "password must be at least 8 characters", http.StatusBadRequest)
+		return
+	}
+	secret, err := auth.Secret()
 	if err != nil {
-		http.Error(w, "failed to hash password", http.StatusInternalServerError)
+		http.Error(w, "session signing is not configured", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -410,11 +416,13 @@ func (h *UserHandler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 		InvitedBy:   invitation.InvitedBy,
 	}
 
-	// Store password hash separately in production
-	_ = hashedPassword
-
 	if err := h.db.Model(user).Create(); err != nil {
 		http.Error(w, "failed to create user", http.StatusInternalServerError)
+		return
+	}
+	if err := storeCredential(h.db, user, req.Password); err != nil {
+		h.db.Model(user).Delete()
+		http.Error(w, "failed to store credentials", http.StatusInternalServerError)
 		return
 	}
 
@@ -427,12 +435,17 @@ func (h *UserHandler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 	// Log audit event
 	h.logAuditEvent(invitation.OrgID, user.UserID, "accept_invitation", "user", user.UserID, nil, true, "")
 
-	// Generate auth token (simplified - use proper JWT in production)
-	token := uuid.New().String()
+	session, token, err := issueSession(h.db, secret, user)
+	if err != nil {
+		http.Error(w, "failed to issue session", http.StatusInternalServerError)
+		return
+	}
 
 	response := map[string]any{
-		"user":  user,
-		"token": token,
+		"user":       user,
+		"token":      token,
+		"session_id": session.ID,
+		"expires_at": session.ExpiresAt,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -142,6 +142,38 @@ class HarnessTree:
         )
 
 
+class SecretHygieneTests(unittest.TestCase):
+    """The multi-tenant rows must never publish a signing secret.
+
+    A checked-in signing constant is the whole TT-1 finding: anybody who reads
+    the repository can mint an identity with it. The harness therefore generates
+    the secret per run, and these tests keep it that way.
+    """
+
+    def test_no_pinned_multi_tenant_signing_secret(self) -> None:
+        source = (harness.ROOT / "scripts" / "local" / "run_examples_local.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("tabletheory-local-harness-secret", source)
+        # No module-level assignment of a literal JWT secret may remain.
+        pinned = re.findall(r"^JWT_SECRET\s*=\s*[\"']", source, re.MULTILINE)
+        self.assertEqual(pinned, [], "the harness must not pin a JWT signing secret")
+
+    def test_generated_secret_is_per_run_and_long(self) -> None:
+        first = harness.Harness(env={}, ports={})
+        second = harness.Harness(env={}, ports={})
+        self.assertGreaterEqual(len(first.jwt_secret), 48)
+        self.assertNotEqual(first.jwt_secret, second.jwt_secret)
+        self.assertRegex(first.jwt_secret, r"^[0-9a-f]{64}$")
+
+    def test_forged_tokens_differ_by_secret(self) -> None:
+        claims = {"sub": "user#x", "org": "org#y", "exp": 1}
+        first = harness.forge_token(claims, "one-secret")
+        second = harness.forge_token(claims, "another-secret")
+        self.assertNotEqual(first, second)
+        self.assertEqual(len(first.split(".")), 3)
+
+
 class DiscoveryTests(unittest.TestCase):
     def test_baseline_tree_validates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

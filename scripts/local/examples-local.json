@@ -112,7 +112,7 @@
     "examples/multi-tenant/cmd/local/main.go": {
       "run": "multi-tenant-http",
       "class": "L1",
-      "description": "Multi-tenant API as a real HTTP server: health, JWT authorizer refusals, organization creation and authenticated reads with real tenant-isolation responses."
+      "description": "Multi-tenant API as a real HTTP server: health, unauthenticated and wrong-secret refusals, a forgery signed with the server's own secret naming no session, signup, the credential exchange that issues the only accepted tokens, authenticated tenant-isolation reads, a membership-scoped organization listing, and revocation taking effect."
     },
     "examples/multi-tenant/cmd/lambda/main.go": {
       "run": "multi-tenant-lambda",
@@ -122,7 +122,7 @@
     "examples/multi-tenant/cmd/token/main.go": {
       "run": "multi-tenant-token",
       "class": "L1",
-      "description": "Token CLI: mints the HS256 bearer token the local server verifies, and refuses incomplete arguments."
+      "description": "Token CLI as a session client: signs in against a running server and prints the token the server issued (issuer, audience and session claims present), refuses incomplete arguments, and cannot mint a token because it holds no signing secret."
     },
     "ts/examples/local.ts": {
       "run": "ts-local",

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/theory-cloud/tabletheory/v7"
-	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/handlers"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
@@ -61,6 +64,21 @@ func reproLocalDB(t *testing.T) core.ExtendedDB {
 	return db
 }
 
+// forgeToken builds an HS256 token by hand. This is an attacker's own
+// capability — knowing a signing secret is enough to produce a token — so the
+// reproduction never asks the service to mint one for it.
+func forgeToken(t *testing.T, secret string, claims map[string]any) string {
+	t.Helper()
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload, err := json.Marshal(claims)
+	require.NoError(t, err)
+	signingInput := header + "." + base64.RawURLEncoding.EncodeToString(payload)
+
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(signingInput))
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
 // TestReproTT1ForgedTokenWithTheRetiredHarnessSecretIsRefused is the
 // failing-first reproduction for TT-1. A token signed with the retired public
 // harness constant, naming a real stored owner but no server-issued session,
@@ -72,13 +90,11 @@ func TestReproTT1ForgedTokenWithTheRetiredHarnessSecretIsRefused(t *testing.T) {
 	router := handlers.NewRouter(db)
 	chain := authMiddleware(db)(router)
 
-	forged, err := auth.Sign(retiredHarnessSecret, auth.Claims{
-		Subject:   "user#owner",
-		OrgID:     "org#acme",
-		IssuedAt:  time.Now().Unix(),
-		ExpiresAt: time.Now().Add(time.Hour).Unix(),
+	forged := forgeToken(t, retiredHarnessSecret, map[string]any{
+		"sub": "user#owner",
+		"org": "org#acme",
+		"exp": time.Now().Add(time.Hour).Unix(),
 	})
-	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodGet, "/organizations/org%23acme/users", nil)
 	req.Header.Set("Authorization", "Bearer "+forged)

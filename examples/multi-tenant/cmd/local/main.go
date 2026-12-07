@@ -23,6 +23,14 @@ import (
 )
 
 func main() {
+	// The bearer-token signing secret is a deployment secret with no default.
+	// Refusing to start is the fail-closed answer: a server that cannot sign
+	// cannot mint a session, and a server that guessed a key would accept
+	// tokens whose key an attacker also knows.
+	if _, err := auth.Secret(); err != nil {
+		log.Fatal("Refusing to start: ", err)
+	}
+
 	// Initialize TableTheory
 	dbConfig := session.Config{
 		Region:   "us-east-1",
@@ -123,6 +131,8 @@ func createTables(db core.ExtendedDB) error {
 		&models.AuditLog{},
 		&models.Invitation{},
 		&models.UsageReport{},
+		&models.Session{},
+		&models.Credential{},
 	}
 
 	for _, model := range models {
@@ -173,11 +183,17 @@ func (lrw *loggingResponseWriter) WriteHeader(code int) {
 // authMiddleware handles authentication for the API
 func authMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 	apiKeyHandler := handlers.NewAPIKeyHandler(db)
+	// An unconfigured secret leaves every bearer request unauthorized: the
+	// middleware never falls back to a default key.
+	secret, _ := auth.Secret()
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip auth for health check and invitation acceptance
-			if r.URL.Path == "/health" || r.URL.Path == "/invitations/accept" {
+			// The documented public exchanges come from one shared allow-list,
+			// never from a path comparison here, and they still pass through
+			// logging and rate limiting: "public" waives the requirement for a
+			// principal, not the middleware.
+			if handlers.IsPublicRoute(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -221,8 +237,17 @@ func authMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 
 			token := strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
 
-			claims, err := auth.Verify(strings.TrimSpace(os.Getenv("JWT_SECRET")), token)
+			claims, err := auth.Verify(secret, token)
 			if err != nil {
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+
+			// A verified signature is not identity. The token must name a
+			// session this server issued, and that session must still be live
+			// and bound to the same tenant and user.
+			session, ok := handlers.ResolveSession(db, claims)
+			if !ok {
 				http.Error(w, "Unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -230,9 +255,10 @@ func authMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 			userID := "user#" + strings.TrimPrefix(strings.TrimSpace(claims.Subject), "user#")
 			orgID := "org#" + strings.TrimPrefix(strings.TrimSpace(claims.OrgID), "org#")
 
-			// Add user info to context
+			// Add user and session info to context
 			ctx := context.WithValue(r.Context(), "user_id", userID)
 			ctx = context.WithValue(ctx, "org_id", orgID)
+			ctx = context.WithValue(ctx, "session_id", session.ID)
 
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

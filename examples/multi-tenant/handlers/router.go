@@ -20,6 +20,7 @@ func NewRouter(db core.ExtendedDB) *mux.Router {
 	projectHandler := NewProjectHandler(db)
 	resourceHandler := NewResourceHandler(db)
 	apiKeyHandler := NewAPIKeyHandler(db)
+	sessionHandler := NewSessionHandler(db)
 
 	r := mux.NewRouter()
 
@@ -35,6 +36,13 @@ func NewRouter(db core.ExtendedDB) *mux.Router {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("OK"))
 	}).Methods("GET")
+
+	// Session routes. IssueSession is the public credential exchange that mints
+	// the only tokens this service accepts; revoking is how a caller ends one.
+	r.HandleFunc("/sessions", sessionHandler.IssueSession).Methods("POST")
+	// Revocation is about the caller's own session, not an organization URL, so
+	// it requires an active principal but no organization binding.
+	r.HandleFunc("/sessions/current", requireActivePrincipal(db, sessionHandler.RevokeSession)).Methods("DELETE")
 
 	// Organization routes. CreateOrganization is the public signup flow and
 	// ListOrganizations requires an active stored user but is not bound to one

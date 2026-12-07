@@ -105,7 +105,8 @@ func TestReproTT3PublicSignupCannotSelectAPaidPlan(t *testing.T) {
 	db := securityReproDB(t)
 	router := NewRouter(db)
 
-	body := `{"name":"Escalate","slug":"escalate","owner_email":"owner@escalate.test","plan":"enterprise"}`
+	body := `{"name":"Escalate","slug":"escalate","owner_email":"owner@escalate.test",` +
+		`"owner_password":"a-long-enough-password","plan":"enterprise"}`
 	req := httptest.NewRequest(http.MethodPost, "/organizations", strings.NewReader(body))
 	rec := serveRoute(router, req)
 

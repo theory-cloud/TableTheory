@@ -52,6 +52,8 @@ func setupTestDB(t *testing.T) core.ExtendedDB {
 		&models.AuditLog{},
 		&models.Invitation{},
 		&models.UsageReport{},
+		&models.Session{},
+		&models.Credential{},
 	}
 
 	for _, model := range models {
@@ -88,10 +90,11 @@ func TestCreateOrganization(t *testing.T) {
 		{
 			name: "Create organization successfully",
 			payload: map[string]any{
-				"name":        "Test Corp",
-				"slug":        baseSlug,
-				"owner_email": "test@test.com",
-				"plan":        "starter",
+				"name":           "Test Corp",
+				"slug":           baseSlug,
+				"owner_email":    "test@test.com",
+				"owner_password": "owner-password-1",
+				"plan":           "starter",
 			},
 			expectedStatus: http.StatusOK,
 			checkResponse: func(t *testing.T, resp map[string]any) {
@@ -106,9 +109,10 @@ func TestCreateOrganization(t *testing.T) {
 		{
 			name: "Create organization with free plan",
 			payload: map[string]any{
-				"name":        "Free Corp",
-				"slug":        fmt.Sprintf("free-corp-%d", time.Now().UnixNano()),
-				"owner_email": "free@test.com",
+				"name":           "Free Corp",
+				"slug":           fmt.Sprintf("free-corp-%d", time.Now().UnixNano()),
+				"owner_email":    "free@test.com",
+				"owner_password": "owner-password-2",
 			},
 			expectedStatus: http.StatusOK,
 			checkResponse: func(t *testing.T, resp map[string]any) {
@@ -128,9 +132,10 @@ func TestCreateOrganization(t *testing.T) {
 		{
 			name: "Duplicate slug",
 			payload: map[string]any{
-				"name":        "Duplicate Corp",
-				"slug":        baseSlug, // Same as first test
-				"owner_email": "dup@test.com",
+				"name":           "Duplicate Corp",
+				"slug":           baseSlug, // Same as first test
+				"owner_email":    "dup@test.com",
+				"owner_password": "owner-password-3",
 			},
 			expectedStatus: http.StatusConflict,
 		},
@@ -309,10 +314,11 @@ func TestOrganizationPlanLimits(t *testing.T) {
 	for _, p := range plans {
 		t.Run(p.plan+" plan limits", func(t *testing.T) {
 			payload := map[string]any{
-				"name":        p.plan + " Test Corp",
-				"slug":        fmt.Sprintf("%s-test-corp-%d", p.plan, time.Now().UnixNano()),
-				"owner_email": p.plan + "@test.com",
-				"plan":        p.plan,
+				"name":           p.plan + " Test Corp",
+				"slug":           fmt.Sprintf("%s-test-corp-%d", p.plan, time.Now().UnixNano()),
+				"owner_email":    p.plan + "@test.com",
+				"owner_password": "owner-password-4",
+				"plan":           p.plan,
 			}
 
 			body, _ := json.Marshal(payload)

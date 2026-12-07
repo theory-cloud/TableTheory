@@ -87,11 +87,12 @@ func redactOrganizations(orgs []models.Organization) []models.Organization {
 // CreateOrganization creates a new organization
 func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name       string `json:"name"`
-		Slug       string `json:"slug"`
-		OwnerEmail string `json:"owner_email"`
-		Plan       string `json:"plan"`
-		Domain     string `json:"domain,omitempty"`
+		Name          string `json:"name"`
+		Slug          string `json:"slug"`
+		OwnerEmail    string `json:"owner_email"`
+		OwnerPassword string `json:"owner_password"`
+		Plan          string `json:"plan"`
+		Domain        string `json:"domain,omitempty"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -99,9 +100,15 @@ func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Validate required fields
+	// Validate required fields. Signup establishes the owner's credential: the
+	// example has no other way to learn a password, and an organization whose
+	// owner can never sign in is not a usable account.
 	if req.Name == "" || req.Slug == "" || req.OwnerEmail == "" {
 		http.Error(w, "name, slug, and owner_email are required", http.StatusBadRequest)
+		return
+	}
+	if len(req.OwnerPassword) < minPasswordLength {
+		http.Error(w, "owner_password must be at least 8 characters", http.StatusBadRequest)
 		return
 	}
 
@@ -182,6 +189,12 @@ func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.
 		// Rollback organization creation
 		h.db.Model(org).Delete()
 		http.Error(w, fmt.Sprintf("failed to create owner user: %v", err), http.StatusInternalServerError)
+		return
+	}
+	if err := storeCredential(h.db, owner, req.OwnerPassword); err != nil {
+		h.db.Model(owner).Delete()
+		h.db.Model(org).Delete()
+		http.Error(w, "failed to store owner credentials", http.StatusInternalServerError)
 		return
 	}
 

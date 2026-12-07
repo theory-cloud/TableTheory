@@ -217,6 +217,36 @@ type Invitation struct {
 	CreatedAt time.Time `theorydb:"created_at" json:"created_at"`
 }
 
+// Session is a bearer-token session the server issued. A token's "jti" names
+// this row, and every entrypoint resolves it before trusting the token's
+// claims: a valid signature over a token that names no live session is refused,
+// which is what makes knowing the signing secret insufficient.
+type Session struct {
+	ID        string    `theorydb:"pk" json:"id"` // session#<jti>
+	OrgID     string    `theorydb:"" json:"org_id"`
+	UserID    string    `theorydb:"" json:"user_id"`
+	JTI       string    `json:"jti"`
+	Issuer    string    `json:"issuer"`
+	Audience  string    `json:"audience"`
+	IssuedAt  time.Time `json:"issued_at"`
+	ExpiresAt int64     `theorydb:"ttl" json:"expires_at"`
+	Revoked   bool      `json:"revoked"`
+	RevokedAt time.Time `json:"revoked_at,omitempty"`
+}
+
+// Credential is the stored password verifier for one user. It is a separate row
+// so a user document can be returned to its owner without ever carrying the
+// verifier, and so the verifier is written once, at signup or at invitation
+// acceptance, instead of being threaded through the user directory. The row is
+// never serialized by a handler.
+type Credential struct {
+	ID           string    `theorydb:"pk" json:"id"` // credential#<user row id>
+	OrgID        string    `theorydb:"" json:"org_id"`
+	UserID       string    `theorydb:"" json:"user_id"`
+	PasswordHash string    `theorydb:"" json:"password_hash"`
+	UpdatedAt    time.Time `theorydb:"updated_at" json:"updated_at"`
+}
+
 // UsageReport represents monthly usage for billing
 type UsageReport struct {
 	ID             string           `theorydb:"pk" json:"id"`

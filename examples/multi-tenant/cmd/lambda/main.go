@@ -28,6 +28,7 @@ import (
 	"github.com/theory-cloud/tabletheory/v7"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/handlers"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
@@ -57,6 +58,18 @@ var apiKeyHandler = sync.OnceValues(func() (*handlers.APIKeyHandler, error) {
 	}
 	return handlers.NewAPIKeyHandler(database), nil
 })
+
+// resolveSession loads the session row a verified token names. It is a package
+// variable so this entrypoint's tests can supply an in-memory store; production
+// code always resolves against the invocation's cached database handle. The
+// variable is unexported, so it is not a seam an example consumer can reach.
+var resolveSession = func(claims auth.Claims) (*models.Session, bool) {
+	database, err := db()
+	if err != nil {
+		return nil, false
+	}
+	return handlers.ResolveSession(database, claims)
+}
 
 // region reads the deployed region, falling back to the standard AWS variable.
 func region() string {
@@ -259,19 +272,32 @@ func allowPolicy(principalID, methodARN string, context map[string]any) events.A
 	}
 }
 
-// authorizeJWT verifies the caller's signed HS256 JWT and returns the tenant
-// context the handlers read. The token must carry a non-empty user ("sub") and
-// organization ("org") and be unexpired; any failure is reported as a bare
-// "Unauthorized" so a caller learns nothing about why. The tenant IDs are
-// normalized to the "user#..." / "org#..." form the rest of the example uses.
+// authorizeJWT verifies the caller's signed HS256 JWT, resolves the session it
+// names, and returns the tenant context the handlers read. The token must carry
+// a non-empty user ("sub"), organization ("org"), session identifier ("jti"),
+// this service's issuer and audience, and an unexpired expiry; any failure is
+// reported as a bare "Unauthorized" so a caller learns nothing about why. The
+// tenant IDs are normalized to the "user#..." / "org#..." form the rest of the
+// example uses.
 func authorizeJWT(event events.APIGatewayCustomAuthorizerRequestTypeRequest) (events.APIGatewayCustomAuthorizerResponse, error) {
 	token := strings.TrimSpace(strings.TrimPrefix(header(event.Headers, "Authorization"), "Bearer "))
 	if token == "" {
 		return events.APIGatewayCustomAuthorizerResponse{}, errors.New("Unauthorized")
 	}
 
-	claims, err := auth.Verify(strings.TrimSpace(os.Getenv("JWT_SECRET")), token)
+	secret, err := auth.Secret()
 	if err != nil {
+		return events.APIGatewayCustomAuthorizerResponse{}, errors.New("Unauthorized")
+	}
+
+	claims, err := auth.Verify(secret, token)
+	if err != nil {
+		return events.APIGatewayCustomAuthorizerResponse{}, errors.New("Unauthorized")
+	}
+
+	// A verified signature is not identity: the token must name a live session
+	// this service issued for the same tenant and user.
+	if _, ok := resolveSession(claims); !ok {
 		return events.APIGatewayCustomAuthorizerResponse{}, errors.New("Unauthorized")
 	}
 

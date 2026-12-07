@@ -81,15 +81,28 @@ make test
 
 4. **Run the server and authenticate**:
 ```bash
-make run                              # starts the server with a local JWT_SECRET
-make token USER=user123 ORG=orgabc    # prints an HS256 bearer token
-curl -H "Authorization: Bearer <token>" "http://localhost:8080/organizations/org%23orgabc"
+make run                                                   # generates a per-process signing secret
+curl -X POST localhost:8080/organizations -d '{"name":"Acme","slug":"acme",
+  "owner_email":"owner@acme.test","owner_password":"owner-password"}'
+make token ORG=acme EMAIL=owner@acme.test PASSWORD=owner-password   # prints a server-issued token
+curl -H "Authorization: Bearer <token>" "http://localhost:8080/organizations/org%23..."
 ```
 
-Every request is authenticated: the server verifies the bearer token's HS256
-signature with `JWT_SECRET` and derives the caller's user and organization from
-it. A caller may only reach the organization its token is bound to, so a token
-for one organization cannot read or change another organization's resources.
+**Identity is a server-side exchange, not a signature.** The server holds the
+signing secret; the repository does not, and the secret has no default — the
+server refuses to start without one. A client proves a credential
+(`POST /sessions` with an organization slug, an email, and a password), the
+server creates a session row and only then mints the token, and every entrypoint
+resolves the session a token names before trusting any claim. So a token that
+names no session the server created is refused **even when it is signed with the
+server's own secret**; `DELETE /sessions/current` revokes the session and the
+same token stops working. Tokens also carry `iss` and `aud`, and a token minted
+for another service is refused.
+
+A caller may only reach the organization its session is bound to, so a token for
+one organization cannot read or change another organization's resources, and
+`GET /organizations` lists only the organizations where the caller holds an
+active membership.
 
 ### Authorization model
 
@@ -151,8 +164,34 @@ POST /organizations
   "name": "Acme Corp",
   "slug": "acme-corp",
   "owner_email": "admin@acme.com",
-  "plan": "starter"
+  "owner_password": "at-least-8-characters"
 }
+```
+
+Signup creates a **free** organization and the owner's credential. Plan
+assignment is a server decision: signup refuses a caller-supplied `plan` with
+`403`, and a paid plan is only applied by the server after billing is on file
+(`PUT /organizations/{org_id}/plan`, owner only).
+
+#### Sign In (session exchange)
+```http
+POST /sessions
+
+{
+  "org_slug": "acme-corp",
+  "email": "admin@acme.com",
+  "password": "at-least-8-characters"
+}
+```
+
+The response carries `token`, `session_id`, `expires_at`, and the caller's
+`user_id`/`org_id`/`role`. Every request that is not one of the documented public
+exchanges needs that token, and every token needs its session to still be live.
+
+#### Sign Out (session revocation)
+```http
+DELETE /sessions/current
+Authorization: Bearer {token}
 ```
 
 #### Get Organization
