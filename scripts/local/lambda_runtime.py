@@ -47,6 +47,11 @@ DIGEST_PIN_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 PREFLIGHT_PACKAGE = "./scripts/local/cmd/examples-local-lambda-preflight"
 RIE_PORT = 8080
 DEFAULT_TIMEOUT = 120
+# Seconds a function container may take to publish a loopback port *and* answer
+# an HTTP request. A loaded host legitimately needs longer than an idle one, so
+# the budget is a documented default rather than a constant nobody can move; the
+# readiness test itself is behavioural (see ``LambdaRuntime._rie_state``).
+RIE_READY_SECONDS = float(os.environ.get("TABLETHEORY_RIE_READY_SECONDS", "90"))
 CLOSED_DNS = "127.0.0.2"
 HANDLER_NAME = "handler.handler"
 
@@ -422,8 +427,16 @@ class LambdaRuntime:
         self.functions[name] = function
         return function
 
-    def _published_port(self, container: str, seconds: int = 60) -> int:
-        deadline = time.monotonic() + seconds
+    def _published_port(self, container: str, seconds: int | None = None) -> int:
+        # Readiness is a behaviour, not a timer. Under load the kernel accepts a
+        # published port before the emulator is serving, so a port that accepts a
+        # connection is not a function that can be invoked: the probe below also
+        # requires an HTTP answer. The deadline stays bounded (and configurable,
+        # because a loaded host may legitimately need longer than a fast one) so a
+        # container that never becomes ready still fails the run with its logs
+        # instead of hanging.
+        budget = RIE_READY_SECONDS if seconds is None else seconds
+        deadline = time.monotonic() + budget
         last = ""
         while time.monotonic() < deadline:
             result = self.harness.run(
@@ -438,13 +451,45 @@ class LambdaRuntime:
                     except ValueError:
                         last = lines[0]
                     else:
-                        if self._port_open(port):
+                        state, detail = self._rie_state(port)
+                        if state == "ready":
                             return port
-                        last = f"port {port} is not accepting connections yet"
+                        last = detail
                 else:
                     last = f"published on {host!r}, not loopback"
             time.sleep(0.25)
-        raise LambdaFailure(f"{container}: RIE did not publish a loopback port ({last})")
+        raise LambdaFailure(
+            f"{container}: RIE did not become ready within {budget}s ({last})"
+        )
+
+    @classmethod
+    def _rie_state(cls, port: int) -> tuple[str, str]:
+        """Report whether the emulator is serving, not merely listening.
+
+        ``docker port`` proves a listener exists; the emulator's HTTP server can
+        still be starting. A request the emulator answers — with any status,
+        including the 4xx it returns for a method it does not serve — is what
+        proves the invocations endpoint is up.
+        """
+        if not cls._port_open(port):
+            return "closed", f"port {port} is not accepting connections yet"
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/2015-03-31/functions/function/invocations",
+            method="GET",
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=2) as response:
+                response.read(1)
+                return "ready", f"HTTP {response.status}"
+        except urllib.error.HTTPError as exc:
+            # Any HTTP status means the emulator parsed the request. The body is
+            # not read, so the response is closed rather than left to the GC.
+            code = exc.code
+            exc.close()
+            return "ready", f"HTTP {code}"
+        except (urllib.error.URLError, OSError) as exc:
+            return "starting", f"port {port} accepted a connection but not an HTTP request ({exc})"
 
     @staticmethod
     def _port_open(port: int, timeout: float = 0.5) -> bool:

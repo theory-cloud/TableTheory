@@ -26,10 +26,14 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
+import threading
 import sys
 import tempfile
 import unittest
 import unittest.mock
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parent
@@ -851,6 +855,68 @@ class LambdaImagePinTests(unittest.TestCase):
             self.assertNotIn(
                 marker, source, f"lambda_runtime.py must not name an image literal: {marker!r}"
             )
+
+    def test_runtime_readiness_requires_an_http_answer(self) -> None:
+        """A published port is not a serving function.
+
+        The RIE startup residual was timing-sensitive because readiness was a
+        single TCP accept: under load the kernel accepts the published port
+        before the emulator is serving, and the first invocation then fails. A
+        listener that accepts and never answers must therefore not read as ready.
+        """
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(4)
+            port = listener.getsockname()[1]
+            state, detail = lambda_runtime.LambdaRuntime._rie_state(port)
+            self.assertEqual(state, "starting", detail)
+            self.assertIn("not an HTTP request", detail)
+
+    def test_runtime_readiness_accepts_any_http_status(self) -> None:
+        """The emulator answers a method it does not serve with a 4xx.
+
+        That is still an answer: the invocations endpoint is up. Requiring a 200
+        would make readiness a property of the request rather than of the server.
+        """
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 - http.server's spelling
+                self.send_response(405)
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            state, detail = lambda_runtime.LambdaRuntime._rie_state(port)
+            self.assertEqual(state, "ready", detail)
+            self.assertIn("405", detail)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_runtime_readiness_budget_is_bounded_and_named(self) -> None:
+        """A container that never becomes ready fails with its budget, not a hang."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(8)
+            port = listener.getsockname()[1]
+            profile = self.profile()
+            runtime = self.runtime(profile)
+
+            class Harness:
+                def run(self, argv, timeout=0, check=False):
+                    return SimpleNamespace(stdout=f"127.0.0.1:{port}\n", returncode=0)
+
+            runtime.harness = Harness()
+            with self.assertRaises(lambda_runtime.LambdaFailure) as caught:
+                runtime._published_port("container", seconds=0.3)
+            self.assertIn("did not become ready within 0.3s", str(caught.exception))
 
     def test_runtime_rejects_a_tag_only_pin(self) -> None:
         profile = self.profile()

@@ -42,6 +42,12 @@ The checked-in local profile and harness behind `make examples-local`.
 - `cmd/examples-local-kms-key` — creates the per-run envelope key and proves the
   local KMS wraps and unwraps a data key with the framework's context.
 
+Function containers start in the digest-pinned runtime image and are used only
+once they answer an HTTP request: a published port proves a listener, not a
+running emulator, and a loaded host can accept the port before the emulator is
+serving. `TABLETHEORY_RIE_READY_SECONDS` (default 90) bounds that wait, and a
+container that never answers fails the run with its logs.
+
 Usage: `make examples-local`, or `make examples-local-down` to remove leftover
 profile containers and networks from any run.
 
