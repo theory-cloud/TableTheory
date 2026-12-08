@@ -255,11 +255,13 @@ this change:
   reached through `host.docker.internal`, which is why the example's "local endpoint" definition had to
   accept the container gateway (section 2.2) and why the floor commands are given
   `--dynamodb-endpoint http://host.docker.internal:8000`.
-- `make examples-local` starts a throwaway DynamoDB Local whose readiness window is around 90 seconds. On
-  this host, with several unrelated sessions saturating every core, that window can be missed and the
-  `examples/cdk-multilang/local` chain fails before any product code runs. It is a host-load artefact:
-  the same gate passes on the same tree when the host is quiet, and nothing about it is asserted here as
-  a product result.
+- `make examples-local` starts its own compose stack from digest-pinned `linux/arm64` images, so it has to
+  run against the arm64 colima VM. This host's current docker context is the `colima-ck-amd64-producer`
+  VM, and against that context the pinned images accept a forwarded port and then reset it ("Empty reply
+  from server"), so the harness never sees its DynamoDB Local and the gate fails before any product code
+  runs. Every failing attempt here used that context; running the same gate on the same tree with
+  `DOCKER_HOST` pointing at the default arm64 colima passed (43 checks, 0 failed). The record is produced
+  under the arm64 VM, and the mispointed attempts are an operator-context artefact, not a product result.
 
 No foreign table was deleted by any test, control or lane in this work: the foreign-table controls assert
 the refusal and the survival of the table and its rows.
