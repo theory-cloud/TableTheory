@@ -201,9 +201,12 @@ review path before release creation.
 - Factory-assigned work carries a provenance trailer on its own line at the end of the message:
   `Refs Factory docs/058 <assignment>.` The requirement is opt-in and forward-only: it applies to every commit a
   pull request adds when that pull request declares `assignment_id:` in the YAML front matter of its body, and it is
-  exempt for merge commits and release-please's own release commits. A pull request that declares no assignment is
-  ordinary maintenance and is asked for nothing. Accepted history is reported by name, never rewritten — see
-  `scripts/verify-factory-provenance.sh` and the steward guidance in `AGENTS.md`.
+  exempt for merge commits and for the release commit release-please generates — recognised by the message it
+  generates (`chore(main): release X.Y.Z` / `chore(premain): release X.Y.Z-rc…`), never by an author name: an author
+  is a claim a commit makes about itself and only ever reported. A `chore(release):` subject, a hand-written chore,
+  or a commit that merely names `release-please` needs the trailer like any other. A pull request that declares no
+  assignment is ordinary maintenance and is asked for nothing. Accepted history is reported by name, never
+  rewritten — see `scripts/verify-factory-provenance.sh` and the steward guidance in `AGENTS.md`.
 
 ## Testing guidelines
 

@@ -249,9 +249,18 @@ endpoint, one package at a time.
 A suite that provisions tables should own only the tables it created:
 `core.TableOwnershipReporter` (or, inside `examples/multi-tenant`,
 `internal/testdb.Provision`) reports whether a create made the table or found it, so
-cleanup deletes its own tables and leaves a pre-existing one alone.
+cleanup deletes its own tables and leaves a pre-existing one alone. A suite whose
+packages can run in parallel should also make each package's table identity its own:
+`examples/multi-tenant` declares a per-package table namespace in `TestMain`
+(`testdb.Scope(...)`, see `internal/tablenames`), so a bare `go test ./...` cannot have
+one package delete a table another is still using.
+
 `scripts/example_integration_lanes.py` fails closed when an example module with
-DynamoDB-backed tests is in no lane, so a new example cannot be missed silently.
+DynamoDB-backed tests is in no lane, so a new example cannot be missed silently. It
+recognises a live suite by the endpoint it names *and* by the client it builds — a
+hand-built DynamoDB client, a TableTheory handle, a table-lifecycle call, or a
+DynamoDB Local endpoint written out as a literal — because a marker-only scan misses a
+suite that hardcodes where it dials.
 
 ### Go integration tests
 

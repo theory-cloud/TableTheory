@@ -128,8 +128,13 @@ after every test has run:
   adopted and left in place;
 - a handle that reports no identity owns nothing.
 
-Because the packages share the example's table names and delete what they created, they run one at a
-time: the example's `make test` and the lane both pass `-p 1`, and the README says why.
+Each package then deleted only what it created, but the packages still shared the example's table
+names, so the package that *created* a table could delete it under a package that had adopted it. From
+R1 each package names its own tables — it declares a namespace in `TestMain`
+(`testdb.Scope("cmd-local")`, see `internal/tablenames`) and every table it creates carries the prefix —
+so two packages cannot share a table at all. `-p 1` stays in the example's `make test` and in the lane
+because it is the cheapest scheduling against one shared local backend, not because correctness depends
+on it (see 7.4).
 
 Observed on this host: after deleting the example's tables and running the suite, the tables the run
 created were gone and none remained.
@@ -137,7 +142,11 @@ created were gone and none remained.
 ### 2.4 The guard
 
 `scripts/example_integration_lanes.py` derives, from the tree, every example module whose tests reach a
-live DynamoDB and requires each one to be a lane or an exemption with a written reason. It also fails a
+live DynamoDB and requires each one to be a lane or an exemption with a written reason. "Reach" is
+decided by construction as well as by name: an AWS SDK DynamoDB client, a boto3 client, a TableTheory
+handle, a table-lifecycle call, or a DynamoDB Local endpoint written out as a literal all count, because a
+marker-only scan missed a suite that hardcoded where it dials (ADV-TT923-R4-3, see 7.3). A handle bound to
+`pkg/testing/fakedb` still needs no lane. It also fails a
 lane whose module has no DynamoDB-backed test (a claim without coverage), a lane that names a missing
 module, an exemption without a reason, an exemption for a missing module, and an empty lane list.
 
@@ -171,8 +180,11 @@ The control names them (see 3.3), which is the evidence that the requirement bel
   `Refs Factory docs/058 <assignment_id>.` on its own line.
 - No front matter, or front matter with no `assignment_id`, is ordinary maintenance: nothing is required
   and no historical commit is re-judged.
-- Release-process commits are exempt: merges, and release-please's own release commits
-  (`chore(main): release ...`, `chore(release): ...`, or commits authored by `release-please`).
+- Release-process commits are exempt: merges, and the release commit release-please generates. The
+  latter is recognised by the message it generates — a `chore(main):`/`chore(premain):` subject naming a
+  full version, with the generated template and nothing else — never by an author name, which any local
+  commit can type (ADV-TT923-R4-2, see 7.2). A `chore(release):` subject, a hand-written `chore`, and a
+  commit that merely names `release-please` all need the trailer.
 - Fail closed: an `assignment_id` with no value, a malformed id, an opted-in range with no commits, and a
   head or base that is not present locally all fail rather than pass quietly.
 
@@ -279,3 +291,162 @@ the refusal and the survival of the table and its rows.
   no requirement, by design. The control deliberately does not police history.
 - **The example lane's cost.** It adds roughly 20–40 seconds to `make integration` on this host
   (build + vet + five packages, one at a time), and it needs the DynamoDB Local the target already starts.
+
+## 7. R1 rework — the review findings (PR #923)
+
+Nothing above was rewritten, squashed or amended. R0's commits and receipt stand as they were delivered;
+this section records the R1 repairs as appended commits.
+
+### 7.1 ADV-TT923-R4-1 — the `--event` path failed after its own skip
+
+**Reproduced first.** The required Quality Gates job runs the check as
+`bash scripts/verify-factory-provenance.sh --event "${GITHUB_EVENT_PATH}"`, and the manual rubric dispatch
+is the same job with no pull request in the payload:
+
+```
+$ printf '%s' '{"workflow_dispatch":{}}' > event.json
+$ bash scripts/verify-factory-provenance.sh --event event.json
+factory-provenance: SKIP (this run has no pull request to bind an assignment to)
+factory-provenance: FAIL (the event payload could not be read)
+EXIT=1
+```
+
+The reader signals "no pull request" with exit 3, but the caller read the status from a negated command:
+`if ! python3 …; then status=$?` captures the *negated* status, which is 0 exactly when the reader failed,
+so 3 was never observed and every dispatch without a pull request reported a failure after its skip. The
+status is now captured directly (`set +e; python3 …; status=$?`), and an unreadable payload reports its own
+reason instead of a traceback.
+
+Controls added to `scripts/test-factory-provenance-policy.sh`, all through the real `--event` entry point
+and a production-shaped pull-request payload: no-PR skip (exit 0, a `SKIP` line, and no `FAIL` line), a
+valid PR pass, a wrong-assignment rejection, an ordinary-maintenance skip, an unreadable payload, a
+non-object payload, and a missing payload.
+
+| control | R0 behaviour | R1 behaviour |
+| --- | --- | --- |
+| `{"workflow_dispatch":{}}` | skip printed, then FAIL, exit 1 (policy suite: `FAIL: a workflow_dispatch event (no pull request) exited non-zero instead of skipping`) | SKIP, exit 0, no FAIL line |
+| unreadable payload (`{"pull_request": `) | FAIL, exit 1 (correct by accident) | FAIL naming why, exit 1, no traceback |
+| valid PR payload whose commit carries the trailer | not exercised through `--event` | PASS |
+| PR payload declaring another assignment | not exercised through `--event` | FAIL, "another assignment's trailer" |
+
+Old-fails evidence was produced by restoring only the `if ! python3` status handling in a scratch copy of
+the checker and running the R1 policy suite against it: the suite fails at the dispatch control above.
+Genuine failures stay red — every negative control above still exits 1.
+
+### 7.2 ADV-TT923-R4-2 — the release exemption could be spoofed
+
+R0 exempted any commit whose subject began `chore(release):`, whose subject matched
+`chore(main):`/`chore: release …`, **or** whose author name contained `release-please`. A hand-authored
+commit could therefore skip the trailer by choosing a subject or typing an author. The exemption is now
+the generated release *message* release-please produces in this repository:
+
+- subject exactly `chore(main): release X.Y.Z` or `chore(premain): release X.Y.Z-rc[.N]`;
+- and the rest of the message is the generated template — nothing, the subject repeated, or the generated
+  changelog whose `## [<version>]` heading names the version the subject names, with at least one `### `
+  section.
+
+An author that *looks* like the release automation is reported as a `NOTE` and confers nothing: a commit
+named `release-please[bot]` that is not a generated release commit still needs the trailer. A
+`chore(release):` subject is not exempt, and no hand-written `chore` is (the zero-chore rule for human and
+steward commits is unchanged).
+
+| control (no trailer) | R0 | R1 |
+| --- | --- | --- |
+| hand-authored `chore(release): …` | exempt (policy suite: `FAIL: a hand-authored chore(release) subject: the check passed`) | rejected |
+| author `release-please[bot]`, subject `chore: …` | exempt (`PASS … 1 release-process commit(s) exempt`) | rejected, and the author is reported |
+| `chore(main): release 9.9.9` whose changelog heading names `1.2.3` | exempt | rejected |
+| genuine `chore(premain): release 1.9.3-rc.1` (production shape, body = subject) | exempt | exempt |
+| genuine `chore(main): release 1.9.3` (production shape, no body) | exempt | exempt |
+| genuine `chore(main): release 1.9.3` with a generated changelog body | exempt | exempt |
+
+The genuine shapes are also checked against this repository's own release commits (`2c49d82b`
+`chore(main): release 7.0.2` and `233b1ce4` `chore(premain): release 7.0.2-rc`): both remain exempt.
+
+Residual: any local signal can be typed by hand, so a commit that reproduces the generated subject *and*
+template is indistinguishable from a generated one by message alone. That is why the criterion is the
+generated message and the author is only reported — the exemption no longer widens with an author name.
+
+### 7.3 ADV-TT923-R4-3 — a marker-free DynamoDB module was invisible
+
+R0's lane guard looked for three strings (`DYNAMODB_ENDPOINT`, `AWS_ENDPOINT_URL`, `dynamodbprobe`). A
+module whose tests build the AWS SDK client themselves and hardcode the endpoint matched nothing. The
+guard now decides reachability by construction as well as by name: the AWS SDK DynamoDB client (Go v2,
+`@aws-sdk/client-dynamodb`, boto3 `client("dynamodb")`), a TableTheory handle or `session.Config`, a
+`CreateTable`/`EnsureTable`/`DeleteTable` call, and a DynamoDB Local endpoint written out as a literal.
+Handle-shaped signals yield to `pkg/testing/fakedb`, so an in-memory example still needs no lane.
+
+| fixture | R0 | R1 |
+| --- | --- | --- |
+| `marker-free` (client built by hand, endpoint hardcoded, no lane, no exemption) | invisible: the guard instead rejected the *lane* it could see (`FAIL: … the rejection did not name 'no integration lane runs'`) | rejected: "{module} has DynamoDB-backed tests (tests/live_test.go.fixture) that no integration lane runs" |
+| `fake-client` (TableTheory handle + `CreateTable` bound to `pkg/testing/fakedb`) | not applicable (no handle signal existed) | accepted — no lane needed |
+| real tree | PASS (1 lane, 0 exemptions, 5 modules) | PASS (1 lane, 0 exemptions, 5 modules) |
+
+Existing exemptions keep their written reason and are still checked for a missing module; nothing here
+contacts a cloud endpoint.
+
+### 7.4 S923-R0-1 / THE-3859 — a bare `go test ./...` could cross-delete
+
+**Reproduced under controlled repetition.** In `examples/multi-tenant`, five consecutive bare
+`go test ./...` runs (no `-p 1`) against the real DynamoDB Local:
+
+```
+run 1 exit 1   run 2 exit 1   run 3 exit 1   run 4 exit 1   run 5 exit 1
+--- FAIL: TestReproADV_M3TT_R3_MeterFailureIsReportedThroughTheLocalEntrypoint
+  Messages: a failed usage write must not fail the request the caller made:
+  operation error DynamoDB: GetItem … ResourceNotFoundException:
+  Cannot do operations on a non-existent table
+```
+
+One package deleted the tables it had created while another package — which had adopted them — was still
+using them.
+
+**Repair: each package owns its table identity.** `internal/tablenames` holds a process-scoped namespace;
+`internal/testdb.Scope("…")` declares it from `TestMain` before anything provisions a table, and every
+model's new `TableName()` prefixes the example's deployed name with it. `Provision` now refuses to run
+without a declared namespace, and `DropOwned` refuses a recorded table whose namespace is not this
+process's, so a cleanup cannot delete a table this process cannot account for. The example's local server
+and Lambda entrypoint declare no namespace, so deployed table names are unchanged — pinned by
+`models/table_names_test.go` against the eleven names the framework derived before the methods existed.
+`internal/testdb/testdb_test.go` additionally scans the module and fails when a provisioning package
+declares no namespace, declares it outside `TestMain`, or shares another package's namespace.
+
+After the repair, the same five bare runs all exit 0 with no `ResourceNotFoundException`, and the standard
+`-p 1` lane is unchanged and still passes. Ownership semantics are untouched: a package still deletes only
+the tables *it created*, and every R0 foreign/concurrent/adoption control still passes.
+
+### 7.5 Validation for R1
+
+- `make rubric`: PASS (pass=36, fail=0, blocked=0) on this tree, including both policy suites and the doc/API-reference integrity checks.
+
+- `make fmt`: clean (no reformatting).
+- `make lint`: 0 issues. `go vet ./...` and `go build ./...` in the example module: clean.
+- `go test -count=1 -run TestHarnessOwnership ./tests/integration/ -v`: all six R0 controls pass.
+- `make integration`: root Go integration suite plus the example lane, PASS
+  (`example-integration: PASS (1 module(s) built, vetted and tested)`).
+- Bare and standard multi-tenant execution: five bare runs PASS; the standard `-p 1` module suite PASS
+  with no leftover tables.
+- `bash scripts/test-factory-provenance-policy.sh`: 21 controls PASS, including the eight `--event`
+  controls and the four exemption-spoof/generated-shape controls.
+- `bash scripts/test-example-integration-lane-policy.sh`: PASS, including the `marker-free` rejection and
+  the `fake-client` acceptance.
+- Evidence records: recollected for every gate this branch staled, at checkout-identical modes; see the
+  pull request for the final digests and the exact-head CI result.
+- No foreign table was deleted by any test, control or lane: the foreign-table ownership control asserts
+  the refusal and the survival of the table and its rows.
+
+### 7.6 R1 findings and residual risks
+
+- **R1-F1 — the failed status protocol was invisible to the policy suite.** R0's suite exercised the
+  checker through `--pr-body` only, so the one path CI actually uses was never run. Two policy suites now
+  exercise their real entry points (the `--event` fixtures here), which is the durable lesson.
+- **R1-F2 — a release exemption based on a name is not an exemption.** Authors and subjects are claims a
+  commit makes about itself. The criterion is now the generated message, and an author is report-only.
+- **R1-F3 — package table identity is the only reliable cross-process guard.** Ownership answers "did
+  this run create it?"; only a per-package name answers "could anyone else still be using it?". Both are
+  needed, and both are now enforced.
+- **Residual — interrupted runs leave their namespace behind.** A crashed run's tables are adopted and
+  never deleted by the next run of that package, exactly as R0 documented for interrupted runs. The
+  standard lanes still finish clean (verified: no `tests-`, `cmd-local-` or `cmd-lambda-` tables remain).
+- **Residual — evidence scope does not cover the lane scripts** (R4-F5). Each lane change in R1 was
+  followed by a re-collection of the affected records; the wide gate-scope change is still its own pass.
+- THE-3852 and THE-3853 remain separate follow-ups and were not folded into this work.
