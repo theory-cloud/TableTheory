@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
 
 from tabletheory_py import (
+    ConditionFailedError,
     ModelDefinition,
     Table,
+    ValidationError,
     WritePolicy,
     theorydb_field,
     transition_release_state,
@@ -214,6 +216,15 @@ def main() -> None:
     if stored_outbox.operation != "lambda_alias_update":
         raise AssertionError(f"outbox operation={stored_outbox.operation}; want lambda_alias_update")
 
+    # A stale optimistic-lock version must be rejected by the same transition path,
+    # proving the version condition is live. The retry carries a fresh event and
+    # outbox key on purpose: replaying the original rows reuses immutable keys whose
+    # own not-exists conditions already cancel the transaction, so "it raised" could
+    # pass with the version condition removed (scan row 41). With fresh keys the
+    # version condition is the only one that can fail, and the failure is attributed
+    # to a condition check rather than to any exception.
+    stale_event = replace(event, sk=f"EVENT#{observed_at}#{release_id}#stale")
+    stale_outbox = replace(outbox, sk=f"OUTBOX#lambda-alias#{release_id}#stale")
     stale_rejected = False
     try:
         transition_release_state(
@@ -227,14 +238,23 @@ def main() -> None:
                 "provenance": provenance,
                 "confidence": confidence,
             },
-            event_item=event,
-            outbox_item=outbox,
+            event_item=stale_event,
+            outbox_item=stale_outbox,
             outbox_table=outbox_table,
         )
-    except Exception:  # noqa: BLE001 - the point is that the stale transition fails
-        stale_rejected = True
+    except (ValidationError, ConditionFailedError) as err:
+        stale_rejected = "condition" in str(err).lower() or isinstance(err, ConditionFailedError)
     if not stale_rejected:
-        raise AssertionError("stale expectedVersion transition succeeded; want a condition failure")
+        raise AssertionError(
+            "stale expectedVersion transition succeeded or failed for another reason; "
+            "want a version-condition failure"
+        )
+    after_stale = actual_table.get(partition, "ACTUAL", consistent_read=True)
+    if int(after_stale.version) != int(actual.version):
+        raise AssertionError(
+            f"a rejected stale write changed the version to {after_stale.version}; "
+            f"want {actual.version}"
+        )
 
     print(
         f"release-state: actual={partition}/ACTUAL version={actual.version} "
