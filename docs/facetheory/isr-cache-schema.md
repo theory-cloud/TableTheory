@@ -243,3 +243,13 @@ FACE_THEORY_CACHE_LEASE = ModelDefinition.from_dataclass(
     table_name=os.environ["FACETHEORY_CACHE_TABLE_NAME"],
 )
 ```
+
+## Bounding creation across a fleet
+
+This page defines the per-entry metadata and lease rows. It does not, by itself,
+bound how many fresh entries may exist: a per-instance admission check lets every
+instance admit its own allowed number. The shared counter that makes the bound
+fleet-wide — one budget row per tenant + route pattern + policy version, admission
+only through a conditional transaction, typed capacity refusal, bounded reaping —
+is specified in [Fleet-wide ISR Creation Accounting](isr-creation-accounting.md).
+That model extends the rows below; it does not replace them.
