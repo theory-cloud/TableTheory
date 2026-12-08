@@ -2,6 +2,8 @@ package models
 
 import (
 	"time"
+
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/internal/tablenames"
 )
 
 // Organization represents a tenant in the multi-tenant system
@@ -345,3 +347,38 @@ const (
 	ResourceTypeCompute   = "compute"
 	ResourceTypeBandwidth = "bandwidth"
 )
+
+// Table names.
+//
+// Every model names its own table so the name can carry this process's table
+// namespace (internal/tablenames). A test package declares a namespace in its
+// TestMain, which is what keeps its tables distinct from another package's when a
+// bare `go test ./...` runs packages in parallel; a process that declares none -
+// the example's local server, its Lambda entrypoint, anything outside a test
+// binary - gets the name written here, unchanged.
+//
+// The names are the example's contract, not an implementation detail: they are the
+// names the framework derives from these types (the type name, pluralised). The
+// models test pins that equality so adding a method here can never quietly rename a
+// deployed table.
+func (Organization) TableName() string { return tablenames.Apply("Organizations") }
+
+func (User) TableName() string { return tablenames.Apply("Users") }
+
+func (Project) TableName() string { return tablenames.Apply("Projects") }
+
+func (Resource) TableName() string { return tablenames.Apply("Resources") }
+
+func (APIKey) TableName() string { return tablenames.Apply("APIKeies") }
+
+func (AuditLog) TableName() string { return tablenames.Apply("AuditLogs") }
+
+func (Invitation) TableName() string { return tablenames.Apply("Invitations") }
+
+func (UsageReport) TableName() string { return tablenames.Apply("UsageReports") }
+
+func (Session) TableName() string { return tablenames.Apply("Sessions") }
+
+func (Credential) TableName() string { return tablenames.Apply("Credentials") }
+
+func (RateLimitWindow) TableName() string { return tablenames.Apply("RateLimitWindows") }

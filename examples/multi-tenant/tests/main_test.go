@@ -15,6 +15,11 @@ import (
 // is. A cleanup failure fails the run, because leaving tables behind is part of
 // what this package promises not to do.
 func TestMain(m *testing.M) {
+	// This package's tables are its own: the namespace is declared before anything
+	// provisions a table, so a parallel `go test ./...` cannot have another package
+	// delete a table this one is using (S923-R0-1 / THE-3859).
+	testdb.Scope("tests")
+
 	code := m.Run()
 	if err := testdb.DropOwned(); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "owned table cleanup: %v\n", err)

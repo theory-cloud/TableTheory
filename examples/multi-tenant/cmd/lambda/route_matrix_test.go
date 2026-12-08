@@ -30,6 +30,11 @@ import (
 // DynamoDB endpoint the route matrix probes. The tests never use hosted AWS:
 // each fixture fails unless the endpoint is loopback and speaking DynamoDB.
 func TestMain(m *testing.M) {
+	// This package's tables are its own: the namespace is declared before anything
+	// provisions a table, so a parallel `go test ./...` cannot have another package
+	// delete a table this one is using (S923-R0-1 / THE-3859).
+	testdb.Scope("cmd-lambda")
+
 	if strings.TrimSpace(os.Getenv("DYNAMODB_ENDPOINT")) == "" {
 		endpoint := strings.TrimSpace(os.Getenv("AWS_ENDPOINT_URL"))
 		if endpoint == "" {

@@ -14,9 +14,10 @@
 #     (DYNAMODB_ENDPOINT, defaulting to the shared localhost:8000 convention).
 #     The suites themselves refuse a non-loopback endpoint, so this lane cannot
 #     reach hosted AWS.
-#   * Packages run one at a time (-p 1). The example's packages share table names
-#     and each package deletes the tables it created when it finishes, so two
-#     packages at once would have one delete a table the other is still using.
+#   * Packages run one at a time (-p 1), which is the cheapest scheduling against
+#     one shared local backend. Correctness no longer depends on it: each package
+#     declares its own table namespace in TestMain, so the packages create and
+#     delete different tables and even a bare `go test ./...` cannot cross-delete.
 #   * A package deletes only the tables it created (internal/testdb provisions
 #     them through the framework's create identity); a table that already existed
 #     is adopted and never deleted.

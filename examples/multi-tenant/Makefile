@@ -52,11 +52,10 @@ token:
 
 # Run tests.
 #
-# -p 1 runs one package at a time. The packages share the example's table names
-# and each package deletes the tables it created when it finishes (it never
-# deletes a table it merely adopted), so two packages at once would have one
-# delete a table the other is still using. The repository's example-integration
-# lane runs the same way.
+# Each package declares its own table namespace in TestMain, so the packages
+# create and delete different tables and a bare `go test ./...` is safe. -p 1 is
+# kept because it is the cheapest scheduling against one shared local backend, and
+# the repository's example-integration lane runs the same way.
 test:
 	AWS_ENDPOINT_URL=http://localhost:8000 \
 	AWS_REGION=us-east-1 \

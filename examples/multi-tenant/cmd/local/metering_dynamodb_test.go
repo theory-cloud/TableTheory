@@ -41,6 +41,11 @@ import (
 // supplies the placeholder AWS credentials the SDK requires. Every fixture
 // refuses a non-loopback endpoint, so these tests never reach hosted AWS.
 func TestMain(m *testing.M) {
+	// This package's tables are its own: the namespace is declared before anything
+	// provisions a table, so a parallel `go test ./...` cannot have another package
+	// delete a table this one is using (S923-R0-1 / THE-3859).
+	testdb.Scope("cmd-local")
+
 	if strings.TrimSpace(os.Getenv("DYNAMODB_ENDPOINT")) == "" {
 		endpoint := strings.TrimSpace(os.Getenv("AWS_ENDPOINT_URL"))
 		if endpoint == "" {
