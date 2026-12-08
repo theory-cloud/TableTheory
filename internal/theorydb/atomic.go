@@ -178,8 +178,8 @@ func (db *DB) resolveAtomicTarget(model any, attribute string) (atomicTarget, er
 	if err != nil {
 		return atomicTarget{}, err
 	}
-	if err := atomicWritePolicyError(metadata, attributeName); err != nil {
-		return atomicTarget{}, err
+	if policyErr := atomicWritePolicyError(metadata, attributeName); policyErr != nil {
+		return atomicTarget{}, policyErr
 	}
 
 	key, err := db.atomicPrimaryKey(model, metadata)
