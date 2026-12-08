@@ -74,6 +74,31 @@ if TYPE_CHECKING:
         parse_dms_document,
     )
     from .fakedb import StatefulDynamoDBClient
+    from .isr_creation import (
+        IsrCreationAcquireRequest,
+        IsrCreationAcquireResult,
+        IsrCreationBudget,
+        IsrCreationDecision,
+        IsrCreationEntry,
+        IsrCreationEntryView,
+        IsrCreationError,
+        IsrCreationReapResult,
+        IsrCreationScope,
+        IsrCreationSnapshot,
+        IsrCreationStore,
+        IsrCreationStoreConfig,
+        create_isr_creation_store,
+        isr_creation_error_code,
+    )
+    from .isr_creation import budget_key as isr_creation_budget_key
+    from .isr_creation import decide as decide_isr_creation
+    from .isr_creation import entry_key as isr_creation_entry_key
+    from .isr_creation import entry_view as isr_creation_entry_view
+    from .isr_creation import is_fresh as is_isr_entry_fresh
+    from .isr_creation import is_reapable as is_reapable_isr_entry
+    from .isr_creation import scope_canonical as isr_creation_scope_canonical
+    from .isr_creation import scope_digest as isr_creation_scope_digest
+    from .isr_creation import variant_digest as isr_creation_variant_digest
     from .lease import Lease, LeaseKey, LeaseManager
     from .multiaccount import AccountConfig, MultiAccountSessions
     from .optimizer import QueryOptimizer, QueryPlan, QueryShape, ScanShape
@@ -187,6 +212,33 @@ def verify_derived_key_fixtures(contract: dict[str, Any]) -> None:
     from .key_contract import verify_derived_key_fixtures as _verify_derived_key_fixtures
 
     _verify_derived_key_fixtures(contract)
+
+
+_ISR_CREATION_EXPORTS: dict[str, str] = {
+    "IsrCreationAcquireRequest": "IsrCreationAcquireRequest",
+    "IsrCreationAcquireResult": "IsrCreationAcquireResult",
+    "IsrCreationBudget": "IsrCreationBudget",
+    "IsrCreationDecision": "IsrCreationDecision",
+    "IsrCreationEntry": "IsrCreationEntry",
+    "IsrCreationEntryView": "IsrCreationEntryView",
+    "IsrCreationError": "IsrCreationError",
+    "IsrCreationReapResult": "IsrCreationReapResult",
+    "IsrCreationScope": "IsrCreationScope",
+    "IsrCreationSnapshot": "IsrCreationSnapshot",
+    "IsrCreationStore": "IsrCreationStore",
+    "IsrCreationStoreConfig": "IsrCreationStoreConfig",
+    "create_isr_creation_store": "create_isr_creation_store",
+    "decide_isr_creation": "decide",
+    "is_isr_entry_fresh": "is_fresh",
+    "is_reapable_isr_entry": "is_reapable",
+    "isr_creation_budget_key": "budget_key",
+    "isr_creation_entry_key": "entry_key",
+    "isr_creation_entry_view": "entry_view",
+    "isr_creation_error_code": "isr_creation_error_code",
+    "isr_creation_scope_canonical": "scope_canonical",
+    "isr_creation_scope_digest": "scope_digest",
+    "isr_creation_variant_digest": "variant_digest",
+}
 
 
 def __getattr__(name: str) -> Any:
@@ -325,6 +377,10 @@ def __getattr__(name: str) -> Any:
         from . import release_state
 
         return getattr(release_state, name)
+    if name in _ISR_CREATION_EXPORTS:
+        from . import isr_creation
+
+        return getattr(isr_creation, _ISR_CREATION_EXPORTS[name])
     raise AttributeError(name)
 
 
@@ -391,6 +447,29 @@ __all__ = [
     "Lease",
     "LeaseKey",
     "LeaseManager",
+    "IsrCreationAcquireRequest",
+    "IsrCreationAcquireResult",
+    "IsrCreationBudget",
+    "IsrCreationDecision",
+    "IsrCreationEntry",
+    "IsrCreationEntryView",
+    "IsrCreationError",
+    "IsrCreationReapResult",
+    "IsrCreationScope",
+    "IsrCreationSnapshot",
+    "IsrCreationStore",
+    "IsrCreationStoreConfig",
+    "create_isr_creation_store",
+    "decide_isr_creation",
+    "is_isr_entry_fresh",
+    "is_reapable_isr_entry",
+    "isr_creation_budget_key",
+    "isr_creation_entry_key",
+    "isr_creation_entry_view",
+    "isr_creation_error_code",
+    "isr_creation_scope_canonical",
+    "isr_creation_scope_digest",
+    "isr_creation_variant_digest",
     "load_key_contract_file",
     "MaxExpressionLength",
     "MaxFieldNameLength",

@@ -279,6 +279,168 @@ def transact_get_items(self, **kwargs: Any) -> dict[str, Any]
 def transact_write_items(self, **kwargs: Any) -> dict[str, Any]
 ```
 
+### `tabletheory_py.isr_creation`
+
+#### `create_isr_creation_store`
+
+```python
+def create_isr_creation_store(*, client: Any, table_name: str, scope: IsrCreationScope, capacity_limit: int, lease_duration_seconds: int=DEFAULT_LEASE_DURATION_SECONDS, ttl_grace_seconds: int=DEFAULT_TTL_GRACE_SECONDS, max_attempts: int=DEFAULT_MAX_ATTEMPTS, now: Callable[[], int] | None=None, token: Callable[[], str] | None=None) -> IsrCreationStore
+```
+
+#### `isr_creation_error_code`
+
+```python
+def isr_creation_error_code(err: BaseException) -> str
+```
+
+#### `IsrCreationAcquireRequest`
+
+```python
+class IsrCreationAcquireRequest
+owner_id: str
+now_unix: int
+lease_duration_seconds: int
+capacity_limit: int
+```
+
+#### `IsrCreationAcquireResult`
+
+```python
+class IsrCreationAcquireResult
+admitted: bool
+kind: str
+lease_token: str
+lease_expires_at: int
+active_entries: int
+```
+
+#### `IsrCreationBudget`
+
+```python
+class IsrCreationBudget
+pk: str
+sk: str
+schema_version: str
+capacity_limit: int
+active_entries: int
+created_at: str | None
+updated_at: str | None
+```
+
+#### `IsrCreationDecision`
+
+```python
+class IsrCreationDecision
+kind: str
+code: str
+token_source: str
+existing_token: str
+fresh: IsrCreationEntryView | None
+create_budget: bool
+```
+
+#### `IsrCreationEntry`
+
+```python
+class IsrCreationEntry
+pk: str
+sk: str
+schema_version: str
+creation_state: str
+owner_id: str
+lease_token: str
+lease_expires_at: int
+fresh_until: int
+generated_at: int
+revalidate_seconds: int
+html_pointer: str
+content_type: str
+status_code: int
+etag: str
+ttl: int | None
+created_at: str | None
+updated_at: str | None
+```
+
+#### `IsrCreationEntryView`
+
+```python
+class IsrCreationEntryView
+schema_version: str
+creation_state: str
+owner_id: str
+lease_token: str
+lease_expires_at: int
+generated_at: int
+revalidate_seconds: int
+fresh_until: int
+html_pointer: str
+content_type: str
+status_code: int
+etag: str
+```
+
+#### `IsrCreationError`
+
+```python
+class IsrCreationError(Exception)
+```
+
+#### `IsrCreationReapResult`
+
+```python
+class IsrCreationReapResult
+reaped: int
+skipped: int
+```
+
+#### `IsrCreationScope`
+
+```python
+class IsrCreationScope
+tenant: str
+route: str
+policy: str
+```
+
+#### `IsrCreationSnapshot`
+
+```python
+class IsrCreationSnapshot
+budget: IsrCreationBudget | None
+entry: IsrCreationEntry | None
+```
+
+#### `IsrCreationStore`
+
+```python
+class IsrCreationStore
+def scope(self) -> IsrCreationScope
+def capacity_limit(self) -> int
+def acquire(self, cache_key: str, owner_id: str, *, now_unix: int | None=None, lease_duration_seconds: int | None=None) -> IsrCreationAcquireResult
+def commit(self, cache_key: str, *, owner_id: str, lease_token: str, html_pointer: str, generated_at_unix: int, revalidate_seconds: int, content_type: str | None=None, status_code: int | None=None, etag: str | None=None, now_unix: int | None=None) -> None
+def release(self, cache_key: str, *, owner_id: str, lease_token: str) -> None
+def invalidate(self, cache_key: str) -> None
+def get(self, cache_key: str, *, now_unix: int | None=None) -> tuple[IsrCreationEntryView | None, bool]
+def budget(self) -> IsrCreationBudget | None
+def ensure_scope(self) -> None
+def reap_expired(self, *, now_unix: int | None=None, limit: int | None=None) -> IsrCreationReapResult
+```
+
+#### `IsrCreationStoreConfig`
+
+```python
+class IsrCreationStoreConfig
+table_name: str
+scope: IsrCreationScope
+capacity_limit: int
+lease_duration_seconds: int
+ttl_grace_seconds: int
+max_attempts: int
+now: Callable[[], int] | None
+token: Callable[[], str] | None
+```
+
 ### `tabletheory_py.lease`
 
 #### `Lease`
@@ -905,4 +1067,4 @@ def validate_value(value: Any) -> None
 
 These names are exported constants, aliases, or lazy imports that do not have a direct function/class signature:
 
-`AdvanceResult`, `AtomicPrimitives`, `DEFAULT_LAMBDA_TIMEOUT_BUFFER_SECONDS`, `MaxExpressionLength`, `MaxFieldNameLength`, `MaxNestedDepth`, `MaxOperatorLength`, `MaxValueStringLength`, `TransactWriteAction`, `evaluate_derived_key`, `evaluate_derived_key_definition`, `load_key_contract_file`, `parse_derived_key_contract`, `verify_derived_key_fixtures`
+`AdvanceResult`, `AtomicPrimitives`, `DEFAULT_LAMBDA_TIMEOUT_BUFFER_SECONDS`, `MaxExpressionLength`, `MaxFieldNameLength`, `MaxNestedDepth`, `MaxOperatorLength`, `MaxValueStringLength`, `TransactWriteAction`, `decide_isr_creation`, `evaluate_derived_key`, `evaluate_derived_key_definition`, `is_isr_entry_fresh`, `is_reapable_isr_entry`, `isr_creation_budget_key`, `isr_creation_entry_key`, `isr_creation_entry_view`, `isr_creation_scope_canonical`, `isr_creation_scope_digest`, `isr_creation_variant_digest`, `load_key_contract_file`, `parse_derived_key_contract`, `verify_derived_key_fixtures`
