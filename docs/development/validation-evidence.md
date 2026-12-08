@@ -177,11 +177,13 @@ scripts/evidence/collect.sh --all
 # Produce one gate, on the approved production host.
 scripts/evidence/collect.sh --gate unit
 
-# Produce a floor record inside its digest-pinned Linux producer.
-scripts/evidence/floor-run.sh --profile floor-py3.12 --gate py --clean-host-state
-scripts/evidence/floor-run.sh --profile floor-py3.15 --gate py --clean-host-state
-scripts/evidence/floor-run.sh --profile floor-node22 --gate ts --clean-host-state
-scripts/evidence/floor-run.sh --profile floor-node26 --gate ts --clean-host-state
+# Produce a floor record inside its digest-pinned Linux producer. Clean host
+# state is the default; --keep-host-state is the single explicit exception and
+# is printed in the run, so a record never claims a reuse it did not declare.
+scripts/evidence/floor-run.sh --profile floor-py3.12 --gate py
+scripts/evidence/floor-run.sh --profile floor-py3.15 --gate py
+scripts/evidence/floor-run.sh --profile floor-node22 --gate ts
+scripts/evidence/floor-run.sh --profile floor-node26 --gate ts
 scripts/evidence/floor-run.sh --profile linux-arm64 --gate go-integration \
   --dynamodb-endpoint http://host.docker.internal:<port>
 
