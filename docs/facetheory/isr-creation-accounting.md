@@ -136,6 +136,47 @@ environment variable: every instance in a fleet must enforce the same cap and th
 same migration semantics, and a per-instance knob would reintroduce exactly the
 per-instance bound this model replaces.
 
+### Read discipline
+
+Every read the store issues is **strongly consistent** (`ConsistentRead: true`),
+on both the entry row and the budget row, and on the reap query. This is part of
+the contract, not an optimization:
+
+- The conditional write is the authority for what is *written*; the read is the
+  authority for what is *decided*. The decision is re-classified from whatever the
+  read returned, so an eventually consistent read can classify an absent budget
+  that another instance has just created, or miss the lease this attempt already
+  lost, and the conditional write then has to absorb a wrong decision.
+- DynamoDB's default for `GetItem` is eventually consistent, so a store that
+  leaves the flag unset is not "slightly stale" — it is deciding against a
+  different snapshot than the one it writes under.
+
+DynamoDB Local does **not** emulate replication lag, so the local contention
+evidence cannot show a stale read. That is exactly why the discipline is asserted
+as a *request property* in every runtime: the Go, TypeScript and Python suites
+each record the reads their store compiles and fail if `ConsistentRead` is unset
+or false, and `contract-tests/isr-creation/accounting.yml` pins the same three
+rows for all three runtimes.
+
+### Retry classification
+
+An attempt is *lost* when the conditional check did not hold
+(`ErrConditionFailed` in Go, `ErrConditionFailed` in TypeScript,
+`ConditionFailedError` in Python) or when DynamoDB canceled the transaction for a
+transaction conflict (`ErrTransactionConflict` / `TransactionConflictError`). Both
+mean the same thing to accounting — another writer moved the entry or the budget
+between the read and the write — so both re-read and re-classify, and exhausting
+`MaxAttempts` reports `isr_creation_contended`.
+
+Nothing else is contention. A throttled transaction, a generic transaction
+failure, a validation failure and a transport error all propagate as themselves:
+reporting them as `isr_creation_contended` would hide a service problem behind a
+capacity story the caller treats as an ordinary refusal. The classification is
+exported (`isrcreation.LostAttempt`, `isLostAttempt`,
+`is_lost_attempt`) so a consumer can assert it, and the fixture's
+`conflict_classification` row pins the retry set and the propagate set for all
+three runtimes.
+
 ## Refusal vocabulary
 
 Consumers branch on identity, never on message text. Go:
@@ -262,21 +303,32 @@ Two rules for that integration:
 
 - **Shared contract fixture** —
   `contract-tests/isr-creation/accounting.yml` pins key vectors, the refusal
-  vocabulary, 11 admission decisions and 7 reaping decisions. Go, TypeScript and
-  Python each assert every case in their own suite, and
+  vocabulary, 11 admission decisions, 7 reaping decisions, the 3 read-consistency
+  rows (every store read is strongly consistent) and the conflict classification
+  (which failures are retried and which propagate). Go, TypeScript and Python
+  each assert every case in their own suite, and
   `scripts/verify-cross-runtime-contracts.sh` runs all three columns without
-  Docker.
+  Docker. `scripts/verify-cross-runtime-fixtures.py` fails if a row is dropped or
+  a runtime stops reading its column.
 - **DMS** — `contract-tests/dms/v0.2/models/isr-creation.yml` is validated by
   `tabletheory validate` and pinned against the Go runtime's registered metadata
   by `pkg/isrcreation/dms_test.go`.
 - **Named repro controls** — `repro_TT_ISR_CREATION/*`: per-instance cap bypass,
   cross-instance contention (12 contenders, cap 4, exactly 4 admitted), duplicate
   acquire, duplicate commit/release, owner mismatch, expiry, missing-fresh-entry
-  refusal, migration/legacy rows, and allowed-creation/fresh-shared-hit success
-  paths. They exist in Go, TypeScript and Python, and again in the DynamoDB Local
-  integration suites (`tests/integration/isr_creation_accounting_test.go`,
+  refusal, migration/legacy rows, strongly-consistent reads (compiled request and
+  real DynamoDB Local request), conflict exhaustion into
+  `isr_creation_contended`, a non-conflict cancellation propagating as itself, a
+  typed refusal needing no transaction, and sequential test isolation. They exist
+  in Go, TypeScript and Python, and again in the DynamoDB Local integration
+  suites (`tests/integration/isr_creation_accounting_test.go`,
   `ts/test/integration/isr-creation.test.ts`,
   `py/tests/integration/test_isr_creation.py`) with independent client handles.
+- **Integration isolation** — each ISR integration test owns its own table
+  (`isr_creation_accounting_it_<test>`), created by the test and dropped by it, so
+  a sequential test can neither read nor delete another test's accounting state.
+  The shared harness adopts an already-correct table instead of deleting and
+  recreating it, and refuses to drop a table the context does not own.
 - **What this does not prove** — no fleet-wide or cross-region proof, no
   production contention data. The contention evidence is two or more independent
   clients against DynamoDB Local, which is what a lab-bound candidate can claim.
