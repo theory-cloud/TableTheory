@@ -86,5 +86,11 @@ bash ./scripts/test-dependabot-coverage-policy.sh
 # GitHub.
 bash ./scripts/test-release-strict-watch-policy.sh
 
+# Floor evidence host state: a Linux floor record must be produced from clean host
+# state, so the architecture-bound trees are removed by default and
+# --keep-host-state is the single, reported exception. The fixture stubs `docker`
+# (no container runs) and asserts both outcomes.
+bash ./scripts/test-floor-clean-state-policy.sh
+
 # Preserve legacy success line for scripts that grep for it.
 echo "rubric: PASS"

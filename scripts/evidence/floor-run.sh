@@ -35,9 +35,12 @@
 #                             loopback-only local backend stays loopback-only and
 #                             is still reachable (no port is published)
 #   --dynamodb-endpoint URL   exported to the suite as DYNAMODB_ENDPOINT
-#   --clean-host-state        remove host-built dependency trees and outputs
-#                             first, so a foreign-architecture tree is never
-#                             reused inside the container
+#   --keep-host-state         keep host-built dependency trees and outputs. This
+#                             is the exception, not the default: a floor record is
+#                             produced from clean host state, because a reused
+#                             Darwin tree can answer a Linux gate with the wrong
+#                             platform's build and the record would then claim a
+#                             proof the host did not produce
 #   -- <args...>              any remaining collector arguments
 set -euo pipefail
 
@@ -46,7 +49,11 @@ cd "${repo_root}"
 
 profile=""
 dynamodb_endpoint=""
-clean_host_state="false"
+# Clean host state is the default: architecture-bound dependency trees and build
+# outputs from the default host must never answer a floor gate, and a record whose
+# inputs were reused from another platform is not the floor proof it claims to be.
+# --keep-host-state is the explicit, single opt-out and is reported in the run.
+clean_host_state="true"
 host_network="false"
 collector_args=()
 
@@ -72,8 +79,8 @@ while [[ $# -gt 0 ]]; do
       dynamodb_endpoint="${2:-}"
       shift 2
       ;;
-    --clean-host-state)
-      clean_host_state="true"
+    --keep-host-state)
+      clean_host_state="false"
       shift
       ;;
     --host-network)
@@ -230,7 +237,11 @@ for collector_argument in "${collector_args[@]+"${collector_args[@]}"}"; do
   collector+=" $(printf '%q' "${collector_argument}")"
 done
 
-echo "floor-run: profile=${profile} image=${image} platform=linux/arm64" >&2
+if [[ "${clean_host_state}" == "true" ]]; then
+  echo "floor-run: profile=${profile} image=${image} platform=linux/arm64 host-state=clean" >&2
+else
+  echo "floor-run: profile=${profile} image=${image} platform=linux/arm64 host-state=kept (exception: reused trees are not a clean floor proof)" >&2
+fi
 post_cleanup() {
   if [[ "${clean_host_state}" == "true" ]]; then
     # Do not leave a foreign-architecture dependency tree behind: the next run
