@@ -92,5 +92,11 @@ bash ./scripts/test-release-strict-watch-policy.sh
 # (no container runs) and asserts both outcomes.
 bash ./scripts/test-floor-clean-state-policy.sh
 
+# Operator-surface injection: DYNAMODB_ENDPOINT is interpolated into recipes, so a
+# value carrying a shell metacharacter must be refused before a recipe runs. The
+# check is make-only (no candidate value reaches shell text) and the test proves the
+# refusal for `;`, `&&`, `|`, backticks and quotes, plus a valid endpoint expanding.
+bash ./scripts/test-makefile-endpoint-injection-policy.sh
+
 # Preserve legacy success line for scripts that grep for it.
 echo "rubric: PASS"
