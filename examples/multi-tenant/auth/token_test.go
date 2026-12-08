@@ -21,9 +21,41 @@ func testClaims() Claims {
 	return Claims{
 		Subject:   "user#user123",
 		OrgID:     "org#orgabc",
+		Issuer:    Issuer,
+		Audience:  Audience,
+		JTI:       "session-identifier",
 		IssuedAt:  now.Unix(),
 		ExpiresAt: now.Add(time.Hour).Unix(),
 	}
+}
+
+// hostilePayload is a complete, otherwise valid payload with one field
+// overridden or removed, so a hostile case can carry a signature the service
+// really did produce over a claim set it must refuse.
+func hostilePayload(overrides map[string]any) map[string]any {
+	payload := map[string]any{
+		"sub": "user#user123",
+		"org": "org#orgabc",
+		"iss": Issuer,
+		"aud": Audience,
+		"jti": "session-identifier",
+		"exp": futureExp(),
+	}
+	for key, value := range overrides {
+		if value == nil {
+			delete(payload, key)
+			continue
+		}
+		payload[key] = value
+	}
+	return payload
+}
+
+// signedHostile signs a hostile payload correctly, so the only reason to refuse
+// it is the claim itself.
+func signedHostile(t *testing.T, overrides map[string]any) string {
+	t.Helper()
+	return rawToken(t, map[string]any{"alg": "HS256", "typ": "JWT"}, hostilePayload(overrides), testSecret)
 }
 
 func TestSignAndVerifyRoundTrip(t *testing.T) {
@@ -44,6 +76,56 @@ func TestSignRejectsEmptySecret(t *testing.T) {
 	_, err := Sign("", testClaims())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidToken)
+}
+
+// TestSignRefusesIncompleteClaims keeps the minting side as strict as the
+// verifying side: a token without a session identifier, issuer, audience, or
+// expiry could never be accepted, so it is never produced.
+func TestSignRefusesIncompleteClaims(t *testing.T) {
+	incomplete := map[string]func(Claims) Claims{
+		"missing subject":  func(c Claims) Claims { c.Subject = ""; return c },
+		"missing tenant":   func(c Claims) Claims { c.OrgID = ""; return c },
+		"missing session":  func(c Claims) Claims { c.JTI = ""; return c },
+		"missing issuer":   func(c Claims) Claims { c.Issuer = ""; return c },
+		"missing audience": func(c Claims) Claims { c.Audience = ""; return c },
+		"missing expiry":   func(c Claims) Claims { c.ExpiresAt = 0; return c },
+		"foreign issuer":   func(c Claims) Claims { c.Issuer = "elsewhere"; return c },
+	}
+	for name, mutate := range incomplete {
+		t.Run(name, func(t *testing.T) {
+			_, err := Sign(testSecret, mutate(testClaims()))
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrInvalidToken)
+		})
+	}
+}
+
+// TestSecretHasNoDefault proves the signing secret is deployment configuration,
+// never a repository constant: an unset environment variable is an error.
+func TestSecretHasNoDefault(t *testing.T) {
+	t.Setenv(EnvSecret, "")
+	_, err := Secret()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidToken)
+
+	t.Setenv(EnvSecret, "deployment-secret")
+	secret, err := Secret()
+	require.NoError(t, err)
+	assert.Equal(t, "deployment-secret", secret)
+}
+
+// TestNewSessionIDIsUnique keeps the session identifier unguessable and distinct
+// across issues.
+func TestNewSessionIDIsUnique(t *testing.T) {
+	seen := make(map[string]struct{}, 64)
+	for i := 0; i < 64; i++ {
+		id, err := NewSessionID()
+		require.NoError(t, err)
+		require.Len(t, id, 64)
+		_, duplicate := seen[id]
+		require.False(t, duplicate, "session identifiers must not repeat")
+		seen[id] = struct{}{}
+	}
 }
 
 // rawToken builds a token by hand so the hostile cases can produce a header,
@@ -99,19 +181,31 @@ func TestVerifyRejects(t *testing.T) {
 		},
 		{
 			name:  "expired",
-			token: mustSign(t, Claims{Subject: "user#user123", OrgID: "org#orgabc", ExpiresAt: time.Now().Add(-time.Minute).Unix()}),
+			token: signedHostile(t, map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}),
 		},
 		{
 			name:  "missing expiry",
-			token: mustSign(t, Claims{Subject: "user#user123", OrgID: "org#orgabc"}),
+			token: signedHostile(t, map[string]any{"exp": nil}),
 		},
 		{
 			name:  "empty subject",
-			token: mustSign(t, Claims{Subject: "", OrgID: "org#orgabc", ExpiresAt: futureExp()}),
+			token: signedHostile(t, map[string]any{"sub": ""}),
 		},
 		{
 			name:  "empty organization",
-			token: mustSign(t, Claims{Subject: "user#user123", OrgID: "", ExpiresAt: futureExp()}),
+			token: signedHostile(t, map[string]any{"org": ""}),
+		},
+		{
+			name:  "missing session identifier",
+			token: signedHostile(t, map[string]any{"jti": nil}),
+		},
+		{
+			name:  "foreign issuer",
+			token: signedHostile(t, map[string]any{"iss": "https://issuer.example.test"}),
+		},
+		{
+			name:  "foreign audience",
+			token: signedHostile(t, map[string]any{"aud": "another-api"}),
 		},
 		{
 			name:  "too few segments",

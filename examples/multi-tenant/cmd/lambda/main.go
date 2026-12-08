@@ -28,6 +28,7 @@ import (
 	"github.com/theory-cloud/tabletheory/v7"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/handlers"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
@@ -57,6 +58,18 @@ var apiKeyHandler = sync.OnceValues(func() (*handlers.APIKeyHandler, error) {
 	}
 	return handlers.NewAPIKeyHandler(database), nil
 })
+
+// resolveSession loads the session row a verified token names. It is a package
+// variable so this entrypoint's tests can supply an in-memory store; production
+// code always resolves against the invocation's cached database handle. The
+// variable is unexported, so it is not a seam an example consumer can reach.
+var resolveSession = func(claims auth.Claims) (*models.Session, bool) {
+	database, err := db()
+	if err != nil {
+		return nil, false
+	}
+	return handlers.ResolveSession(database, claims)
+}
 
 // region reads the deployed region, falling back to the standard AWS variable.
 func region() string {
@@ -121,7 +134,19 @@ func serveAPI(ctx context.Context, event events.APIGatewayProxyRequest) (events.
 	if err != nil {
 		return events.APIGatewayProxyResponse{}, fmt.Errorf("initialize TableTheory: %w", err)
 	}
+	return serveAPIWithStore(ctx, event, database, nil)
+}
 
+// serveAPIWithStore is the composition serveAPI serves, with the store and
+// metering's failure reporter chosen by the caller: nil logs, and this
+// entrypoint's tests pass a reporter so a failed usage write is observable
+// through the chain an invocation really runs.
+func serveAPIWithStore(
+	ctx context.Context,
+	event events.APIGatewayProxyRequest,
+	database core.ExtendedDB,
+	report handlers.MeterReporter,
+) (events.APIGatewayProxyResponse, error) {
 	request, err := httpRequest(ctx, event)
 	if err != nil {
 		return events.APIGatewayProxyResponse{
@@ -131,7 +156,17 @@ func serveAPI(ctx context.Context, event events.APIGatewayProxyRequest) (events.
 	}
 
 	recorder := &recorder{}
-	handlers.NewRouter(database).ServeHTTP(recorder, request)
+	router := handlers.NewRouter(database)
+	// The route table applies no middleware of its own: this entrypoint declares
+	// the chain in the order it must run. The authorizer already attached the
+	// caller's identity to the request above, so metering has an organization
+	// to bill, and the limiter then charges the request to the same principal.
+	router.Use(handlers.MeterMiddlewareWithReporter(database, report))
+	// The request limiter is part of the route table's contract, not an edge
+	// feature: authentication resolved the principal from the authorizer
+	// context, so the request is charged to that principal here.
+	router.Use(handlers.RateLimitMiddleware(database))
+	router.ServeHTTP(recorder, request)
 
 	return events.APIGatewayProxyResponse{
 		StatusCode: recorder.statusCode(),
@@ -259,19 +294,32 @@ func allowPolicy(principalID, methodARN string, context map[string]any) events.A
 	}
 }
 
-// authorizeJWT verifies the caller's signed HS256 JWT and returns the tenant
-// context the handlers read. The token must carry a non-empty user ("sub") and
-// organization ("org") and be unexpired; any failure is reported as a bare
-// "Unauthorized" so a caller learns nothing about why. The tenant IDs are
-// normalized to the "user#..." / "org#..." form the rest of the example uses.
+// authorizeJWT verifies the caller's signed HS256 JWT, resolves the session it
+// names, and returns the tenant context the handlers read. The token must carry
+// a non-empty user ("sub"), organization ("org"), session identifier ("jti"),
+// this service's issuer and audience, and an unexpired expiry; any failure is
+// reported as a bare "Unauthorized" so a caller learns nothing about why. The
+// tenant IDs are normalized to the "user#..." / "org#..." form the rest of the
+// example uses.
 func authorizeJWT(event events.APIGatewayCustomAuthorizerRequestTypeRequest) (events.APIGatewayCustomAuthorizerResponse, error) {
 	token := strings.TrimSpace(strings.TrimPrefix(header(event.Headers, "Authorization"), "Bearer "))
 	if token == "" {
 		return events.APIGatewayCustomAuthorizerResponse{}, errors.New("Unauthorized")
 	}
 
-	claims, err := auth.Verify(strings.TrimSpace(os.Getenv("JWT_SECRET")), token)
+	secret, err := auth.Secret()
 	if err != nil {
+		return events.APIGatewayCustomAuthorizerResponse{}, errors.New("Unauthorized")
+	}
+
+	claims, err := auth.Verify(secret, token)
+	if err != nil {
+		return events.APIGatewayCustomAuthorizerResponse{}, errors.New("Unauthorized")
+	}
+
+	// A verified signature is not identity: the token must name a live session
+	// this service issued for the same tenant and user.
+	if _, ok := resolveSession(claims); !ok {
 		return events.APIGatewayCustomAuthorizerResponse{}, errors.New("Unauthorized")
 	}
 

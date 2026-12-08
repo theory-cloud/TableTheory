@@ -101,13 +101,17 @@ def transition_release_state(
         raise ValidationError("transition set must not mutate version directly")
     updates[version_attr.python_name] = UpdateAdd(1)
 
-    condition_expression: str | None = None
-    condition_names: dict[str, str] | None = None
-    condition_values: dict[str, Any] | None = None
-    if expected_version is not None:
-        condition_expression = "#rs_version = :rs_expected_version"
-        condition_names = {"#rs_version": version_attr.attribute_name}
-        condition_values = {":rs_expected_version": expected_version}
+    # An optimistic transition must be locked to the version it read. Without an
+    # expected version the update would be unconditional, which is the bypass
+    # this helper refuses rather than performs.
+    if expected_version is None:
+        raise ValidationError(
+            "expected_version is required: an optimistic transition is locked to the version it read"
+        )
+
+    condition_expression = "#rs_version = :rs_expected_version"
+    condition_names = {"#rs_version": version_attr.attribute_name}
+    condition_values = {":rs_expected_version": expected_version}
 
     pk = _key_value(actual_table._model.pk, actual_key)
     sk = _key_value(actual_table._model.sk, actual_key) if actual_table._model.sk is not None else None

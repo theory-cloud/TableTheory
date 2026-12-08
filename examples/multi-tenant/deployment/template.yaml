@@ -189,6 +189,23 @@ Resources:
             RestApiId: !Ref ApiGateway
             Path: /organizations/{org_id}/users/{user_id}
             Method: DELETE
+        # The credential exchange that mints the only tokens this API accepts.
+        # It is public by design: the password is the credential, and the
+        # authorizer would otherwise require a token to obtain a token.
+        IssueSession:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ApiGateway
+            Path: /sessions
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        RevokeSession:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ApiGateway
+            Path: /sessions/current
+            Method: DELETE
 
   ProjectFunction:
     Type: AWS::Serverless::Function

@@ -43,6 +43,7 @@ type PlanLimits struct {
 	MaxUsers       int    `json:"max_users"`
 	MaxProjects    int    `json:"max_projects"`
 	MaxStorage     int64  `json:"max_storage"`      // bytes
+	MaxBandwidth   int64  `json:"max_bandwidth"`    // bytes per month
 	MaxAPIRequests int    `json:"max_api_requests"` // per month
 	MaxComputeTime int    `json:"max_compute_time"` // minutes per month
 	CustomDomain   bool   `json:"custom_domain"`
@@ -143,10 +144,16 @@ type ResourceQuota struct {
 
 // Resource represents a billable resource (API calls, storage, compute)
 type Resource struct {
-	ID           string            `theorydb:"pk" json:"id"`
-	OrgID        string            `theorydb:"" json:"org_id"`
-	ResourceID   string            `theorydb:"" json:"resource_id"`
-	ProjectID    string            `theorydb:"index:gsi-project-resources,pk" json:"project_id"`
+	ID         string `theorydb:"pk" json:"id"`
+	OrgID      string `theorydb:"" json:"org_id"`
+	ResourceID string `theorydb:"" json:"resource_id"`
+	// ProjectID and APIKeyID are sparse index keys: a usage row that names no
+	// project, or was made without a key, must leave the index rather than carry
+	// an empty key. `omitempty` is what produces that absence, and it has to be
+	// there — DynamoDB rejects an item whose secondary-index key value is an
+	// empty string, so a sparse key attribute that is not omitted fails the
+	// whole write.
+	ProjectID    string            `theorydb:"index:gsi-project-resources,pk,sparse,omitempty" json:"project_id,omitempty"`
 	Timestamp    time.Time         `theorydb:"index:gsi-project-resources,sk" json:"timestamp"`
 	Type         string            `json:"type"` // api_call, storage, compute, bandwidth
 	Name         string            `json:"name"`
@@ -156,7 +163,11 @@ type Resource struct {
 	UserID       string            `json:"user_id,omitempty"`
 	Metadata     map[string]string `theorydb:"json" json:"metadata,omitempty"`
 	BillingCycle string            `json:"billing_cycle"` // YYYY-MM
-	CreatedAt    time.Time         `theorydb:"created_at" json:"created_at"`
+	// APIKeyID is the flat, indexed attribution of a recorded call. A metered
+	// request is charged to the key that made it, so a per-key report is a query
+	// instead of a scan of nested metadata that never matched.
+	APIKeyID  string    `theorydb:"index:gsi-apikey-usage,pk,sparse,omitempty" json:"api_key_id,omitempty"`
+	CreatedAt time.Time `theorydb:"created_at" json:"created_at"`
 }
 
 // APIKey represents an API key for programmatic access
@@ -215,6 +226,49 @@ type Invitation struct {
 	Token     string    `json:"-"`
 	ExpiresAt int64     `theorydb:"ttl" json:"expires_at"`
 	CreatedAt time.Time `theorydb:"created_at" json:"created_at"`
+}
+
+// Session is a bearer-token session the server issued. A token's "jti" names
+// this row, and every entrypoint resolves it before trusting the token's
+// claims: a valid signature over a token that names no live session is refused,
+// which is what makes knowing the signing secret insufficient.
+type Session struct {
+	ID        string    `theorydb:"pk" json:"id"` // session#<jti>
+	OrgID     string    `theorydb:"" json:"org_id"`
+	UserID    string    `theorydb:"" json:"user_id"`
+	JTI       string    `json:"jti"`
+	Issuer    string    `json:"issuer"`
+	Audience  string    `json:"audience"`
+	IssuedAt  time.Time `json:"issued_at"`
+	ExpiresAt int64     `theorydb:"ttl" json:"expires_at"`
+	Revoked   bool      `json:"revoked"`
+	RevokedAt time.Time `json:"revoked_at,omitempty"`
+}
+
+// RateLimitWindow is one counting bucket for a principal. The bucket key is the
+// budget, the principal, and the window it started in, so a limit is enforced by
+// an atomic conditional increment rather than by counting rows after the fact.
+// The budget is part of the key because one principal can be subject to more
+// than one cap, and two caps that share a bucket each spend the other's budget.
+type RateLimitWindow struct {
+	ID        string `theorydb:"pk" json:"id"` // rl#<budget>#<principal>#<window start>
+	Principal string `json:"principal"`
+	Budget    string `json:"budget"` // request, plan
+	Count     int64  `json:"count"`
+	ExpiresAt int64  `theorydb:"ttl" json:"expires_at"`
+}
+
+// Credential is the stored password verifier for one user. It is a separate row
+// so a user document can be returned to its owner without ever carrying the
+// verifier, and so the verifier is written once, at signup or at invitation
+// acceptance, instead of being threaded through the user directory. The row is
+// never serialized by a handler.
+type Credential struct {
+	ID           string    `theorydb:"pk" json:"id"` // credential#<user row id>
+	OrgID        string    `theorydb:"" json:"org_id"`
+	UserID       string    `theorydb:"" json:"user_id"`
+	PasswordHash string    `theorydb:"" json:"password_hash"`
+	UpdatedAt    time.Time `theorydb:"updated_at" json:"updated_at"`
 }
 
 // UsageReport represents monthly usage for billing

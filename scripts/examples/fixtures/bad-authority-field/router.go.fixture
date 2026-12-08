@@ -1,0 +1,31 @@
+package fixture
+
+// The hostile fixture: the documented public signup honours a caller-supplied
+// plan instead of refusing it, so a stranger can grant themselves enterprise
+// limits.
+
+import (
+	"net/http"
+
+	"github.com/gorilla/mux"
+)
+
+type handler struct{}
+
+func (h *handler) CreateOrganization(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Slug string `json:"slug"`
+		Plan string `json:"plan"`
+	}
+	_ = r
+	_ = req
+}
+
+// NewRouter registers the public signup.
+func NewRouter() *mux.Router {
+	orgHandler := &handler{}
+	r := mux.NewRouter()
+	r.HandleFunc("/organizations", orgHandler.CreateOrganization).Methods("POST")
+	return r
+}

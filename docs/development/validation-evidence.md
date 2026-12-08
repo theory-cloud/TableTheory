@@ -205,16 +205,37 @@ failed, or produced for another profile — the script runs its real command.
 
 ## Accepted audit findings
 
-There are currently no accepted npm-audit findings in `examples/cdk-multilang`.
-The `aws-cdk-lib@2.278.0` bump retired the GHSA-g3hv-75wg-m249 pair (the bundled
-minimatch leaf and npm's derived `aws-cdk-lib` parent entry); the 2.278.0 release
-bundles `minimatch@11.0.9` and `brace-expansion@5.0.13`, so
-`gov-infra/planning/theorydb-visible-npm-audit-findings.json` is empty.
+`gov-infra/planning/theorydb-visible-npm-audit-findings.json` holds one accepted
+finding set. It is visible, expiring, and reviewed:
 
-The rubric gate no longer sets `NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS`, so no gate
-run silently accepts a visible finding. A future upstream-bundled regression must
-be handled by a reviewed visible entry (or an upgrade), never by a silent
-acceptance.
+- `GHSA-3924-r96c-gp9w` on the `minimatch@11.0.9` copy that `aws-cdk-lib@2.278.0`
+  bundles into `examples/cdk-multilang`, plus npm's derived `aws-cdk-lib` parent
+  entry for that same bundled copy. `aws-cdk-lib@2.278.0` is the newest published
+  release, npm's only other remedy is a downgrade to 2.277.0 (which fails the
+  `2.278.0` floor guard and re-opens `GHSA-g3hv-75wg-m249`), and an override
+  cannot reach a copy shipped inside the AWS tarball.
+- Expiry: **2026-12-14**. Removal: recheck the npm `latest` dist-tag for
+  `aws-cdk-lib` and remove both entries as soon as a release bundles
+  `minimatch >= 11.0.10`. `scripts/test-npm-audit-policy.sh` fails if the
+  bundled copy reaches `11.0.10` while the entries are still declared, so the
+  removal condition is enforced rather than advised.
+- Operator evidence: the Option A R2 decision recorded at
+  `factory-receipts/waves/2026-12-06-remediation-wave/m3-tt-operator-decision-r2.md`
+  (wave `wave_t2_fa_fw_20261206`, milestone M3-TT, THE-3762).
+
+Dev-tooling copies are fixed by upgrade, never by exception: `ts/package.json`
+overrides `minimatch` to exactly `11.0.10` and `cross-spawn` to `7.1.2`. The
+guard keeps those two contracts apart — an exact pin for the copies this repo
+resolves, a `>= 11.0.1` floor for the bundled and contract-test runner copies
+that AWS or a wider range controls.
+
+`scripts/sec-npm-audit.sh` enables `NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS` only for
+the reviewed-policy check, so a matching, non-expired entry keeps SEC-2 green
+while the finding stays printed in the evidence. Nothing is suppressed: the
+supply-chain allowlist stays empty, the checker fails closed for any finding
+without a matching entry, and it fails when an entry has expired. A future
+upstream-bundled regression must be handled by a reviewed visible entry (or an
+upgrade), never by a silent acceptance.
 
 ## Records-only commits
 

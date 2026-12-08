@@ -29,7 +29,7 @@ import hmac
 import json
 import os
 import re
-import shutil
+import secrets
 import signal
 import socket
 import subprocess
@@ -45,11 +45,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-import lambda_runtime
+LIB_DIR = Path(__file__).resolve().parents[1] / "lib"
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+import cleanup_safety  # noqa: E402
+import lambda_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS_DIR = Path(__file__).resolve().parent
 MANIFEST_PATH = HARNESS_DIR / "examples-local.json"
+# The one directory this harness is allowed to create and remove scratch in.
+# Every delete below is proved against it.
+SCRATCH_ROOT = ROOT / "tmp" / "examples-local"
 
 CLASSES = ("L1", "L2", "L3", "I")
 MILESTONES = ("T2", "T3", "T4a", "T4b")
@@ -65,6 +73,10 @@ STANDARD_ENDPOINT_ENV = {
 }
 DIGEST_PIN_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 PINNED_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Docker's own rule for a compose project name. The harness also uses the
+# project name as this run's scratch directory name, so the same rule is what
+# keeps a manifest value from carrying a path separator or a parent reference.
+COMPOSE_PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 # Lambda runtime images the harness starts. The manifest carries one entry per
 # runtime so the image reference is pinned in exactly one place.
 LAMBDA_RUNTIMES = ("go", "node", "python")
@@ -85,6 +97,14 @@ TEST_FILE_MARKERS = (".test.", ".spec.", "_test.")
 GENERATED_MARKER_RE = re.compile(r"Code generated .*\bDO NOT EDIT\b")
 GO_MAIN_RE = re.compile(r"^func main\(\)", re.MULTILINE)
 MULTI_TENANT = ROOT / "examples" / "multi-tenant"
+# The token's self-description, published by the example on purpose: a claim that
+# only says which service issued a token carries no authority.
+MULTI_TENANT_ISSUER = "tabletheory-multi-tenant"
+MULTI_TENANT_AUDIENCE = "tabletheory-multi-tenant-api"
+# Passwords the two multi-tenant rows register and then sign in with. They are
+# row fixtures, not secrets: each row creates a throwaway organization.
+HTTP_ROW_PASSWORD = "harness-owner-password"
+TOKEN_ROW_PASSWORD = "token-row-owner-password"
 BLOG = ROOT / "examples" / "blog"
 CDK_MULTILANG = ROOT / "examples" / "cdk-multilang"
 BLOG_JWT_SECRET = "tabletheory-local-blog-secret"
@@ -101,7 +121,13 @@ CDK_ARCHIVE_BUCKET = "multilang-archive-local"
 CDK_ARCHIVE_PREFIX = "evidence-snapshots"
 CDK_SMOKE_ARCHIVE_PREFIX = "evidence-smoke-snapshots"
 CDK_TTL_ATTRIBUTE = "expires_at"
-JWT_SECRET = "tabletheory-local-harness-secret"
+# The multi-tenant example signs its own bearer tokens, and its server refuses
+# to start without a signing secret. The harness therefore generates one per run
+# and never publishes it: a checked-in constant is exactly the value an attacker
+# reads to forge an identity, and the example's tests assert that even knowing it
+# is not enough.
+def new_jwt_secret() -> str:
+    return secrets.token_hex(32)
 DEFAULT_TIMEOUT = 900
 FAILURE_OUTPUT_LINES = 60
 
@@ -204,9 +230,21 @@ def project_name(profile_name: str, root: Path, run_id: str) -> str:
     Two harness instances in different checkouts, or two runs in the same
     checkout, get different project names and therefore different containers
     and networks. ``--run-id`` makes the value reproducible for debugging.
+
+    The result is also the name of this run's scratch directory, so it is
+    restricted to what Docker accepts for a compose project (a lowercase
+    letter or digit followed by lowercase letters, digits, dashes and
+    underscores). That refuses ``/``, ``.`` and ``..`` at the source instead of
+    letting a manifest value reach a path join that could leave the scratch
+    root.
     """
     material = f"{root.resolve()}|{run_id}".encode("utf-8")
-    return f"{profile_name}-{hashlib.sha256(material).hexdigest()[:10]}"
+    project = f"{profile_name}-{hashlib.sha256(material).hexdigest()[:10]}"
+    if not COMPOSE_PROJECT_RE.match(project):
+        raise HarnessFailure(
+            f"profile name {profile_name!r} does not form a valid compose project name ({project!r})"
+        )
+    return project
 
 
 def lambda_image(spec: dict) -> str:
@@ -251,6 +289,12 @@ class Harness:
     ports: dict
     timeout: int = DEFAULT_TIMEOUT
     runtime: object | None = None
+    # Generated once per run and never written to disk or printed.
+    jwt_secret: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.jwt_secret:
+            self.jwt_secret = new_jwt_secret()
 
     def run(
         self,
@@ -350,29 +394,39 @@ def _b64url_decode(segment: str) -> str:
     return base64.urlsafe_b64decode(padded).decode("utf-8")
 
 
-def mint_token(
-    harness: Harness, user: str, org: str, *, secret: str = JWT_SECRET
-) -> str:
-    result = harness.run(
-        [
-            "go",
-            "run",
-            "./cmd/token",
-            "-secret",
-            secret,
-            "-user",
-            user,
-            "-org",
-            org,
-            "-ttl",
-            "3600",
-        ],
-        cwd=MULTI_TENANT,
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def forge_token(claims: dict, secret: str) -> str:
+    """Mint an HS256 token offline, the way an attacker would.
+
+    The example no longer exposes any minting path, so a hostile row has to do
+    what an attacker does: know a secret and sign a claim set with it. The rows
+    below use this both for the wrong-secret case and for the far more important
+    case where the claim set is signed with the server's own secret but names no
+    session the server issued.
+    """
+    header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    payload = _b64url(json.dumps(claims, separators=(",", ":")).encode())
+    signing_input = f"{header}.{payload}".encode()
+    signature = hmac.new(secret.encode(), signing_input, hashlib.sha256).digest()
+    return f"{header}.{payload}.{_b64url(signature)}"
+
+
+def sign_in(base: str, slug: str, email: str, password: str) -> str:
+    """Exchange credentials for a server-issued session token."""
+    status, body = http_request(
+        "POST",
+        f"{base}/sessions",
+        payload={"org_slug": slug, "email": email, "password": password},
     )
-    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    if not lines:
-        raise HarnessFailure("cmd/token produced no token", _combined_output(result))
-    return lines[-1]
+    expect_status(status, 200, "POST /sessions", body)
+    issued = _json_body(body, "POST /sessions")
+    token = str(issued.get("token", ""))
+    if not token:
+        raise HarnessFailure("POST /sessions returned no token", body)
+    return token
 
 
 def http_request(
@@ -1472,33 +1526,101 @@ def run_go_library_demos(harness: Harness) -> str:
 
 
 def run_multi_tenant_token(harness: Harness) -> str:
-    token = mint_token(harness, "user#token-row", "org#token-row")
-    header, payload = decode_jwt(token)
-    if header.get("alg") != "HS256":
-        raise HarnessFailure(f"cmd/token: expected HS256, got {header.get('alg')!r}", token)
-    for claim, expected in (
-        ("sub", "user#token-row"),
-        ("org", "org#token-row"),
-    ):
-        if payload.get(claim) != expected:
-            raise HarnessFailure(f"cmd/token: claim {claim} is {payload.get(claim)!r}, want {expected!r}", token)
-    if not isinstance(payload.get("iat"), int) or not isinstance(payload.get("exp"), int):
-        raise HarnessFailure("cmd/token: iat/exp claims are not integers", token)
-    if payload["exp"] <= payload["iat"]:
-        raise HarnessFailure("cmd/token: exp must be after iat", token)
-
-    refusal = harness.run(["go", "run", "./cmd/token"], cwd=MULTI_TENANT, check=False)
-    if refusal.returncode == 0:
-        raise HarnessFailure(
-            "cmd/token: incomplete arguments exited 0; the CLI must refuse them",
-            _combined_output(refusal),
+    base, process, log = _start_multi_tenant_server(harness)
+    try:
+        _wait_for_health(harness, process, base)
+        slug = f"token-{uuid.uuid4().hex[:12]}"
+        status, body = http_request(
+            "POST",
+            f"{base}/organizations",
+            payload={
+                "name": "Token Corp",
+                "slug": slug,
+                "owner_email": "owner@token.example.test",
+                "owner_password": TOKEN_ROW_PASSWORD,
+            },
         )
-    expect_output(
-        _combined_output(refusal),
-        ["usage: token -secret <secret> -user <user> -org <org>"],
-        "cmd/token refusal",
-    )
-    return "JWT claims + argument refusal"
+        expect_status(status, 200, "POST /organizations before the token CLI", body)
+
+        result = harness.run(
+            [
+                "go",
+                "run",
+                "./cmd/token",
+                "-base-url",
+                base,
+                "-org",
+                slug,
+                "-email",
+                "owner@token.example.test",
+                "-password",
+                TOKEN_ROW_PASSWORD,
+            ],
+            cwd=MULTI_TENANT,
+        )
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        if not lines:
+            raise HarnessFailure("cmd/token produced no token", _combined_output(result))
+        token = lines[-1]
+        if not token.startswith("eyJ"):
+            raise HarnessFailure(f"cmd/token printed something that is not a JWT: {token[:16]!r}", token)
+
+        header, payload = decode_jwt(token)
+        if header.get("alg") != "HS256":
+            raise HarnessFailure(f"cmd/token: expected HS256, got {header.get('alg')!r}", token)
+        if payload.get("iss") != MULTI_TENANT_ISSUER or payload.get("aud") != MULTI_TENANT_AUDIENCE:
+            raise HarnessFailure(
+                "cmd/token: the issued token must name this service's issuer and audience", token
+            )
+        if not payload.get("jti"):
+            raise HarnessFailure("cmd/token: the issued token must name its session", token)
+        for claim in ("sub", "org"):
+            if not payload.get(claim):
+                raise HarnessFailure(f"cmd/token: claim {claim} is missing", token)
+        if not isinstance(payload.get("iat"), int) or not isinstance(payload.get("exp"), int):
+            raise HarnessFailure("cmd/token: iat/exp claims are not integers", token)
+        if payload["exp"] <= payload["iat"]:
+            raise HarnessFailure("cmd/token: exp must be after iat", token)
+
+        # The CLI cannot mint: it has no secret, and the client refuses to run
+        # with incomplete arguments.
+        refusal = harness.run(["go", "run", "./cmd/token"], cwd=MULTI_TENANT, check=False)
+        if refusal.returncode == 0:
+            raise HarnessFailure(
+                "cmd/token: incomplete arguments exited 0; the CLI must refuse them",
+                _combined_output(refusal),
+            )
+        expect_output(
+            _combined_output(refusal),
+            ["usage: token -base-url <url> -org <slug> -email <email> -password <password>"],
+            "cmd/token refusal",
+        )
+
+        wrong_password = harness.run(
+            [
+                "go",
+                "run",
+                "./cmd/token",
+                "-base-url",
+                base,
+                "-org",
+                slug,
+                "-email",
+                "owner@token.example.test",
+                "-password",
+                "not-the-password",
+            ],
+            cwd=MULTI_TENANT,
+            check=False,
+        )
+        if wrong_password.returncode == 0:
+            raise HarnessFailure(
+                "cmd/token: a wrong password exited 0; the exchange must refuse it",
+                _combined_output(wrong_password),
+            )
+        return "server-issued token claims + client refusals"
+    finally:
+        _stop_multi_tenant_server(process, log)
 
 
 def _go_test_json(
@@ -1578,110 +1700,167 @@ def run_multi_tenant_module_tests(harness: Harness) -> str:
 
 
 def run_multi_tenant_http(harness: Harness) -> str:
+    base, process, log = _start_multi_tenant_server(harness)
+    try:
+        _wait_for_health(harness, process, base)
+        status, body = http_request("GET", f"{base}/health")
+        expect_status(status, 200, "GET /health", body)
+        if body.strip() != "OK":
+            raise HarnessFailure(f"GET /health returned {body!r}, expected 'OK'")
+
+        missing_org = urllib.parse.quote("org#missing", safe="")
+        status, body = http_request("GET", f"{base}/organizations/{missing_org}/users")
+        expect_status(status, 401, "unauthenticated request", body)
+
+        wrong_secret = forge_token(
+            {
+                "sub": "user#forged",
+                "org": "org#forged",
+                "iss": MULTI_TENANT_ISSUER,
+                "aud": MULTI_TENANT_AUDIENCE,
+                "jti": "forged-session",
+                "exp": int(time.time()) + 3600,
+            },
+            "not-the-server-secret",
+        )
+        status, body = http_request(
+            "GET", f"{base}/organizations/{missing_org}/users", token=wrong_secret
+        )
+        expect_status(status, 401, "request with a token signed by another secret", body)
+
+        slug = f"harness-{uuid.uuid4().hex[:12]}"
+        status, body = http_request(
+            "POST",
+            f"{base}/organizations",
+            payload={
+                "name": "Harness Corp",
+                "slug": slug,
+                "owner_email": "owner@harness.example.test",
+                "owner_password": HTTP_ROW_PASSWORD,
+            },
+        )
+        expect_status(status, 200, "POST /organizations", body)
+        org = _json_body(body, "POST /organizations")
+        org_id = str(org.get("id", ""))
+        owner_id = str(org.get("owner_id", ""))
+        if not org_id.startswith("org#") or not owner_id.startswith("user#"):
+            raise HarnessFailure("POST /organizations: response is missing id/owner_id", body)
+        if org.get("slug") != slug or org.get("status") != "active":
+            raise HarnessFailure("POST /organizations: response does not carry the created state", body)
+
+        # Even holding the server's own signing secret is not identity: a token
+        # that names no session the server created is refused.
+        own_secret_forgery = forge_token(
+            {
+                "sub": owner_id,
+                "org": org_id,
+                "iss": MULTI_TENANT_ISSUER,
+                "aud": MULTI_TENANT_AUDIENCE,
+                "jti": "session-the-server-never-issued",
+                "exp": int(time.time()) + 3600,
+            },
+            harness.jwt_secret,
+        )
+        quoted_org = urllib.parse.quote(org_id, safe="")
+        status, body = http_request(
+            "GET", f"{base}/organizations/{quoted_org}", token=own_secret_forgery
+        )
+        expect_status(status, 401, "forgery signed with the server's own secret", body)
+
+        owner_token = sign_in(base, slug, "owner@harness.example.test", HTTP_ROW_PASSWORD)
+
+        status, body = http_request("GET", f"{base}/organizations/{quoted_org}", token=owner_token)
+        expect_status(status, 200, "GET /organizations/{id} as its owner", body)
+        fetched = _json_body(body, "GET /organizations/{id}")
+        if fetched.get("id") != org_id or fetched.get("slug") != slug:
+            raise HarnessFailure("GET /organizations/{id}: stored organization does not match", body)
+
+        status, body = http_request(
+            "GET", f"{base}/organizations/{quoted_org}/users", token=owner_token
+        )
+        expect_status(status, 200, "GET /organizations/{id}/users as its owner", body)
+        users = _json_body(body, "GET /organizations/{id}/users")
+        if not isinstance(users, list) or not any(
+            user.get("user_id") == owner_id and user.get("role") == "owner" for user in users
+        ):
+            raise HarnessFailure("GET /organizations/{id}/users: owner is not listed", body)
+
+        other_org = urllib.parse.quote("org#other", safe="")
+        status, body = http_request(
+            "GET", f"{base}/organizations/{other_org}/users", token=owner_token
+        )
+        expect_status(status, 404, "cross-tenant read", body)
+
+        # A foreign tenant's organization must not appear in this caller's
+        # listing: the listing is scoped to the caller's own memberships.
+        status, body = http_request("GET", f"{base}/organizations", token=owner_token)
+        expect_status(status, 200, "GET /organizations", body)
+        listed = _json_body(body, "GET /organizations")
+        if not isinstance(listed, list) or not any(item.get("id") == org_id for item in listed):
+            raise HarnessFailure("GET /organizations: created organization is not listed", body)
+        if any(item.get("id") != org_id for item in listed):
+            raise HarnessFailure(
+                "GET /organizations: the listing must contain only the caller's organizations", body
+            )
+
+        # Revocation ends the session: the same token stops being identity.
+        status, body = http_request(
+            "DELETE", f"{base}/sessions/current", token=owner_token
+        )
+        expect_status(status, 204, "DELETE /sessions/current", body)
+        status, body = http_request("GET", f"{base}/organizations/{quoted_org}", token=owner_token)
+        expect_status(status, 401, "read with a revoked session", body)
+
+        # The credential still works: a fresh exchange issues a new session.
+        sign_in(base, slug, "owner@harness.example.test", HTTP_ROW_PASSWORD)
+        return "13 HTTP assertions"
+    finally:
+        _stop_multi_tenant_server(process, log)
+
+
+def _start_multi_tenant_server(harness: Harness):
+    """Start the multi-tenant local server for one row.
+
+    The server's signing secret is the run's generated value, so the harness
+    holds it only in memory and every row that starts a server shares it.
+    """
     port = int(harness.ports["http"])
     base = f"http://127.0.0.1:{port}"
     env = dict(harness.env)
     env.update(
         {
-            "JWT_SECRET": JWT_SECRET,
+            "JWT_SECRET": harness.jwt_secret,
             "MULTI_TENANT_LISTEN_ADDR": f"127.0.0.1:{port}",
         }
     )
     log = tempfile.NamedTemporaryFile(prefix="tabletheory-multi-tenant-", suffix=".log", delete=False)
+    process = subprocess.Popen(
+        ["go", "run", "./cmd/local"],
+        cwd=str(MULTI_TENANT),
+        env=env,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    return base, process, log
+
+
+def _stop_multi_tenant_server(process: subprocess.Popen, log) -> None:
+    """Stop one row's server and assert the startup banner it must have logged."""
+    _stop_process(process)
+    log.flush()
+    log.close()
+    with open(log.name, encoding="utf-8", errors="replace") as handle:
+        server_log = handle.read()
     try:
-        process = subprocess.Popen(
-            ["go", "run", "./cmd/local"],
-            cwd=str(MULTI_TENANT),
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        try:
-            _wait_for_health(harness, process, base)
-            status, body = http_request("GET", f"{base}/health")
-            expect_status(status, 200, "GET /health", body)
-            if body.strip() != "OK":
-                raise HarnessFailure(f"GET /health returned {body!r}, expected 'OK'")
-
-            missing_org = urllib.parse.quote("org#missing", safe="")
-            status, body = http_request("GET", f"{base}/organizations/{missing_org}/users")
-            expect_status(status, 401, "unauthenticated request", body)
-
-            forged = mint_token(harness, "user#forged", "org#forged", secret="not-the-server-secret")
-            status, body = http_request(
-                "GET", f"{base}/organizations/{missing_org}/users", token=forged
-            )
-            expect_status(status, 401, "request with a token signed by another secret", body)
-
-            signup = mint_token(harness, "user#signup", "org#signup")
-            slug = f"harness-{uuid.uuid4().hex[:12]}"
-            status, body = http_request(
-                "POST",
-                f"{base}/organizations",
-                token=signup,
-                payload={
-                    "name": "Harness Corp",
-                    "slug": slug,
-                    "owner_email": "owner@harness.example.test",
-                },
-            )
-            expect_status(status, 200, "POST /organizations", body)
-            org = _json_body(body, "POST /organizations")
-            org_id = str(org.get("id", ""))
-            owner_id = str(org.get("owner_id", ""))
-            if not org_id.startswith("org#") or not owner_id.startswith("user#"):
-                raise HarnessFailure("POST /organizations: response is missing id/owner_id", body)
-            if org.get("slug") != slug or org.get("status") != "active":
-                raise HarnessFailure("POST /organizations: response does not carry the created state", body)
-
-            owner_token = mint_token(harness, owner_id, org_id)
-            quoted_org = urllib.parse.quote(org_id, safe="")
-            status, body = http_request(
-                "GET", f"{base}/organizations/{quoted_org}", token=owner_token
-            )
-            expect_status(status, 200, "GET /organizations/{id} as its owner", body)
-            fetched = _json_body(body, "GET /organizations/{id}")
-            if fetched.get("id") != org_id or fetched.get("slug") != slug:
-                raise HarnessFailure("GET /organizations/{id}: stored organization does not match", body)
-
-            status, body = http_request(
-                "GET", f"{base}/organizations/{quoted_org}/users", token=owner_token
-            )
-            expect_status(status, 200, "GET /organizations/{id}/users as its owner", body)
-            users = _json_body(body, "GET /organizations/{id}/users")
-            if not isinstance(users, list) or not any(
-                user.get("user_id") == owner_id and user.get("role") == "owner" for user in users
-            ):
-                raise HarnessFailure("GET /organizations/{id}/users: owner is not listed", body)
-
-            other_org = urllib.parse.quote("org#other", safe="")
-            status, body = http_request(
-                "GET", f"{base}/organizations/{other_org}/users", token=owner_token
-            )
-            expect_status(status, 404, "cross-tenant read", body)
-
-            status, body = http_request("GET", f"{base}/organizations", token=owner_token)
-            expect_status(status, 200, "GET /organizations", body)
-            listed = _json_body(body, "GET /organizations")
-            if not isinstance(listed, list) or not any(item.get("id") == org_id for item in listed):
-                raise HarnessFailure("GET /organizations: created organization is not listed", body)
-        finally:
-            _stop_process(process)
-            log.close()
-        with open(log.name, encoding="utf-8", errors="replace") as handle:
-            server_log = handle.read()
-        expect_output(
-            server_log,
-            ["Tables created successfully", "Multi-tenant SaaS API starting on 127.0.0.1:"],
-            "multi-tenant server startup",
-        )
-        return "10 HTTP assertions"
-    finally:
-        try:
-            os.unlink(log.name)
-        except FileNotFoundError:
-            pass
+        os.unlink(log.name)
+    except FileNotFoundError:
+        pass
+    expect_output(
+        server_log,
+        ["Tables created successfully", "Multi-tenant SaaS API starting on 127.0.0.1:"],
+        "multi-tenant server startup",
+    )
 
 
 def _json_body(body: str, label: str):
@@ -3549,12 +3728,12 @@ def run_cdk_multilang_synth(harness: Harness) -> str:
     tsx = CDK_MULTILANG / "node_modules" / ".bin" / "tsx"
     if not tsx.exists():
         raise HarnessFailure(f"the cdk-multilang toolchain is missing {tsx}")
-    scratch = ROOT / "tmp" / "examples-local" / f"cdk-synth-{os.getpid()}"
+    scratch = SCRATCH_ROOT / f"cdk-synth-{os.getpid()}"
     templates: list[dict] = []
     try:
         for index, cwd in enumerate((CDK_MULTILANG, ROOT), start=1):
             outdir = scratch / f"run-{index}"
-            shutil.rmtree(outdir, ignore_errors=True)
+            cleanup_safety.safe_rmtree(outdir, SCRATCH_ROOT, label="CDK synth output directory")
             harness.run(
                 [str(tsx), str(CDK_MULTILANG / "bin" / "app.ts")],
                 cwd=cwd,
@@ -3576,7 +3755,7 @@ def run_cdk_multilang_synth(harness: Harness) -> str:
         )
         counts = _synth_assertions(templates[0], ROOT)
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        cleanup_safety.safe_rmtree(scratch, SCRATCH_ROOT, label="CDK synth scratch directory")
     return (
         "synth from two working directories is identical and path-free; "
         f"{counts['AWS::Lambda::Function']} functions, {counts['AWS::DynamoDB::Table']} tables, "
@@ -3764,7 +3943,7 @@ def main(argv: list[str] | None = None) -> int:
             preflight(harness, profile)
             prepare(harness)
             harness.runtime = lambda_runtime.LambdaRuntime(
-                harness, profile, ROOT / "tmp" / "examples-local" / profile.project
+                harness, profile, SCRATCH_ROOT / profile.project
             )
             harness.runtime.preflight()
             print(

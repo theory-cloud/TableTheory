@@ -12,14 +12,22 @@ import (
 //
 // Both entrypoints serve this one table — the local dev server (cmd/local) and
 // the Lambda adapter (cmd/lambda) — so local and deployed routing cannot drift
-// apart. It performs no I/O, starts nothing, and leaves middleware (logging,
-// in-request authentication for the local server) to the caller.
+// apart. It performs no I/O, starts nothing, and applies no middleware: each
+// entrypoint declares the chain it serves, in the order it must run, because
+// the order is a property of how that entrypoint establishes identity.
+//
+// Metering belongs to that chain and is applied by both entrypoints immediately
+// after authentication (see MeterMiddleware): a mux router runs the middleware
+// it registers before any middleware its caller adds, so a route table that
+// registered metering itself would meter the local server's requests before
+// its authentication had attached an organization to bill.
 func NewRouter(db core.ExtendedDB) *mux.Router {
 	orgHandler := NewOrganizationHandler(db)
 	userHandler := NewUserHandler(db)
 	projectHandler := NewProjectHandler(db)
 	resourceHandler := NewResourceHandler(db)
 	apiKeyHandler := NewAPIKeyHandler(db)
+	sessionHandler := NewSessionHandler(db)
 
 	r := mux.NewRouter()
 
@@ -36,6 +44,13 @@ func NewRouter(db core.ExtendedDB) *mux.Router {
 		_, _ = w.Write([]byte("OK"))
 	}).Methods("GET")
 
+	// Session routes. IssueSession is the public credential exchange that mints
+	// the only tokens this service accepts; revoking is how a caller ends one.
+	r.HandleFunc("/sessions", sessionHandler.IssueSession).Methods("POST")
+	// Revocation is about the caller's own session, not an organization URL, so
+	// it requires an active principal but no organization binding.
+	r.HandleFunc("/sessions/current", requireActivePrincipal(db, sessionHandler.RevokeSession)).Methods("DELETE")
+
 	// Organization routes. CreateOrganization is the public signup flow and
 	// ListOrganizations requires an active stored user but is not bound to one
 	// organization URL.
@@ -43,6 +58,7 @@ func NewRouter(db core.ExtendedDB) *mux.Router {
 	r.HandleFunc("/organizations", orgHandler.ListOrganizations).Methods("GET")
 	r.HandleFunc("/organizations/{org_id}", protected(orgHandler.GetOrganization)).Methods("GET")
 	r.HandleFunc("/organizations/{org_id}/settings", protected(orgHandler.UpdateOrganizationSettings)).Methods("PUT")
+	r.HandleFunc("/organizations/{org_id}/plan", protected(orgHandler.AssignPlan)).Methods("PUT")
 
 	// User routes. Invitation acceptance is a public token exchange.
 	r.HandleFunc("/organizations/{org_id}/invitations", protected(userHandler.InviteUser)).Methods("POST")

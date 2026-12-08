@@ -61,12 +61,20 @@ deploy: build
 # Stop local environment
 stop-local:
 	@echo "Stopping local environment..."
+	@if [ -n "$${COMPOSE_PROJECT_NAME:-}" ]; then \
+		echo "stop-local: refusing to run with COMPOSE_PROJECT_NAME set ($${COMPOSE_PROJECT_NAME}); the teardown would target that compose project instead of this example" >&2; \
+		exit 1; \
+	fi
 	cd deployment && docker compose down
 
 # Clean build artifacts
 clean:
 	@echo "Cleaning build artifacts..."
-	rm -f *.zip bootstrap
+	@if [ -n "$${COMPOSE_PROJECT_NAME:-}" ]; then \
+		echo "clean: refusing to run with COMPOSE_PROJECT_NAME set ($${COMPOSE_PROJECT_NAME}); 'down -v' would delete that project's named volumes" >&2; \
+		exit 1; \
+	fi
+	rm -f -- *.zip bootstrap
 	cd deployment && docker compose down -v
 
 # Format code

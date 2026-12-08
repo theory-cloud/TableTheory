@@ -214,6 +214,12 @@ def main() -> None:
     repo_root = Path(args.repo_root).resolve()
     output_root = Path(args.output).resolve()
 
+    # Ownership proof for the one tree this script removes. The guard lives with
+    # the other cleanup helpers so shell, Node and Python tooling share one rule
+    # set (scripts/lib/cleanup_safety.py).
+    sys.path.insert(0, str(repo_root / "scripts" / "lib"))
+    import cleanup_safety
+
     if not (repo_root / ".git").exists():
         fail(f"repo root {repo_root} is not a git repository")
 
@@ -252,9 +258,28 @@ def main() -> None:
     # /tmp/theorycloud-tabletheory-source). Create it and everything under it
     # private (0o700 dirs, 0o600 files) so no other local user can read the
     # manifest, which must never carry a credential.
-    subtree_root = output_root / SUBTREE_NAME
-    shutil.rmtree(subtree_root, ignore_errors=True)
+    # The staging root is caller-controlled (``--output``, or
+    # THEORYCLOUD_TABLETHEORY_SUBTREE_OUTPUT_DIR through the Makefile) and is a
+    # predictable shared path by default, so both the directory this script
+    # re-modes and the tree it removes are proved to be owned first. A value
+    # that resolves onto the checkout, the home directory, the filesystem root
+    # or a shared ancestor is refused instead of followed: ``--output ..`` from
+    # a checkout on a case-insensitive volume used to resolve onto the checkout
+    # itself, and ignore_errors hid the fact that anything went wrong.
     output_root.mkdir(parents=True, exist_ok=True)
+    try:
+        output_root = cleanup_safety.resolve_run_root(output_root, label="staging output directory")
+    except cleanup_safety.UnsafeCleanup as exc:
+        fail(
+            f"{exc}; stage into the repository or a directory this run created under the "
+            "temporary directory (the documented default is /tmp/theorycloud-tabletheory-source)"
+        )
+
+    subtree_root = output_root / SUBTREE_NAME
+    if subtree_root.is_symlink():
+        fail(f"staging target {subtree_root} is a symlink; refusing to follow it")
+    if subtree_root.exists():
+        cleanup_safety.safe_rmtree_run_root(subtree_root, label="staged subtree root")
     os.chmod(output_root, 0o700)
     subtree_root.mkdir(parents=True, exist_ok=True)
     os.chmod(subtree_root, 0o700)
