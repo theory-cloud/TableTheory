@@ -49,6 +49,33 @@ def _load() -> dict[str, Any]:
 
 FIXTURE_DATA = _load()
 
+ISR_READ_OPS = ("get_item", "query")
+
+
+def read_consistency_violations(rows: list[dict[str, Any]]) -> list[str]:
+    """Problems with the fixture's read-discipline rows, checked per row.
+
+    The check is per row and never per op. Folding the declarations of one op
+    together lets a single true row mask a sibling row that pins an eventually
+    consistent read: the op still looks covered, so the very regression the
+    section exists to forbid would pass. Each row states one request a runtime
+    compiles, and each has to hold on its own.
+    """
+    declared: set[str] = set()
+    problems: list[str] = []
+    for row in rows:
+        name = row.get("name") or "<unnamed>"
+        if row.get("op") not in ISR_READ_OPS:
+            problems.append(f"{name}: op {row.get('op')!r} is not one of {' '.join(ISR_READ_OPS)}")
+            continue
+        if row.get("consistent_read") is not True:
+            problems.append(f"{name}: consistent_read must be true")
+        declared.add(row["op"])
+    for op in ISR_READ_OPS:
+        if op not in declared:
+            problems.append(f"the fixture must declare a {op} read")
+    return problems
+
 
 def _scope(value: dict[str, Any]) -> IsrCreationScope:
     return IsrCreationScope(tenant=value["tenant"], route=value["route"], policy=value["policy"])
@@ -173,12 +200,9 @@ def test_read_consistency() -> None:
     """
     rows = FIXTURE_DATA["read_consistency"]
     assert rows, "the fixture must declare the read discipline"
-    declared: dict[str, bool] = {}
-    for row in rows:
-        assert row["op"] in {"get_item", "query"}, f"unknown read_consistency op {row['op']!r}"
-        declared[row["op"]] = declared.get(row["op"], False) or bool(row["consistent_read"])
-    assert declared.get("get_item") is True
-    assert declared.get("query") is True
+    assert read_consistency_violations(rows) == [], (
+        "every read_consistency row must pin a strongly consistent read"
+    )
 
     client = StatefulDynamoDBClient()
     table = "isr_creation_accounting_conformance"
@@ -243,3 +267,42 @@ def test_conflict_classification() -> None:
     exhaustion = classification["exhaustion"]
     assert exhaustion["attempts"] > 0
     assert exhaustion["expect_code"] in ISR_CREATION_REFUSAL_CODES
+
+
+# The fixture section is only a control if a false row fails it. This is the
+# failing-first peer of the Go and TypeScript checks: it takes the shipped
+# read_consistency rows, adds one eventually consistent row beside the true rows
+# for the same op, and requires the checker to name it. Under a per-op OR that
+# row is invisible, because the sibling true row already covers the op.
+def test_read_consistency_rejects_a_false_row_masked_by_a_true_row() -> None:
+    rows = FIXTURE_DATA["read_consistency"]
+    assert read_consistency_violations(rows) == [], (
+        "the shipped fixture rows must all pin a strongly consistent read"
+    )
+
+    masked = [
+        *rows,
+        {
+            "name": "a masked eventually consistent entry read",
+            "op": "get_item",
+            "consistent_read": False,
+        },
+    ]
+    violations = read_consistency_violations(masked)
+    assert violations, "a false row must fail even when a true row covers the same op"
+    assert "a masked eventually consistent entry read: consistent_read must be true" in violations
+
+    # A flipped shipped row is the same defect without an invented name.
+    flipped = [dict(row) for row in rows]
+    flipped[0]["consistent_read"] = False
+    flipped_violations = read_consistency_violations(flipped)
+    assert flipped_violations
+    assert f"{rows[0]['name']}: consistent_read must be true" in flipped_violations
+
+    # Coverage is still required: dropping an op is a missing statement, not a
+    # vacuously satisfied one.
+    only_gets = [row for row in rows if row["op"] != "query"]
+    assert read_consistency_violations(only_gets)
+
+    unknown = read_consistency_violations([{"name": "an unknown op", "op": "scan", "consistent_read": True}])
+    assert "an unknown op: op 'scan' is not one of get_item query" in unknown

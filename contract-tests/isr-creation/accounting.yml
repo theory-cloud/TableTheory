@@ -251,6 +251,12 @@ reap_cases:
 # These rows are properties of the request each runtime compiles, not of a
 # snapshot: the Go, TypeScript and Python columns each drive a store against
 # their own stateful seam, record the requests, and assert the same discipline.
+#
+# Every row is binding on its own: each one must declare consistent_read: true.
+# A row that declared false would pin the regression this section forbids, and an
+# op-level fold would let one true row mask it, so a false row fails the Go,
+# TypeScript and Python columns by name and no runtime may treat the rows of one
+# op as alternatives to each other.
 read_consistency:
   - name: the entry read is strongly consistent
     op: get_item
