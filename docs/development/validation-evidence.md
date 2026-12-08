@@ -27,6 +27,32 @@ cannot merge.
   scope is every path, so an edit to verifier tooling cannot leave a record
   looking current.
 
+### What a record proves, precisely
+
+A record proves **scope applicability**, not same-commit production. Verification
+recomputes the gate's declared input scope and compares it with the record; it
+never compares the record's commit with the candidate commit, because the record
+does not carry one.
+
+Two consequences follow, and both are normal rather than a defect:
+
+- **`recordedAt` may precede the last source change.** If a later commit touches
+  only files outside a gate's scope — another gate's inputs, documentation, or
+  the evidence directory itself — that gate's record still applies and is not
+  re-collected. A record's timestamp is therefore evidence of *when the proof was
+  produced*, not of *which commit last changed the tree*.
+- **A record re-collected in the same commit as the change it proves is the
+  exception, not the rule.** The collector refuses a dirty tree, so a branch
+  normally lands source commits first and a records-only commit second; the
+  records then predate that records-only commit by construction.
+
+Read a set of records as "each gate's scope inputs match this tree", and never as
+"every command re-ran at this commit". The second reading is what makes an
+otherwise-correct evidence set look inconsistent (adversary F-01 on the dependency
+consolidation): four records were recorded before the final source commit, their
+in-scope digests matched it exactly, and the acceptance claim was valid while the
+narrative was not.
+
 ## Gates
 
 | Gate | Proof profiles | Approved commands |
