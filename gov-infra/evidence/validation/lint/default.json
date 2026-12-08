@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-lint.sh"
       ],
-      "durationSeconds": 27.048,
+      "durationSeconds": 9.621,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-07T23:36:54Z",
+      "finishedAt": "2026-12-08T09:12:57Z",
       "id": "lint",
-      "inputsDigest": "sha256:61cd07b65568acab6844636598abc7c8f37357da922ab140873f428ee511bb58",
+      "inputsDigest": "sha256:4c66cc986d1dbe62bb5cbd3670222f40c7ba54c79da584158670f8eca6fe8bef",
       "logDigest": "sha256:f71b1d5fab1179c1e12c1804299d6623cec333d1be91d5379baae2c826bac453",
-      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261207T233627Z-49023.log",
+      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261208T091247Z-49554.log",
       "reused": false,
-      "startedAt": "2026-12-07T23:36:27Z"
+      "startedAt": "2026-12-08T09:12:47Z"
     }
   ],
   "consumed": [],
@@ -36,18 +36,23 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-07T23:36:54Z",
+  "recordedAt": "2026-12-08T09:12:57Z",
   "releaseOnly": {
-    "digest": "sha256:374b229f7273b39aba4c4d4d19f912fdb87b2b5f67d579e32fa876f8e7ac6a3a",
+    "digest": "sha256:dc3ac0ba8ddbfb6593f2ec8c34ccfda9dc48e259491c354d376f5ffd0bc01444",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "7.0.1"
+    "version": "7.0.2"
   },
-  "reviews": [],
+  "reviews": [
+    {
+      "kind": "review-reference",
+      "ref": "HEAD"
+    }
+  ],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:ec21c4f1c0bc388aac0a5a6b53941d0250ccbafc878a869f6fcfdfc5a58a600d",
-    "fileCount": 826,
+    "digest": "sha256:290571684530d977e1c93bf59c2397ea0c82db88090d9f7b6474f150d3a365f7",
+    "fileCount": 827,
     "paths": [
       "*.go",
       "pkg/",
@@ -64,8 +69,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:be9dc43882464ae8d28522cc23296b7dca2091a9c100af92312afd112be6761f",
-    "fileCount": 1380
+    "digest": "sha256:7917a9509a7526a53126abb015d01eb72d28ba1713ac5ca7f4f13a817249fcff",
+    "fileCount": 1388
   },
   "verdict": "PASS"
 }
