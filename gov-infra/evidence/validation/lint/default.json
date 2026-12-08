@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-lint.sh"
       ],
-      "durationSeconds": 7.714,
+      "durationSeconds": 7.458,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T15:39:34Z",
+      "finishedAt": "2026-12-08T18:34:31Z",
       "id": "lint",
-      "inputsDigest": "sha256:6ac8e43bae7a95a764bc658c7122dd1ca3af7c22708dba4a517c34291955d42c",
+      "inputsDigest": "sha256:bd556eccddcb23058a1010766634de15df6296980e244198c23c436ec223efe9",
       "logDigest": "sha256:f71b1d5fab1179c1e12c1804299d6623cec333d1be91d5379baae2c826bac453",
-      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261208T153926Z-65971.log",
+      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261208T183423Z-60480.log",
       "reused": false,
-      "startedAt": "2026-12-08T15:39:26Z"
+      "startedAt": "2026-12-08T18:34:23Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-08T15:39:34Z",
+  "recordedAt": "2026-12-08T18:34:31Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:da6bb7ecb672f6a508bc69e50dc4bebf76e647fb0bbfe02137fe34dcb5a45ecc",
-    "fileCount": 849,
+    "digest": "sha256:d9b3dc8485dee5790253904ba9e030f85954f57948cbcf7117b675a29fb93a76",
+    "fileCount": 851,
     "paths": [
       "*.go",
       "pkg/",
@@ -64,8 +64,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:bcc00be26da91f65038708b822771b8e2f83ec5a41164c7cb659701a4659acc5",
-    "fileCount": 1412
+    "digest": "sha256:1a4f1188bdf90e1362476447ad757b5c870aff7255d2d0b2f818052257e4b6d9",
+    "fileCount": 1414
   },
   "verdict": "PASS"
 }
