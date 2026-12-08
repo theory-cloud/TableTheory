@@ -72,5 +72,12 @@ bash ./scripts/test-coverage-package-targets-policy.sh
 # still deletes an owned tree, and keeps a sentinel outside the deletion root.
 bash ./scripts/test-cleanup-safety-policy.sh
 
+# Dependency-update coverage: every tracked go.mod / package.json / pyproject.toml
+# has a matching dependabot update entry, so a manifest added by a new example is
+# covered by the same change rather than by a later security alert. The check
+# derives its manifest list from `git ls-files` and proves itself against hostile
+# fixtures (an uncovered directory, and a removed examples/blog entry).
+bash ./scripts/test-dependabot-coverage-policy.sh
+
 # Preserve legacy success line for scripts that grep for it.
 echo "rubric: PASS"
