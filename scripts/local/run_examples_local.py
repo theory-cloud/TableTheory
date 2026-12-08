@@ -1682,8 +1682,14 @@ def run_multi_tenant_module_tests(harness: Harness) -> str:
     for required in ("auth", "handlers", "cmd/lambda", "cmd/local", "tests"):
         if not (MULTI_TENANT / required).is_dir():
             raise HarnessFailure(f"multi-tenant module is missing package {required}")
+    # One package at a time. The module's packages share the example's table
+    # names and each package deletes the tables it created when it finishes
+    # (internal/testdb provisions them through the create identity and never
+    # deletes a table it merely adopted), so two packages at once would have one
+    # delete a table the other is still using. The repository's example-
+    # integration lane runs the module the same way.
     _, passed, _ = _go_test_json(
-        harness, ["./..."], cwd=MULTI_TENANT, label="multi-tenant module tests"
+        harness, ["-p", "1", "./..."], cwd=MULTI_TENANT, label="multi-tenant module tests"
     )
     required_tests = {
         "TestAPIGatewayRouteMatrix",
