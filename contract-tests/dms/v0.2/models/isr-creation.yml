@@ -1,0 +1,155 @@
+dms_version: "0.2"
+namespace: "theorydb.contract.isr_creation"
+# Fleet-wide ISR creation accounting (THE-3799).
+#
+# Both rows live in the same table and, for one accounting scope, in the same
+# partition, so admission is a single-partition conditional transaction:
+#   pk = "ISRCREATE#<scope digest>"
+#   sk = "BUDGET"                          (IsrCreationBudget, one per scope)
+#   sk = "ENTRY#<variant digest>"          (IsrCreationEntry, one per cache key)
+#
+# Attribute names, including the lower-case pk/sk keys, match the existing
+# FaceTheory ISR cache schema (docs/facetheory/isr-cache-schema.md).
+#
+# The entry row is the counted row *and* the freshness/lease metadata row. There
+# is deliberately no second side-channel row and no attribute that only a local
+# counter would need: activeEntries on the budget row is the only count, and it
+# is only ever moved by the conditional transaction that the runtimes agree on.
+#
+# Consumers bind these row definitions to their own table through Models
+# (Go: embed isrcreation.BudgetRow / isrcreation.EntryRow; TS/Py: same shape).
+models:
+  - name: "IsrCreationBudget"
+    table:
+      name: "isr_creation_contract"
+    naming:
+      convention: "camelCase"
+    keys:
+      partition: { attribute: "pk", type: "S" }
+      sort: { attribute: "sk", type: "S" }
+    write_policy:
+      mode: "mutable"
+      protected_attributes: []
+    attributes:
+      - attribute: "pk"
+        type: "S"
+        required: true
+        roles: ["pk"]
+      - attribute: "sk"
+        type: "S"
+        required: true
+        roles: ["sk"]
+      - attribute: "schemaVersion"
+        type: "S"
+        optional: true
+      - attribute: "capacityLimit"
+        type: "N"
+        format: "int"
+        optional: true
+      - attribute: "activeEntries"
+        type: "N"
+        format: "int"
+        optional: true
+      - attribute: "createdAt"
+        type: "S"
+        format: "rfc3339nano"
+        roles: ["created_at"]
+        optional: true
+      - attribute: "updatedAt"
+        type: "S"
+        format: "rfc3339nano"
+        roles: ["updated_at"]
+        optional: true
+
+  - name: "IsrCreationEntry"
+    table:
+      name: "isr_creation_contract"
+    naming:
+      convention: "camelCase"
+    keys:
+      partition: { attribute: "pk", type: "S" }
+      sort: { attribute: "sk", type: "S" }
+    write_policy:
+      mode: "mutable"
+      protected_attributes: []
+    attributes:
+      - attribute: "pk"
+        type: "S"
+        required: true
+        roles: ["pk"]
+      - attribute: "sk"
+        type: "S"
+        required: true
+        roles: ["sk"]
+      - attribute: "schemaVersion"
+        type: "S"
+        optional: true
+      # LEASED while one owner holds the creation lease, FRESH once generation
+      # committed. Both states count against the scope budget.
+      - attribute: "creationState"
+        type: "S"
+        optional: true
+      - attribute: "ownerId"
+        type: "S"
+        optional: true
+        omit_empty: true
+      - attribute: "leaseToken"
+        type: "S"
+        optional: true
+        omit_empty: true
+      - attribute: "leaseExpiresAt"
+        type: "N"
+        format: "unix_seconds"
+        optional: true
+        omit_empty: true
+      - attribute: "freshUntil"
+        type: "N"
+        format: "unix_seconds"
+        optional: true
+        omit_empty: true
+      - attribute: "generatedAt"
+        type: "N"
+        format: "unix_seconds"
+        optional: true
+        omit_empty: true
+      - attribute: "revalidateSeconds"
+        type: "N"
+        format: "int"
+        optional: true
+        omit_empty: true
+      - attribute: "htmlPointer"
+        type: "S"
+        optional: true
+        omit_empty: true
+      - attribute: "contentType"
+        type: "S"
+        optional: true
+        omit_empty: true
+      - attribute: "statusCode"
+        type: "N"
+        format: "int"
+        optional: true
+        omit_empty: true
+      - attribute: "etag"
+        type: "S"
+        optional: true
+        omit_empty: true
+      # TTL is garbage collection only. Expiry semantics (bounded lease reaping,
+      # no stale serving) come from freshUntil/leaseExpiresAt, never from TTL
+      # deletion, whose lag is unbounded.
+      - attribute: "ttl"
+        type: "N"
+        format: "unix_seconds"
+        roles: ["ttl"]
+        optional: true
+        omit_empty: true
+      - attribute: "createdAt"
+        type: "S"
+        format: "rfc3339nano"
+        roles: ["created_at"]
+        optional: true
+      - attribute: "updatedAt"
+        type: "S"
+        format: "rfc3339nano"
+        roles: ["updated_at"]
+        optional: true

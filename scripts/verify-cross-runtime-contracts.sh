@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Cross-runtime contract gate for the two shared, language-neutral fixtures.
 #
-# The nil/empty serialization table and the transaction-cancellation fixture are
-# the single source of truth every runtime must agree on. Each runtime already
+# The nil/empty serialization table, the transaction-cancellation fixture and the
+# fleet-wide ISR creation-accounting table are the single source of truth every
+# runtime must agree on. Each runtime already
 # asserts its own column inside its own suite, but those assertions are reached
 # through the per-runtime unit suites and the Docker-gated integration path, so
 # the shared surface itself had no dedicated, always-on gate. This script is
@@ -52,6 +53,9 @@ if [[ "${have_go}" -eq 1 ]]; then
   go test ./pkg/query/ -run 'TestSharedLifecycleTimestampsTableGoColumn' -count=1
   # Atomic-primitives table, Go column (increment and monotonic advance).
   go test ./internal/theorydb/ -run 'TestSharedAtomicPrimitivesTableGoColumn' -count=1
+  # ISR creation-accounting table, Go column (key derivation, admission decision,
+  # refusal vocabulary, bounded expiry).
+  go test ./pkg/isrcreation/ -run 'TestSharedIsrCreationAccountingFixtureGoColumn' -count=1
   if [[ -f "contract-tests/runners/go/go.mod" ]]; then
     # Transaction-cancellation fixture, Go column.
     (cd contract-tests/runners/go && go test . -run 'TestContract_TransactionCancellation' -count=1)
@@ -73,6 +77,8 @@ if [[ "${have_node}" -eq 1 ]]; then
   (cd ts && npm exec -- tsx test/unit/lifecycle-timestamps-conformance.test.ts)
   # Atomic-primitives table, TypeScript column.
   (cd ts && npm exec -- tsx test/unit/atomic-primitives-conformance.test.ts)
+  # ISR creation-accounting table, TypeScript column.
+  (cd ts && npm exec -- tsx test/unit/isr-creation-conformance.test.ts)
   if [[ -f "contract-tests/runners/ts/package.json" ]]; then
     if [[ ! -d "contract-tests/runners/ts/node_modules" ]]; then
       npm --prefix contract-tests/runners/ts ci --ignore-scripts
@@ -94,6 +100,8 @@ if [[ "${have_py}" -eq 1 ]]; then
   uv --directory py run pytest -q tests/unit/test_lifecycle_timestamps_conformance.py
   # Atomic-primitives table, Python column.
   uv --directory py run pytest -q tests/unit/test_atomic_primitives_conformance.py
+  # ISR creation-accounting table, Python column.
+  uv --directory py run pytest -q tests/unit/test_isr_creation_conformance.py
   # Transaction-cancellation fixture, Python column.
   uv --directory py run pytest -q ../contract-tests/runners/py/test_contract_cancellation.py
 fi

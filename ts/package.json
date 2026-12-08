@@ -53,6 +53,16 @@
         "default": "./dist/cjs/lease.js"
       }
     },
+    "./isr-creation": {
+      "import": {
+        "types": "./dist/isr-creation.d.ts",
+        "default": "./dist/isr-creation.js"
+      },
+      "require": {
+        "types": "./dist/cjs/isr-creation.d.ts",
+        "default": "./dist/cjs/isr-creation.js"
+      }
+    },
     "./testkit": {
       "import": {
         "types": "./dist/testkit/index.d.ts",

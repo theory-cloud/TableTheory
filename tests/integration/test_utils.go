@@ -18,6 +18,7 @@ import (
 
 	"github.com/theory-cloud/tabletheory/v7"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	modelPkg "github.com/theory-cloud/tabletheory/v7/pkg/model"
 	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 )
 
@@ -26,7 +27,12 @@ type TestContext struct {
 	DB             core.ExtendedDB
 	DynamoDBClient *dynamodb.Client
 	TablesCreated  []string
-	cleanup        []func() error
+	// ownedTables records the tables this context created itself. Cleanup is
+	// bounded to them: a table this context adopted from an earlier test is
+	// cleared of data, never deleted, and a table it never touched is left
+	// entirely alone.
+	ownedTables map[string]bool
+	cleanup     []func() error
 }
 
 // TestEndpoint resolves the DynamoDB endpoint for integration tests. It keeps
@@ -100,6 +106,7 @@ Or skip integration tests: SKIP_INTEGRATION=true go test ./...`)
 		DB:             db,
 		DynamoDBClient: client,
 		TablesCreated:  make([]string, 0),
+		ownedTables:    make(map[string]bool),
 		cleanup:        make([]func() error, 0),
 	}
 
@@ -125,12 +132,28 @@ func (tc *TestContext) CreateTable(t *testing.T, model any) {
 	// Get table name for cleanup tracking
 	tableName := getTableName(model)
 	tc.TablesCreated = append(tc.TablesCreated, tableName)
+	if !isTableExistsError(err) {
+		tc.ownedTables[tableName] = true
+	}
 
 	// Wait for table to be ready with timeout
 	tc.WaitForTable(t, tableName)
 }
 
-// CreateTableIfNotExists creates a table only if it doesn't exist
+// CreateTableIfNotExists makes the model's table ready for this test.
+//
+// A table this context has to create is created, waited for, and recorded as
+// owned. An existing table whose live shape already matches the model is adopted
+// and cleared of rows instead of being destroyed: deleting a live table to get a
+// fresh one leaves a window in which another holder of the table sees it vanish
+// or, worse, a create that silently loses the race leaves the old table - with
+// the previous test's rows - in place, so the next test starts against stale
+// state it did not produce.
+//
+// Only a shape that no longer matches the model is recreated, and that recreation
+// verifies the deletion completed before creating: a table that is still
+// describable when the wheel comes round again is a hard failure, not something to
+// paper over with an ignored ResourceInUseException.
 func (tc *TestContext) CreateTableIfNotExists(t *testing.T, model any) {
 	t.Helper()
 
@@ -141,21 +164,148 @@ func (tc *TestContext) CreateTableIfNotExists(t *testing.T, model any) {
 	defer cancel()
 
 	// Check if table exists
-	_, err := tc.DynamoDBClient.DescribeTable(ctx, &dynamodb.DescribeTableInput{
+	desc, err := tc.DynamoDBClient.DescribeTable(ctx, &dynamodb.DescribeTableInput{
 		TableName: &tableName,
 	})
-
 	if err != nil {
 		// Table doesn't exist, create it
 		t.Logf("Creating table %s", tableName)
 		tc.CreateTable(t, model)
-	} else {
-		// CRITICAL FIX: Delete and recreate table to ensure schema changes take effect
-		// This is essential for integration tests where model schemas may change
-		t.Logf("Table %s already exists, deleting and recreating to ensure fresh schema", tableName)
-		tc.DeleteTable(t, tableName)
-		tc.CreateTable(t, model)
+		return
 	}
+
+	matches, matchErr := tableMatchesModel(t, model, desc.Table)
+	if matchErr != nil {
+		t.Fatalf("Failed to compare table %s with its model: %v", tableName, matchErr)
+	}
+	if matches {
+		t.Logf("Table %s already matches its model, adopting and clearing it", tableName)
+		tc.TablesCreated = append(tc.TablesCreated, tableName)
+		tc.ClearTableData(t, tableName)
+		return
+	}
+
+	// The live table has an older shape: recreate it, and prove the recreated
+	// table is the one this context created.
+	t.Logf("Table %s does not match its model, recreating it", tableName)
+	require.NoError(t, tc.deleteTableAndWait(ctx, tableName),
+		"the table must be gone before it is recreated")
+	tc.CreateTable(t, model)
+}
+
+// tableMatchesModel reports whether the live table's key schema, attribute
+// definitions and indexes are the ones the model declares. It reads the model's
+// metadata through the framework's own registry rather than re-deriving tags, so
+// the comparison cannot drift from what CreateTable would build.
+func tableMatchesModel(t *testing.T, model any, live *types.TableDescription) (bool, error) {
+	t.Helper()
+	if live == nil {
+		return false, nil
+	}
+
+	registry := modelPkg.NewRegistry()
+	if err := registry.Register(model); err != nil {
+		return false, err
+	}
+	metadata, err := registry.GetMetadata(model)
+	if err != nil {
+		return false, err
+	}
+
+	if metadata.PrimaryKey == nil || metadata.PrimaryKey.PartitionKey == nil {
+		return false, nil
+	}
+	expectedPartition := metadata.PrimaryKey.PartitionKey.DBName
+	expectedSort := ""
+	if metadata.PrimaryKey.SortKey != nil {
+		expectedSort = metadata.PrimaryKey.SortKey.DBName
+	}
+
+	if !keySchemaMatches(live.KeySchema, expectedPartition, expectedSort) {
+		return false, nil
+	}
+
+	return indexesMatch(metadata.Indexes, live.GlobalSecondaryIndexes), nil
+}
+
+// indexesMatch compares the model's global secondary indexes with the live ones,
+// by name and by key attribute names.
+func indexesMatch(expected []modelPkg.IndexSchema, live []types.GlobalSecondaryIndexDescription) bool {
+	expectedIndexes := make(map[string][2]string, len(expected))
+	for _, index := range expected {
+		if index.Type != modelPkg.GlobalSecondaryIndex || index.PartitionKey == nil {
+			continue
+		}
+		sortName := ""
+		if index.SortKey != nil {
+			sortName = index.SortKey.DBName
+		}
+		expectedIndexes[index.Name] = [2]string{index.PartitionKey.DBName, sortName}
+	}
+
+	if len(expectedIndexes) != len(live) {
+		return false
+	}
+	for _, index := range live {
+		name := aws.ToString(index.IndexName)
+		keys, ok := keyNames(index.KeySchema)
+		if !ok {
+			return false
+		}
+		expectedKeys, ok := expectedIndexes[name]
+		if !ok || expectedKeys != keys {
+			return false
+		}
+	}
+	return true
+}
+
+// keySchemaMatches compares a live key schema with the model's expected key
+// attribute names.
+func keySchemaMatches(schema []types.KeySchemaElement, partition, sort string) bool {
+	keys, ok := keyNames(schema)
+	if !ok {
+		return false
+	}
+	return keys[0] == partition && keys[1] == sort
+}
+
+// keyNames returns the (partition, sort) attribute names of one key schema.
+func keyNames(schema []types.KeySchemaElement) ([2]string, bool) {
+	keys := [2]string{}
+	for _, element := range schema {
+		switch element.KeyType {
+		case types.KeyTypeHash:
+			keys[0] = aws.ToString(element.AttributeName)
+		case types.KeyTypeRange:
+			keys[1] = aws.ToString(element.AttributeName)
+		}
+	}
+	return keys, keys[0] != ""
+}
+
+// deleteTableAndWait deletes one table and returns an error unless deletion
+// completed inside the bound. A delete that never completes must fail here rather
+// than let the caller recreate a table over live state.
+func (tc *TestContext) deleteTableAndWait(ctx context.Context, tableName string) error {
+	_, err := tc.DynamoDBClient.DeleteTable(ctx, &dynamodb.DeleteTableInput{
+		TableName: &tableName,
+	})
+	if err != nil && !strings.Contains(err.Error(), "ResourceNotFoundException") {
+		return fmt.Errorf("failed to delete table %s: %w", tableName, err)
+	}
+
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		_, describeErr := tc.DynamoDBClient.DescribeTable(ctx, &dynamodb.DescribeTableInput{
+			TableName: &tableName,
+		})
+		if describeErr != nil && strings.Contains(describeErr.Error(), "ResourceNotFoundException") {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("table %s was still present 30s after it was deleted", tableName)
 }
 
 // ClearTableData removes all items from a table
@@ -339,6 +489,43 @@ func (tc *TestContext) DeleteTable(t *testing.T, tableName string) {
 	}
 }
 
+// DropOwnedTable deletes a table this context created and stops tracking it, so
+// the bounded cleanup that follows never touches a table that is already gone. It
+// refuses to delete a table this context does not own: a foreign table is not
+// this context's to drop, however convenient it would be for the next test.
+func (tc *TestContext) DropOwnedTable(t *testing.T, model any) {
+	t.Helper()
+
+	tableName := getTableName(model)
+	if !tc.ownedTables[tableName] {
+		t.Fatalf("refusing to drop table %s: this context does not own it", tableName)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	require.NoError(t, tc.deleteTableAndWait(ctx, tableName))
+
+	tracked := make([]string, 0, len(tc.TablesCreated))
+	for _, name := range tc.TablesCreated {
+		if name != tableName {
+			tracked = append(tracked, name)
+		}
+	}
+	tc.TablesCreated = tracked
+	delete(tc.ownedTables, tableName)
+}
+
+// OwnedTables reports the tables this context created itself, in creation order.
+func (tc *TestContext) OwnedTables() []string {
+	names := make([]string, 0, len(tc.ownedTables))
+	for _, name := range tc.TablesCreated {
+		if tc.ownedTables[name] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // AddCleanupFunc adds a custom cleanup function
 func (tc *TestContext) AddCleanupFunc(cleanup func() error) {
 	tc.cleanup = append(tc.cleanup, cleanup)
@@ -355,8 +542,16 @@ func (tc *TestContext) Cleanup() error {
 		}
 	}
 
-	// Cleanup strategy: Clear data instead of deleting tables to be faster
+	// Cleanup strategy: clear the data of the tables this context recorded instead
+	// of deleting them. The bound is the recorded list, so a table this context
+	// never touched - a foreign table, or one another package owns - is never
+	// cleared or deleted.
+	seen := make(map[string]bool, len(tc.TablesCreated))
 	for _, tableName := range tc.TablesCreated {
+		if seen[tableName] {
+			continue
+		}
+		seen[tableName] = true
 		tc.ClearTableData(&testing.T{}, tableName)
 	}
 

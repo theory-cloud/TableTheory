@@ -116,6 +116,26 @@
   tables (`contract-tests/serialization/lifecycle-timestamps.yml` and `atomic-primitives.yml`), asserted for Go,
   TypeScript and Python in the always-on cross-runtime gate and integrity-pinned by
   `scripts/verify-cross-runtime-fixtures.py`.
+* add fleet-wide ISR creation accounting in Go, TypeScript and Python, so a creation cap bounds a whole fleet instead of
+  one process. One budget row per accounting scope (tenant + route pattern + policy version) counts the scope's
+  `LEASED` and `FRESH` entry rows, and admission is a single conditional transaction whose authority is the condition,
+  not the read: a lost condition is re-read and re-classified, and a refusal writes nothing. The entry row carries the
+  creation lease and the committed metadata, so no side-channel counter exists. Refusals are typed and shared across the
+  runtimes (`isr_creation_capacity_exceeded`, `_already_fresh`, `_lease_held`, `_lease_expired`, `_not_owner`,
+  `_capacity_config_mismatch`, `_schema_unsupported`, `_contended`, `_invalid_request`); a capacity refusal only follows a
+  strongly consistent read of the variant's fresh entry, so a fresh shared hit is served instead of refused and a stale
+  row is never served. Commit never touches the budget (a retried commit cannot double count), release/invalidate free a
+  slot in one transaction, and reaping is bounded and conditional so it cannot delete fresh content. The model is
+  additive and schema-versioned (absent version reads as v1, unknown fails closed); the cap is code-level configuration,
+  a cap change on an idle scope converges, and a live scope refuses a foreign cap in favour of a new policy version. Go:
+  `pkg/isrcreation`; TypeScript: `@theory-cloud/tabletheory-ts/isr-creation`; Python: `tabletheory_py.isr_creation` (lazy
+  root re-exports). See `docs/facetheory/isr-creation-accounting.md` and
+  `contract-tests/dms/v0.2/models/isr-creation.yml`.
+* **contract:** pin the ISR creation accounting model in a new shared cross-runtime fixture
+  (`contract-tests/isr-creation/accounting.yml`: key vectors, refusal vocabulary, 11 admission decisions, 7 reaping
+  decisions), asserted for Go, TypeScript and Python in the always-on cross-runtime gate, integrity-pinned by
+  `scripts/verify-cross-runtime-fixtures.py`, and DMS-pinned against the Go runtime metadata by
+  `pkg/isrcreation/dms_test.go`.
 * **go:** add `NewWithClient` and a state-backed `pkg/testing/fakedb` consumer test fake
 * **contract:** validate the Go state-backed fake against the P0 contract corpus
 * **ts:** add a stateful DynamoDB `send()` fake to the public testkit
