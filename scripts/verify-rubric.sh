@@ -79,5 +79,12 @@ bash ./scripts/test-cleanup-safety-policy.sh
 # fixtures (an uncovered directory, and a removed examples/blog entry).
 bash ./scripts/test-dependabot-coverage-policy.sh
 
+# premain/main up-to-date watchpoint (ADV-M3TT-R4-03): the required-status-check
+# protection is a repository setting only an admin can read, so a strict run must
+# fail when it cannot read it instead of passing on an unverified gate. The
+# fixtures use a stubbed `gh` and prove all three outcomes without touching
+# GitHub.
+bash ./scripts/test-release-strict-watch-policy.sh
+
 # Preserve legacy success line for scripts that grep for it.
 echo "rubric: PASS"
