@@ -1,0 +1,17 @@
+package tests
+
+import (
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+)
+
+// A hostile fixture: a suite that reaches a live DynamoDB without naming any
+// marker the first version of the guard looked for. It builds the AWS SDK's
+// DynamoDB client itself and writes the endpoint out as a literal, so a
+// marker-only scan saw an in-memory module and let it stay out of every lane
+// (ADV-TT923-R4-3).
+func hostileClient(config aws.Config) *dynamodb.Client {
+	return dynamodb.NewFromConfig(config, func(options *dynamodb.Options) {
+		options.BaseEndpoint = aws.String("http://127.0.0.1:8000")
+	})
+}

@@ -1,0 +1,18 @@
+// Package tests is the ordinary in-memory shape the guard must keep accepting: it
+// builds a TableTheory handle and creates tables, but the handle is bound to the
+// shared fake, so the suite never dials a backend and needs no lane.
+package tests
+
+import (
+	"github.com/theory-cloud/tabletheory/v7"
+	"github.com/theory-cloud/tabletheory/v7/pkg/session"
+	"github.com/theory-cloud/tabletheory/v7/pkg/testing/fakedb"
+)
+
+func newFakeHandle() (any, error) {
+	return tabletheory.NewWithClient(session.Config{Region: "us-east-1"}, fakedb.New())
+}
+
+func createATable(db interface{ CreateTable(any) error }, model any) error {
+	return db.CreateTable(model)
+}

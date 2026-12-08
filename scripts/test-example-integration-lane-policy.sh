@@ -81,6 +81,8 @@ check_bad() {
 
 check_bad unlisted-module "no integration lane runs" \
   "a DynamoDB-backed example module that no lane runs"
+check_bad marker-free "no integration lane runs" \
+  "a module that reaches DynamoDB without naming an endpoint marker"
 check_bad dead-lane "claims integration coverage it does not provide" \
   "a lane whose module has no DynamoDB-backed test"
 check_bad missing-lane "declares no example module" \
@@ -89,6 +91,19 @@ check_bad exemption-without-reason "carries no reason" \
   "an exemption with no written reason"
 check_bad empty-lanes "the lane list is empty" \
   "an empty lane list that would prove nothing"
+
+# The in-memory shapes must keep needing no lane. Detecting construction must not
+# turn into "any test that mentions a handle is live", because then every example
+# would demand a lane it does not need and the guard would be noise.
+if ! run_fixture_guard fake-client >"${good_log}" 2>&1; then
+  cat "${good_log}" >&2 || true
+  fail "the in-memory fixture (a TableTheory handle bound to the shared fake) was rejected"
+fi
+grep -q "PASS" "${good_log}" || {
+  cat "${good_log}" >&2 || true
+  fail "the in-memory fixture did not report a pass"
+}
+echo "example-integration-lane-policy: PASS accepts a handle bound to the shared fake"
 
 # The real tree must pass, and it must actually be running the example this
 # assignment was filed about: a guard that passed on an empty lane list would be

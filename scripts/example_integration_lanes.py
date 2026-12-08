@@ -31,6 +31,7 @@ Exit codes: 0 the lane set matches the tree; 1 a module is unaccounted for.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -45,6 +46,62 @@ LIVE_DYNAMODB_MARKERS = (
     "AWS_ENDPOINT_URL",
     "dynamodbprobe",
 )
+
+# Naming a marker is not the only way to reach a backend. A test can build a
+# DynamoDB client itself and hardcode where it points, and a module whose suite does
+# that was invisible to the marker scan (ADV-TT923-R4-3). These are the endpoint and
+# client-construction spellings that reach DynamoDB on their own, in the Go v2,
+# JavaScript v3 and Python SDK shapes plus the DynamoDB Local convention.
+LIVE_DYNAMODB_ENDPOINT_PATTERNS = (
+    (re.compile(r'"github\.com/aws/aws-sdk-go-v2/service/dynamodb"'), "builds an AWS SDK DynamoDB client"),
+    (re.compile(r"\bdynamodb\.(?:New|NewFromConfig)\("), "builds an AWS SDK DynamoDB client"),
+    (re.compile(r"@aws-sdk/client-dynamodb"), "imports the AWS SDK DynamoDB client"),
+    (re.compile(r"""boto3\.(?:client|resource)\(\s*["']dynamodb"""), "builds a boto3 DynamoDB client"),
+    (
+        re.compile(
+            r"(?:localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal|gateway\.docker\.internal):8000"
+        ),
+        "hardcodes a DynamoDB Local endpoint",
+    ),
+)
+
+# A handle is a weaker signal than a client: TableTheory and its table-lifecycle
+# calls are DynamoDB-shaped, but a test can bind such a handle to an in-memory fake.
+# These count unless the file builds its handle on the shared fake.
+LIVE_DYNAMODB_HANDLE_PATTERNS = (
+    (re.compile(r"\b(?:tabletheory|theorydb)\.New(?:WithClient)?\("), "builds a TableTheory handle"),
+    (re.compile(r"\bNew\(session\.Config\{"), "builds a TableTheory session"),
+    (re.compile(r"\b(?:CreateTable|EnsureTable|DeleteTable)\("), "creates or deletes a table"),
+)
+
+# The shared in-memory fake. A file that binds its handle to it never dials
+# anything, which is why the handle patterns above have to yield to it.
+FAKE_DYNAMODB_MARKERS = (
+    "pkg/testing/fakedb",
+    "fakedb.New(",
+)
+
+
+def live_dynamodb_reason(text: str) -> str | None:
+    """Return why this test text reaches a live DynamoDB, or None when it does not.
+
+    The endpoint and client-construction patterns are decisive: they name a backend
+    or build a client for one. The handle patterns are not, because a TableTheory
+    handle can be bound to the shared in-memory fake, so they only count when the
+    file does not build a fake.
+    """
+    for marker in LIVE_DYNAMODB_MARKERS:
+        if marker in text:
+            return f"names {marker}"
+    for pattern, reason in LIVE_DYNAMODB_ENDPOINT_PATTERNS:
+        if pattern.search(text):
+            return reason
+    if any(marker in text for marker in FAKE_DYNAMODB_MARKERS):
+        return None
+    for pattern, reason in LIVE_DYNAMODB_HANDLE_PATTERNS:
+        if pattern.search(text):
+            return reason
+    return None
 
 
 def fail(message: str) -> None:
@@ -110,7 +167,7 @@ def dynamodb_tests(directory: Path, test_suffix: str) -> list[str]:
         path.relative_to(directory).as_posix()
         for path in directory.rglob(f"*{test_suffix}")
         if "node_modules" not in path.parts
-        and any(marker in path.read_text(encoding="utf-8", errors="replace") for marker in LIVE_DYNAMODB_MARKERS)
+        and live_dynamodb_reason(path.read_text(encoding="utf-8", errors="replace")) is not None
     )
 
 
