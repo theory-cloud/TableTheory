@@ -15,6 +15,11 @@
 #   * a pull request that declares no assignment asks nothing of its commits, so
 #     ordinary maintenance and accepted history are never re-judged.
 #
+#   * the check runs the way the required workflow runs it: through `--event` as
+#     well as through a body file, so a dispatch with no pull request skips instead
+#     of failing (ADV-TT923-R4-1) and a pull request delivered as an event payload is
+#     judged exactly like one delivered as a body file.
+
 # Fixtures are throwaway git repositories made here; nothing is pushed, tagged or
 # rewritten. The last control runs the check against this repository's own accepted
 # history for the assignment THE-3825 was filed about, which is why the check is
@@ -44,7 +49,7 @@ git_fixture() {
   git -C "${fixture}" -c user.name="Fixture" -c user.email="fixture@example.test" "$@"
 }
 
-# commit <message-file>: commit the current tree with an explicit message.
+# commit_fixture <message-file>: commit the current tree with an explicit message.
 commit_fixture() {
   local message_file="$1"
   echo "${RANDOM}${RANDOM}" >>"${fixture}/file.txt"
@@ -282,6 +287,151 @@ expect_fail "an opted-in range with no commits" "${base_sha}" "${base_sha}" \
 # A head that is not in the repository fails closed rather than passing blind.
 expect_fail "a head that is not present" "${base_sha}" "0000000000000000000000000000000000000000" \
   "is not present"
+
+# --- the --event path the required workflow actually uses (ADV-TT923-R4-1) ---
+# The required Quality Gates job runs `verify-factory-provenance.sh --event
+# "${GITHUB_EVENT_PATH}"`, and the manual rubric dispatch is that same job with no
+# pull request in the payload. The check printed its intended skip and then exited
+# 1, because `if ! python3 ...; then status=$?` read the negated status and lost the
+# reader's exit 3. These controls run that entry point, not a shortcut around it.
+event_file="${workdir}/event.json"
+
+# run_event [extra args]: run the check through --event and return its status.
+run_event() {
+  set +e
+  bash "${checker}" --event "${event_file}" --repo "${fixture}" "$@" >"${log}" 2>&1
+  local status=$?
+  set -e
+  return "${status}"
+}
+
+# write_event <body-file> <base> <head>: a payload shaped like the pull_request
+# event GitHub delivers, carrying the body the check reads its front matter from.
+write_event() {
+  python3 - "${event_file}" "$1" "$2" "$3" <<'PY'
+import json
+import sys
+
+event_path, body_path, base, head = sys.argv[1:5]
+with open(body_path, encoding="utf-8") as handle:
+    body = handle.read()
+event = {
+    "action": "synchronize",
+    "number": 923,
+    "pull_request": {
+        "number": 923,
+        "body": body,
+        "base": {"ref": "staging", "sha": base},
+        "head": {"ref": "fixture-head", "sha": head},
+    },
+    "repository": {"full_name": "theory-cloud/TableTheory", "private": False},
+}
+with open(event_path, "w", encoding="utf-8") as handle:
+    json.dump(event, handle)
+PY
+}
+
+# A workflow_dispatch run: no pull request, so a skip and a clean exit - and above
+# all no failure line after the skip.
+printf '%s' '{"workflow_dispatch":{}}' >"${event_file}"
+if ! run_event; then
+  cat "${log}" >&2 || true
+  fail "a workflow_dispatch event (no pull request) exited non-zero instead of skipping"
+fi
+grep -q "factory-provenance: SKIP" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "a workflow_dispatch event did not report the skip"
+}
+if grep -q "factory-provenance: FAIL" "${log}"; then
+  cat "${log}" >&2 || true
+  fail "a workflow_dispatch event reported a failure after its skip"
+fi
+echo "factory-provenance-policy: PASS skips a workflow_dispatch event without failing"
+
+# A production-shaped pull_request event whose commits carry the trailer passes.
+write_body <<'BODY'
+---
+assignment_id: asgn_fixture_harness
+linear_issue: THE-3825
+training_eligible: true
+---
+
+Fixture body delivered through the event payload.
+BODY
+write_event "${body}" "${base_sha}" "${carried_sha}"
+if ! run_event; then
+  cat "${log}" >&2 || true
+  fail "a valid pull_request event was rejected"
+fi
+grep -q "factory-provenance: PASS" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "a valid pull_request event did not pass"
+}
+echo "factory-provenance-policy: PASS accepts a valid pull_request event"
+
+# The same path still fails a commit that carries the wrong assignment's trailer.
+write_body <<'BODY'
+---
+assignment_id: asgn_somebody_else
+---
+
+Fixture body declaring an assignment the fixture commit does not name.
+BODY
+write_event "${body}" "${base_sha}" "${carried_sha}"
+if run_event; then
+  cat "${log}" >&2 || true
+  fail "a pull_request event declaring another assignment passed"
+fi
+grep -q "another assignment's trailer" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the event-path failure did not name the wrong assignment's trailer"
+}
+echo "factory-provenance-policy: PASS rejects a wrong assignment through the event path"
+
+# A pull request with a body but no front matter is ordinary maintenance: skip.
+write_body <<'BODY'
+## Summary
+
+Ordinary maintenance delivered through the event payload.
+BODY
+write_event "${body}" "${base_sha}" "${missing_sha}"
+if ! run_event; then
+  cat "${log}" >&2 || true
+  fail "an event payload carrying an ordinary-maintenance body did not skip"
+fi
+grep -q "factory-provenance: SKIP" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "an ordinary-maintenance event payload did not report the skip"
+}
+
+# An unreadable payload is a failure, never a skip.
+printf '%s' '{"pull_request": ' >"${event_file}"
+if run_event; then
+  cat "${log}" >&2 || true
+  fail "an unreadable event payload passed"
+fi
+grep -q "the event payload could not be read" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "an unreadable event payload did not report why it could not be read"
+}
+echo "factory-provenance-policy: PASS fails on an unreadable event payload"
+
+# A payload that is JSON but not an object fails the same way.
+printf '%s' '[]' >"${event_file}"
+if run_event; then
+  cat "${log}" >&2 || true
+  fail "a non-object event payload passed"
+fi
+
+# A missing payload fails closed.
+if bash "${checker}" --event "${workdir}/absent-event.json" --repo "${fixture}" >"${log}" 2>&1; then
+  cat "${log}" >&2 || true
+  fail "a missing event payload passed"
+fi
+grep -q "is missing" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "a missing event payload did not report that it is missing"
+}
 
 # --- the real history this was filed about --------------------------------
 # #922's seven commits are accepted history. The check must name them, and it must

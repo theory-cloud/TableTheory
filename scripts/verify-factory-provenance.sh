@@ -95,14 +95,30 @@ if [[ -n "${event_file}" ]]; then
     exit 1
   fi
   # A workflow_dispatch run has no pull request: there is nothing to bind the
-  # requirement to, so the check does not apply.
-  if ! python3 - "${event_file}" "${workdir}" <<'PY'
+  # requirement to, so the check does not apply. The reader signals that case with
+  # its own exit status (3), so the status is captured directly. It must not be
+  # captured from a negated command: `if ! python3 ...; then status=$?` reads the
+  # negated status, which is 0 exactly when the reader failed, so the 3 was lost
+  # and every `--event` run without a pull request - the manual rubric dispatch
+  # included - printed the intended skip and then failed as unreadable
+  # (ADV-TT923-R4-1).
+  set +e
+  python3 - "${event_file}" "${workdir}" <<'PY'
 import json
 import sys
 
 event_path, workdir = sys.argv[1], sys.argv[2]
-with open(event_path, encoding="utf-8") as handle:
-    event = json.load(handle)
+try:
+    with open(event_path, encoding="utf-8") as handle:
+        event = json.load(handle)
+except (OSError, UnicodeDecodeError, ValueError) as error:
+    # A payload that cannot be read is a failure, never a skip: report why and let
+    # the caller turn the non-zero status into its own FAIL line.
+    print(f"factory-provenance: the event payload {event_path} is unreadable: {error}", file=sys.stderr)
+    raise SystemExit(1)
+if not isinstance(event, dict):
+    print(f"factory-provenance: the event payload {event_path} is not a JSON object", file=sys.stderr)
+    raise SystemExit(1)
 pull_request = event.get("pull_request")
 if not pull_request:
     print("factory-provenance: SKIP (this run has no pull request to bind an assignment to)")
@@ -115,11 +131,12 @@ with open(f"{workdir}/base.txt", "w", encoding="utf-8") as handle:
 with open(f"{workdir}/head.txt", "w", encoding="utf-8") as handle:
     handle.write(((pull_request.get("head") or {}).get("sha") or "").strip())
 PY
-  then
-    status=$?
-    if [[ ${status} -eq 3 ]]; then
-      exit 0
-    fi
+  event_status=$?
+  set -e
+  if [[ ${event_status} -eq 3 ]]; then
+    exit 0
+  fi
+  if [[ ${event_status} -ne 0 ]]; then
     echo "factory-provenance: FAIL (the event payload could not be read)" >&2
     exit 1
   fi
