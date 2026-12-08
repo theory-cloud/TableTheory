@@ -70,12 +70,19 @@ if [[ ${#modules[@]} -eq 0 ]]; then
   exit 1
 fi
 
-# The suites refuse a non-loopback endpoint on their own; this is the lane's own
-# refusal, so a mispointed run never starts a build at all.
+# The suites refuse a non-local endpoint on their own; this is the lane's own
+# refusal, so a mispointed run never starts a build at all. Local means the
+# loopback interface or the gateway of the container this lane runs in - the same
+# definition the example's internal/testdb.IsLocalEndpoint applies, which is how a
+# Linux floor proof reaches the local backend without ever naming a hosted one.
 case "${endpoint}" in
-  http://localhost:*|http://127.0.0.1:*|http://0.0.0.0:*|http://\[::1\]:*) ;;
+  http://localhost:*|http://127.*|http://0.0.0.0:*|http://\[::1\]:*|\
+  http://host.docker.internal:*|http://gateway.docker.internal:*|\
+  https://localhost:*|https://127.*|https://\[::1\]:*|\
+  https://host.docker.internal:*|https://gateway.docker.internal:*)
+    ;;
   *)
-    echo "example-integration: FAIL (DYNAMODB_ENDPOINT must be a loopback URL, got '${endpoint}')" >&2
+    echo "example-integration: FAIL (DYNAMODB_ENDPOINT must name a local backend - loopback or the container gateway - got '${endpoint}')" >&2
     exit 1
     ;;
 esac

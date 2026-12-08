@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -504,14 +503,8 @@ func TestWarmWrongSecretsReuseTheCachedVerifier(t *testing.T) {
 }
 
 func isLoopbackEndpoint(endpoint string) bool {
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Host == "" {
-		return false
-	}
-	host := parsed.Hostname()
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	// The shared definition: loopback, or the gateway of the container this
+	// process runs in. A container floor proof reaches the local backend through
+	// that gateway, and no other name is local.
+	return testdb.IsLocalEndpoint(endpoint)
 }
