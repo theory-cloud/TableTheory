@@ -409,3 +409,81 @@ void test('a GetItem key DynamoDB normalizes is the same item', async () => {
     'a GetItem answers for the item its key names',
   );
 });
+
+const FramedClaim = defineModel({
+  name: 'FramedClaim',
+  table: { name: HELD_TABLE },
+  keys: {
+    partition: { attribute: 'PK', type: 'S' },
+    sort: { attribute: 'SK', type: 'S' },
+  },
+  attributes: [
+    { attribute: 'PK', type: 'S', roles: ['pk'] },
+    { attribute: 'SK', type: 'S', roles: ['sk'] },
+    { attribute: 'value', type: 'S', optional: true },
+    { attribute: 'createdAt', type: 'S', roles: ['created_at'] },
+    { attribute: 'updatedAt', type: 'S', roles: ['updated_at'] },
+  ],
+});
+
+void test('a key value holding the identity framing is a different key', async () => {
+  // Scan row 09: the creation-time identity used to be `name=value` components
+  // joined by NUL, so a value holding the separator plus the next component's
+  // framing rendered the identity of a genuinely different key. Only one of the
+  // two keys was read, and the other item was written with that item's stored
+  // creation time.
+  const { client: stateful, fake } = createStatefulDynamoDBClient();
+  const framedFirst = `x\u0000SK=S:y`;
+  const framedSecond = `y\u0000SK=S:z`;
+  await fake.client.send(
+    new PutItemCommand({
+      TableName: HELD_TABLE,
+      Item: {
+        PK: { S: framedFirst },
+        SK: { S: 'z' },
+        createdAt: { S: SEEDED },
+      },
+    }),
+  );
+  await fake.client.send(
+    new PutItemCommand({
+      TableName: HELD_TABLE,
+      Item: {
+        PK: { S: 'x' },
+        SK: { S: framedSecond },
+        createdAt: { S: SEEDED },
+      },
+    }),
+  );
+
+  const reads: BatchGetItemCommand[] = [];
+  const ddb = normalizingClient(stateful);
+  const send = sender(ddb);
+  const counted = {
+    async send(command: BatchGetItemCommand, options?: unknown) {
+      if (command instanceof BatchGetItemCommand) reads.push(command);
+      return send(command as never, options as never);
+    },
+  } as unknown as DynamoDBClient;
+
+  const theorydb = new TheorydbClient(counted, { now: () => FIXED_NOW })
+    .register(FramedClaim);
+
+  await theorydb.transactWrite([
+    { kind: 'put', model: 'FramedClaim', item: { PK: 'x', SK: framedSecond } },
+    {
+      kind: 'put',
+      model: 'FramedClaim',
+      item: { PK: framedFirst, SK: 'z' },
+    },
+  ]);
+
+  assert.equal(reads.length, 1, 'one batched read serves both puts');
+  const keys = (reads[0]?.input.RequestItems?.[HELD_TABLE]?.Keys ??
+    []) as Array<Record<string, AttributeValue>>;
+  assert.equal(
+    keys.length,
+    2,
+    'two distinct keys must both be read: a framed value must not merge them',
+  );
+});
