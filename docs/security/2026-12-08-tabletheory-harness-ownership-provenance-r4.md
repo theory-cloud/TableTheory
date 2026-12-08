@@ -449,4 +449,21 @@ the tables *it created*, and every R0 foreign/concurrent/adoption control still 
   standard lanes still finish clean (verified: no `tests-`, `cmd-local-` or `cmd-lambda-` tables remain).
 - **Residual — evidence scope does not cover the lane scripts** (R4-F5). Each lane change in R1 was
   followed by a re-collection of the affected records; the wide gate-scope change is still its own pass.
+- **R1-F4 — `scripts/evidence/floor-run.sh` needs a newer bash than macOS ships.**
+  `python_floor_setup="$(cat <<'FLOOR_SETUP' … )"` contains `case … esac`, and the `aarch64)` branch's
+  parenthesis ends the command substitution early under `/bin/bash` 3.2, so the heredoc body is parsed as
+  shell code and the run dies with `go_pin: unbound variable` before any container starts:
+
+  ```
+  $ bash scripts/evidence/floor-run.sh --profile linux-arm64 --gate go-integration --dynamodb-endpoint …/8000
+  scripts/evidence/floor-run.sh: line 129: go_pin: unbound variable
+  EXIT=1
+  $ /opt/homebrew/bin/bash --version | head -1
+  GNU bash, version 5.3.20(1)-release
+  ```
+
+  The same invocation with bash 5.3 in `PATH` collects the record normally, so this is a portability bug in
+  the evidence tooling (unrelated to this branch's changes) that makes floor collection depend on which
+  `bash` an operator's `PATH` resolves. The R1 floor record was produced with bash 5.3 and the workaround is
+  not committed here: fixing the tooling is its own change.
 - THE-3852 and THE-3853 remain separate follow-ups and were not folded into this work.
