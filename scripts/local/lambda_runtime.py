@@ -54,6 +54,15 @@ DEFAULT_TIMEOUT = 120
 RIE_READY_SECONDS = float(os.environ.get("TABLETHEORY_RIE_READY_SECONDS", "90"))
 CLOSED_DNS = "127.0.0.2"
 HANDLER_NAME = "handler.handler"
+# The path a readiness probe may speak to. It is deliberately *not* the
+# invocations endpoint: a GET there is an invocation, so probing it runs the
+# function early and, when the runtime has not finished INIT, overlapping probes
+# make the emulator reserve the same sandbox twice ("ReserveFailed:
+# AlreadyReserved") and panic with a nil-pointer dereference in
+# rapidcore.(*Server).Invoke, which kills the container and takes the row with
+# it. The emulator's own router answers 404 and runs nothing, which is the
+# answer readiness actually needs.
+READINESS_PATH = "/"
 
 
 class LambdaFailure(Exception):
@@ -467,16 +476,18 @@ class LambdaRuntime:
         """Report whether the emulator is serving, not merely listening.
 
         ``docker port`` proves a listener exists; the emulator's HTTP server can
-        still be starting. A request the emulator answers — with any status,
-        including the 4xx it returns for a method it does not serve — is what
-        proves the invocations endpoint is up.
+        still be starting. An HTTP answer — any status, including the 404 the
+        emulator returns for a path it does not serve — is what proves that the
+        process inside the container is serving requests.
+
+        The probe never touches the invocations endpoint: that endpoint invokes
+        the function, so it would run a handler before the row asks for it, and
+        repeated overlapping probes make the emulator reserve the same sandbox
+        twice and panic (see ``READINESS_PATH``).
         """
         if not cls._port_open(port):
             return "closed", f"port {port} is not accepting connections yet"
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{port}/2015-03-31/functions/function/invocations",
-            method="GET",
-        )
+        request = urllib.request.Request(f"http://127.0.0.1:{port}{READINESS_PATH}", method="GET")
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
             with opener.open(request, timeout=2) as response:

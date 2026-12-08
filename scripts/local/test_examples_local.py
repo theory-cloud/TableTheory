@@ -873,10 +873,10 @@ class LambdaImagePinTests(unittest.TestCase):
             self.assertIn("not an HTTP request", detail)
 
     def test_runtime_readiness_accepts_any_http_status(self) -> None:
-        """The emulator answers a method it does not serve with a 4xx.
+        """Any HTTP status is an answer; a 200 would be the wrong requirement.
 
-        That is still an answer: the invocations endpoint is up. Requiring a 200
-        would make readiness a property of the request rather than of the server.
+        The emulator answers a path it does not serve with a 404, so readiness
+        must not be a property of the request the probe happens to make.
         """
 
         class Handler(BaseHTTPRequestHandler):
@@ -899,6 +899,41 @@ class LambdaImagePinTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
+
+    def test_runtime_readiness_never_invokes_the_function(self) -> None:
+        """A readiness probe must never reach the invocations endpoint.
+
+        A GET to that endpoint is an invocation, not a liveness check: the
+        emulator runs the handler, and when the runtime has not finished INIT a
+        second overlapping probe makes it reserve the same sandbox twice
+        ("ReserveFailed: AlreadyReserved") and panic with a nil-pointer
+        dereference, killing the container and failing the row. That is what the
+        Lambda rows hit intermittently, so the probed path is pinned here.
+        """
+        seen: list[str] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 - http.server's spelling
+                seen.append(self.path)
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            state, detail = lambda_runtime.LambdaRuntime._rie_state(server.server_address[1])
+            self.assertEqual(state, "ready", detail)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.assertEqual(seen, [lambda_runtime.READINESS_PATH])
+        self.assertNotIn("invocations", lambda_runtime.READINESS_PATH)
 
     def test_runtime_readiness_budget_is_bounded_and_named(self) -> None:
         """A container that never becomes ready fails with its budget, not a hang."""
