@@ -1,6 +1,7 @@
 package isrcreation_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -113,6 +114,51 @@ func loadAccountingFixture(t *testing.T) accountingFixture {
 	return fixture
 }
 
+// isrReadConsistencyOps is every read op the discipline section must cover.
+var isrReadConsistencyOps = []string{"get_item", "query"}
+
+// readConsistencyViolations reports every read_consistency row that does not
+// declare a strongly consistent read, and every op the section never covers.
+//
+// The check is per row and never per op. Folding the declarations of one op
+// together lets a single true row mask a sibling row that pins an eventually
+// consistent read, so the very regression the section exists to forbid would
+// still pass: one false row beside one true row would leave the op looking
+// covered. Each row states one request a runtime compiles, and each has to hold
+// on its own.
+func readConsistencyViolations(rows []fixtureReadConsistency) []string {
+	declared := map[string]bool{}
+	problems := make([]string, 0, len(rows))
+	for _, row := range rows {
+		name := row.Name
+		if name == "" {
+			name = "<unnamed>"
+		}
+		known := false
+		for _, op := range isrReadConsistencyOps {
+			if row.Op == op {
+				known = true
+				break
+			}
+		}
+		if !known {
+			problems = append(problems,
+				fmt.Sprintf("%s: op %q is not one of %v", name, row.Op, isrReadConsistencyOps))
+			continue
+		}
+		if !row.ConsistentRead {
+			problems = append(problems, fmt.Sprintf("%s: consistent_read must be true", name))
+		}
+		declared[row.Op] = true
+	}
+	for _, op := range isrReadConsistencyOps {
+		if !declared[op] {
+			problems = append(problems, fmt.Sprintf("the fixture must declare a %s read", op))
+		}
+	}
+	return problems
+}
+
 func (s fixtureScope) scope() isrcreation.Scope {
 	return isrcreation.Scope{Tenant: s.Tenant, Route: s.Route, Policy: s.Policy}
 }
@@ -222,19 +268,8 @@ func TestSharedIsrCreationAccountingFixtureGoColumn(t *testing.T) {
 
 	t.Run("read consistency", func(t *testing.T) {
 		require.NotEmpty(t, fixture.ReadConsistency, "the fixture must declare the read discipline")
-		declared := map[string]bool{}
-		for _, row := range fixture.ReadConsistency {
-			switch row.Op {
-			case "get_item", "query":
-			default:
-				t.Fatalf("unknown read_consistency op %q", row.Op)
-			}
-			declared[row.Op] = declared[row.Op] || row.ConsistentRead
-		}
-		for _, op := range []string{"get_item", "query"} {
-			require.True(t, declared[op],
-				"the fixture must declare a strongly consistent %s read", op)
-		}
+		require.Empty(t, readConsistencyViolations(fixture.ReadConsistency),
+			"every read_consistency row must pin a strongly consistent read")
 
 		gets, queries := recordIsrCreationReadRequests(t)
 		require.GreaterOrEqual(t, len(gets), 2,

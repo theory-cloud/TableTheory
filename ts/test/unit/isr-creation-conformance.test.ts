@@ -162,6 +162,43 @@ function entryOf(row: FixtureRow): IsrCreationEntryRow | null {
   return entry;
 }
 
+const ISR_READ_OPS = ['get_item', 'query'] as const;
+
+/**
+ * Problems with the fixture's read-discipline rows, checked per row and never
+ * per op.
+ *
+ * Folding the declarations of one op together lets a single true row mask a
+ * sibling row that pins an eventually consistent read: the op still looks
+ * covered, so the very regression the section exists to forbid would pass. Each
+ * row states one request a runtime compiles, and each has to hold on its own.
+ */
+function readConsistencyViolations(
+  rows: readonly ReadConsistencyCase[],
+): string[] {
+  const declared = new Set<string>();
+  const problems: string[] = [];
+  for (const row of rows) {
+    const name = row.name || '<unnamed>';
+    if (!(ISR_READ_OPS as readonly string[]).includes(row.op)) {
+      problems.push(
+        `${name}: op ${JSON.stringify(row.op)} is not one of ${ISR_READ_OPS.join(' ')}`,
+      );
+      continue;
+    }
+    if (row.consistent_read !== true) {
+      problems.push(`${name}: consistent_read must be true`);
+    }
+    declared.add(row.op);
+  }
+  for (const op of ISR_READ_OPS) {
+    if (!declared.has(op)) {
+      problems.push(`the fixture must declare a ${op} read`);
+    }
+  }
+  return problems;
+}
+
 void test('shared ISR creation accounting fixture: TypeScript column', async (t) => {
   const fixture = loadFixture();
   const scope = scopeOf(fixture.scope);
@@ -311,19 +348,11 @@ void test('shared ISR creation accounting fixture: TypeScript column', async (t)
     // stateful seam records the read mode of every GetItem and Query the store
     // compiles, so an eventually consistent read cannot pass unobserved.
     assert.ok(fixture.read_consistency.length > 0);
-    const declared = new Map<string, boolean>();
-    for (const row of fixture.read_consistency) {
-      assert.ok(
-        row.op === 'get_item' || row.op === 'query',
-        `unknown read_consistency op ${String(row.op)}`,
-      );
-      declared.set(
-        row.op,
-        (declared.get(row.op) ?? false) || row.consistent_read,
-      );
-    }
-    assert.equal(declared.get('get_item'), true);
-    assert.equal(declared.get('query'), true);
+    assert.deepEqual(
+      readConsistencyViolations(fixture.read_consistency),
+      [],
+      'every read_consistency row must pin a strongly consistent read',
+    );
 
     const { client, fake } = createStatefulDynamoDBClient();
     const ddb = client as unknown as DynamoDBClient;
@@ -392,5 +421,66 @@ void test('variant digests distinguish query variants', () => {
   assert.notEqual(
     isrCreationVariantDigest('/products/red-shoes?color=red'),
     isrCreationVariantDigest('/products/red-shoes?color=blue'),
+  );
+});
+
+// The fixture section is only a control if a false row fails it. This is the
+// failing-first peer of the Go and Python checks: it takes the shipped
+// read_consistency rows, adds one eventually consistent row beside the true rows
+// for the same op, and requires the checker to name it. Under a per-op OR that
+// row is invisible, because the sibling true row already covers the op.
+void test('read consistency rejects a false row masked by a true row', () => {
+  const fixture = loadFixture();
+
+  assert.deepEqual(
+    readConsistencyViolations(fixture.read_consistency),
+    [],
+    'the shipped fixture rows must all pin a strongly consistent read',
+  );
+
+  const masked: ReadConsistencyCase[] = [
+    ...fixture.read_consistency,
+    {
+      name: 'a masked eventually consistent entry read',
+      op: 'get_item',
+      consistent_read: false,
+    },
+  ];
+  const violations = readConsistencyViolations(masked);
+  assert.ok(
+    violations.length > 0,
+    'a false row must fail even when a true row covers the same op',
+  );
+  assert.ok(
+    violations.includes(
+      'a masked eventually consistent entry read: consistent_read must be true',
+    ),
+    `the false row must be named, got ${JSON.stringify(violations)}`,
+  );
+
+  // A flipped shipped row is the same defect without an invented name.
+  const first = fixture.read_consistency[0];
+  assert.ok(first, 'the fixture must declare at least one read row');
+  const flipped = fixture.read_consistency.map((row, index) =>
+    index === 0 ? { ...row, consistent_read: false } : row,
+  );
+  const flippedViolations = readConsistencyViolations(flipped);
+  assert.ok(flippedViolations.length > 0);
+  assert.ok(
+    flippedViolations.includes(`${first.name}: consistent_read must be true`),
+    `the flipped row must be named, got ${JSON.stringify(flippedViolations)}`,
+  );
+
+  // Coverage is still required: dropping an op is a missing statement, not a
+  // vacuously satisfied one.
+  const onlyGets = fixture.read_consistency.filter((row) => row.op !== 'query');
+  assert.ok(readConsistencyViolations(onlyGets).length > 0);
+
+  const unknown = readConsistencyViolations([
+    { name: 'an unknown op', op: 'scan' as never, consistent_read: true },
+  ]);
+  assert.ok(
+    unknown.includes('an unknown op: op "scan" is not one of get_item query'),
+    `an unknown op must be named, got ${JSON.stringify(unknown)}`,
   );
 });

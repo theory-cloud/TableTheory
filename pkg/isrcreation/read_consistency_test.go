@@ -290,3 +290,48 @@ func recordIsrCreationReadRequests(t *testing.T) ([]*dynamodb.GetItemInput, []*d
 	return append([]*dynamodb.GetItemInput(nil), h.recorder.gets...),
 		append([]*dynamodb.QueryInput(nil), h.recorder.queries...)
 }
+
+// The fixture section is only a control if a false row fails it. This is the
+// failing-first peer of the TypeScript and Python checks: it takes the shipped
+// read_consistency rows, adds one eventually consistent row beside the true rows
+// for the same op, and requires the checker to name it. Under a per-op OR that
+// row is invisible, because the sibling true row already covers the op.
+func TestReproISRCreationReadConsistencyRejectsMaskedFalseRow(t *testing.T) {
+	fixture := loadAccountingFixture(t)
+
+	require.Empty(t, readConsistencyViolations(fixture.ReadConsistency),
+		"the shipped fixture rows must all pin a strongly consistent read")
+
+	masked := append([]fixtureReadConsistency(nil), fixture.ReadConsistency...)
+	masked = append(masked, fixtureReadConsistency{
+		Name:           "a masked eventually consistent entry read",
+		Op:             "get_item",
+		ConsistentRead: false,
+	})
+	violations := readConsistencyViolations(masked)
+	require.NotEmpty(t, violations,
+		"a false row must fail even when a true row covers the same op")
+	assert.Contains(t, violations, "a masked eventually consistent entry read: consistent_read must be true")
+
+	// A flipped shipped row is the same defect without an invented name: the
+	// section must fail on the row that declares it, not on the op it leaves.
+	flipped := append([]fixtureReadConsistency(nil), fixture.ReadConsistency...)
+	flipped[0].ConsistentRead = false
+	violations = readConsistencyViolations(flipped)
+	require.NotEmpty(t, violations)
+	assert.Contains(t, violations, flipped[0].Name+": consistent_read must be true")
+
+	// Coverage is still required: a section that stops declaring an op is a
+	// missing statement, not a vacuously satisfied one.
+	onlyGets := make([]fixtureReadConsistency, 0, len(fixture.ReadConsistency))
+	for _, row := range fixture.ReadConsistency {
+		if row.Op != "query" {
+			onlyGets = append(onlyGets, row)
+		}
+	}
+	require.NotEmpty(t, readConsistencyViolations(onlyGets))
+
+	unknown := []fixtureReadConsistency{{Name: "an unknown op", Op: "scan"}}
+	assert.Contains(t, readConsistencyViolations(unknown),
+		`an unknown op: op "scan" is not one of [get_item query]`)
+}
