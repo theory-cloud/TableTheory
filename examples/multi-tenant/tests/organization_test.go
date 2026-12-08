@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -75,12 +76,25 @@ func setupTestDB(t *testing.T) core.ExtendedDB {
 	return db
 }
 
+// fixtureNonce scopes a fixture's identifiers to one run.
+//
+// These tests share one DynamoDB Local with every other run of this package,
+// another package, and a developer's own copy. Fixed identifiers (org#test-123,
+// slug test-org, settings-test) therefore let a second run overwrite the first
+// run's rows and let a rerun after a failed run observe the previous run's state
+// — the collision recorded as adversary ADV-M3TT-R4-01.
+func fixtureNonce() string {
+	return strconv.FormatInt(time.Now().UnixNano(), 36)
+}
+
 func TestCreateOrganization(t *testing.T) {
 	db := setupTestDB(t)
 	handler := handlers.NewOrganizationHandler(db)
 
-	// Generate a unique slug for this test run to ensure conflict test works reliably
-	baseSlug := fmt.Sprintf("test-corp-%d", time.Now().UnixNano())
+	// Generate a unique slug for this test run to ensure conflict test works
+	// reliably, and scope the owner addresses to the run for the same reason.
+	nonce := fixtureNonce()
+	baseSlug := fmt.Sprintf("test-corp-%s", nonce)
 
 	tests := []struct {
 		name           string
@@ -93,7 +107,7 @@ func TestCreateOrganization(t *testing.T) {
 			payload: map[string]any{
 				"name":           "Test Corp",
 				"slug":           baseSlug,
-				"owner_email":    "test@test.com",
+				"owner_email":    "test-" + nonce + "@test.com",
 				"owner_password": "owner-password-1",
 			},
 			expectedStatus: http.StatusOK,
@@ -112,8 +126,8 @@ func TestCreateOrganization(t *testing.T) {
 			name: "Create organization with free plan",
 			payload: map[string]any{
 				"name":           "Free Corp",
-				"slug":           fmt.Sprintf("free-corp-%d", time.Now().UnixNano()),
-				"owner_email":    "free@test.com",
+				"slug":           fmt.Sprintf("free-corp-%s", nonce),
+				"owner_email":    "free-" + nonce + "@test.com",
 				"owner_password": "owner-password-2",
 			},
 			expectedStatus: http.StatusOK,
@@ -136,7 +150,7 @@ func TestCreateOrganization(t *testing.T) {
 			payload: map[string]any{
 				"name":           "Duplicate Corp",
 				"slug":           baseSlug, // Same as first test
-				"owner_email":    "dup@test.com",
+				"owner_email":    "dup-" + nonce + "@test.com",
 				"owner_password": "owner-password-3",
 			},
 			expectedStatus: http.StatusConflict,
@@ -171,16 +185,19 @@ func TestGetOrganization(t *testing.T) {
 	// Create a test organization and the active administrator its routes
 	// require. The non-existent-organization case still needs a stored principal
 	// bound to that organization so the handler reaches the organization lookup.
+	nonce := fixtureNonce()
+	presentOrgID := "org#" + nonce
+	missingOrgID := "org#missing-" + nonce
 	org := &models.Organization{
-		ID:     "org#test-123",
+		ID:     presentOrgID,
 		Name:   "Test Organization",
-		Slug:   "test-org",
+		Slug:   "test-org-" + nonce,
 		Plan:   "pro",
 		Status: "active",
 	}
 	err := db.Model(org).Create()
 	require.NoError(t, err)
-	for _, orgID := range []string{"org#test-123", "org#non-existent"} {
+	for _, orgID := range []string{presentOrgID, missingOrgID} {
 		require.NoError(t, db.Model(&models.User{
 			ID:       orgID + "#user#admin",
 			OrgID:    orgID,
@@ -199,12 +216,12 @@ func TestGetOrganization(t *testing.T) {
 	}{
 		{
 			name:           "Get existing organization",
-			orgID:          "test-123",
+			orgID:          strings.TrimPrefix(presentOrgID, "org#"),
 			expectedStatus: http.StatusOK,
 		},
 		{
 			name:           "Get non-existent organization",
-			orgID:          "non-existent",
+			orgID:          strings.TrimPrefix(missingOrgID, "org#"),
 			expectedStatus: http.StatusNotFound,
 		},
 	}
@@ -240,10 +257,12 @@ func TestUpdateOrganizationSettings(t *testing.T) {
 	handler := handlers.NewOrganizationHandler(db)
 
 	// Create a test organization
+	nonce := fixtureNonce()
+	orgID := "org#" + nonce
 	org := &models.Organization{
-		ID:     "org#test-456",
+		ID:     orgID,
 		Name:   "Settings Test Org",
-		Slug:   "settings-test",
+		Slug:   "settings-test-" + nonce,
 		Plan:   "starter",
 		Status: "active",
 		Settings: models.OrgSettings{
@@ -254,11 +273,11 @@ func TestUpdateOrganizationSettings(t *testing.T) {
 	err := db.Model(org).Create()
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&models.User{
-		ID:       "org#test-456#user#admin",
-		OrgID:    "org#test-456",
+		ID:       orgID + "#user#admin",
+		OrgID:    orgID,
 		UserID:   "user#admin",
-		Email:    "settings-admin@example.test",
-		OrgEmail: "org#test-456#settings-admin@example.test",
+		Email:    "settings-admin-" + nonce + "@example.test",
+		OrgEmail: orgID + "#settings-admin@example.test",
 		Role:     models.RoleAdmin,
 		Status:   models.UserStatusActive,
 	}).Create())
@@ -271,14 +290,15 @@ func TestUpdateOrganizationSettings(t *testing.T) {
 	}
 
 	body, _ := json.Marshal(newSettings)
-	req := httptest.NewRequest("PUT", "/organizations/test-456/settings", bytes.NewReader(body))
+	orgPathID := strings.TrimPrefix(orgID, "org#")
+	req := httptest.NewRequest("PUT", "/organizations/"+orgPathID+"/settings", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = mux.SetURLVars(req, map[string]string{"org_id": "test-456"})
+	req = mux.SetURLVars(req, map[string]string{"org_id": orgPathID})
 
 	// Add user and organization context. The caller's token is bound to the
 	// organization it is updating.
 	ctx := context.WithValue(req.Context(), "user_id", "user#admin")
-	ctx = context.WithValue(ctx, "org_id", "org#test-456")
+	ctx = context.WithValue(ctx, "org_id", orgID)
 	req = req.WithContext(ctx)
 
 	rr := httptest.NewRecorder()
@@ -315,12 +335,13 @@ func TestOrganizationPlanLimits(t *testing.T) {
 		{"enterprise", 0, 0, 0, true},
 	}
 
+	planNonce := fixtureNonce()
 	for i, p := range plans {
 		t.Run(p.plan+" plan signup", func(t *testing.T) {
 			payload := map[string]any{
 				"name":           "Plan Test Corp",
-				"slug":           fmt.Sprintf("plan-test-corp-%d-%d", i, time.Now().UnixNano()),
-				"owner_email":    "plan@test.com",
+				"slug":           fmt.Sprintf("plan-test-corp-%d-%s", i, planNonce),
+				"owner_email":    fmt.Sprintf("plan-%d-%s@test.com", i, planNonce),
 				"owner_password": "owner-password-4",
 			}
 			if p.plan != "" {
@@ -351,5 +372,83 @@ func TestOrganizationPlanLimits(t *testing.T) {
 			assert.Equal(t, float64(p.expectedProj), limits["max_projects"])
 			assert.Equal(t, float64(p.expectedAPIs), limits["max_api_requests"])
 		})
+	}
+}
+
+// ADV-M3TT-R4-02: Organization.Slug is declared `sparse` but, before this test,
+// carried no `omitempty`, so an organization created without a slug wrote
+// `slug: ""` as the gsi-slug partition key and DynamoDB rejected the entire item
+// with a ValidationException. The example never creates one without a slug, which
+// is why the note was latent rather than live — but the model is a public shape,
+// and a sparse key that is written empty is not sparse.
+func TestReproOrganizationSlugSparseFieldIsOmitted(t *testing.T) {
+	db := setupTestDB(t)
+
+	org := &models.Organization{
+		ID:     fmt.Sprintf("org#sparse-%d", time.Now().UnixNano()),
+		Name:   "Sparse Key Org",
+		Plan:   models.PlanFree,
+		Status: "active",
+	}
+
+	require.NoError(t, db.Model(org).Create(),
+		"an organization without a slug must be storable: a sparse index key is omitted, not written empty")
+
+	var stored models.Organization
+	require.NoError(t, db.Model(&models.Organization{ID: org.ID}).First(&stored))
+	assert.Empty(t, stored.Slug, "the stored row carries no slug")
+	assert.Equal(t, org.Name, stored.Name)
+}
+
+// ADV-M3TT-R4-01: the fixtures in this package used to identify their rows with
+// constants (org#test-123, slug test-org, settings-test, org#test-456). Two runs
+// against the same DynamoDB Local — two package runs, two packages, or a rerun
+// after a failed run — then wrote the same primary keys: the later run overwrote
+// the earlier one's organization, and a rerun observed the state a previous run
+// left behind instead of building its own.
+//
+// The two fixture scopes below are what the tests in this file use, so the
+// assertion is that they produce distinct rows that both survive.
+func TestReproFixtureIdentifiersAreRunScoped(t *testing.T) {
+	db := setupTestDB(t)
+
+	type scope struct {
+		orgID string
+		slug  string
+		name  string
+	}
+	build := func(label string) scope {
+		nonce := fixtureNonce()
+		return scope{
+			orgID: "org#scope-" + nonce + "-" + label,
+			slug:  "scope-" + nonce + "-" + label,
+			name:  "Scoped " + label,
+		}
+	}
+
+	first := build("first")
+	second := build("second")
+	require.NotEqual(t, first.orgID, second.orgID,
+		"two fixture scopes must not address one row")
+	require.NotEqual(t, first.slug, second.slug,
+		"two fixture scopes must not claim one slug")
+
+	for _, fixture := range []scope{first, second} {
+		require.NoError(t, db.Model(&models.Organization{
+			ID:     fixture.orgID,
+			Slug:   fixture.slug,
+			Name:   fixture.name,
+			Plan:   models.PlanFree,
+			Status: "active",
+		}).Create())
+	}
+
+	// Both rows are readable with their own content: the second write did not
+	// replace the first.
+	for _, fixture := range []scope{first, second} {
+		var stored models.Organization
+		require.NoError(t, db.Model(&models.Organization{ID: fixture.orgID}).First(&stored))
+		assert.Equal(t, fixture.name, stored.Name)
+		assert.Equal(t, fixture.slug, stored.Slug)
 	}
 }

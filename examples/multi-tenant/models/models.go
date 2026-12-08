@@ -6,8 +6,13 @@ import (
 
 // Organization represents a tenant in the multi-tenant system
 type Organization struct {
-	ID             string      `theorydb:"pk" json:"id"`
-	Slug           string      `theorydb:"index:gsi-slug,pk,sparse" json:"slug"`
+	ID string `theorydb:"pk" json:"id"`
+	// Slug is a sparse GSI key: an organization without a slug must omit the
+	// attribute entirely. `sparse` allocates an index slot only for items that
+	// carry a value, but only `omitempty` keeps the attribute out of the item —
+	// without it an empty slug was written as "" into the index key and DynamoDB
+	// rejected the whole write (adversary ADV-M3TT-R4-02).
+	Slug           string      `theorydb:"index:gsi-slug,pk,sparse,omitempty" json:"slug,omitempty"`
 	Name           string      `json:"name"`
 	Domain         string      `theorydb:"index:gsi-domain,pk,sparse,omitempty" json:"domain,omitempty"`
 	Plan           string      `json:"plan"`   // free, starter, pro, enterprise
