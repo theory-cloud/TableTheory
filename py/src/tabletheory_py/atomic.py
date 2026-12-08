@@ -25,6 +25,7 @@ from botocore.exceptions import ClientError
 
 from .aws_errors import map_client_error as _map_client_error
 from .errors import ConditionFailedError, ValidationError
+from .write_policy import assert_mutable_write_policy, assert_protected_fields_can_mutate
 
 _ATTRIBUTE_REF = "#atomic_attribute"
 _OPERAND_REF = ":atomic_operand"
@@ -81,6 +82,15 @@ class AtomicPrimitives:
         storage_type = self._attribute_storage_type(attr_def)
         if storage_type != "N" or attr_def.set:
             raise ValidationError(f"{attribute} must be a numeric attribute, found {storage_type}")
+
+        # The primitives are generic high-level write APIs, so the model's
+        # declared mutation policy applies to them exactly as it applies to the
+        # query, transaction and batch writers: a ``write_once`` model may be
+        # created but not mutated, and a protected attribute never changes
+        # through a generic mutation. Reading the policy here is what stops a
+        # counter increment from being the narrowest bypass of it.
+        assert_mutable_write_policy(self._model, f"atomic write to {attr_def.attribute_name}")
+        assert_protected_fields_can_mutate(self._model, (attr_def.attribute_name,))
         return attr_def
 
     def _atomic_request(self: Any, pk: Any, sk: Any | None, attribute: str) -> tuple[Any, dict[str, Any]]:

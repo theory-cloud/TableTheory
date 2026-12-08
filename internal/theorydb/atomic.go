@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -177,6 +178,9 @@ func (db *DB) resolveAtomicTarget(model any, attribute string) (atomicTarget, er
 	if err != nil {
 		return atomicTarget{}, err
 	}
+	if err := atomicWritePolicyError(metadata, attributeName); err != nil {
+		return atomicTarget{}, err
+	}
 
 	key, err := db.atomicPrimaryKey(model, metadata)
 	if err != nil {
@@ -227,6 +231,30 @@ func atomicAttributeName(metadata *model.Metadata, attribute string) (string, er
 	}
 
 	return fieldMeta.DBName, nil
+}
+
+// atomicWritePolicyError applies the model's declared mutation policy to an
+// atomic write.
+//
+// The primitives are generic high-level write APIs, and the model contract is
+// that `write_once` models may be created but not mutated, and that a declared
+// protected attribute never changes through a generic mutation. The query,
+// transaction and batch writers already refuse both; without this the same model
+// was mutable through Increment and Advance, which is the narrowest possible way
+// around a policy the model author declared.
+func atomicWritePolicyError(metadata *model.Metadata, attributeName string) error {
+	if metadata == nil {
+		return nil
+	}
+	if metadata.WritePolicy.Mode == model.WritePolicyModeWriteOnce {
+		return fmt.Errorf("%w: atomic write to %s", theorydbErrors.ErrImmutableModelMutation, attributeName)
+	}
+	for _, protected := range metadata.WritePolicy.ProtectedAttributes {
+		if strings.TrimSpace(protected) == attributeName {
+			return fmt.Errorf("%w: %s", theorydbErrors.ErrProtectedFieldMutation, attributeName)
+		}
+	}
+	return nil
 }
 
 // isAtomicNumericType reports whether a Go field marshals to a DynamoDB number,

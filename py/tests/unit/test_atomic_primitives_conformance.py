@@ -146,3 +146,50 @@ def test_atomic_primitives_refuse_attributes_they_must_not_rewrite() -> None:
 
 def test_advance_result_is_the_reported_shape() -> None:
     assert AdvanceResult(advanced=True, value=3).value == 3
+
+
+@dataclass(frozen=True)
+class WriteOnceItem:
+    pk: str = theorydb_field(name="PK", roles=["pk"])
+    sk: str = theorydb_field(name="SK", roles=["sk"])
+    counter: int = theorydb_field(name="counter", default=0)
+    pinned_floor: int = theorydb_field(name="pinnedFloor", default=0)
+
+
+def test_repro_row10_atomic_primitives_honour_the_model_write_policy() -> None:
+    """Scan row 10 (commit:dc672aff): the atomic primitives are generic writes.
+
+    A model that declares ``write_once`` may be created but not mutated, and a
+    declared protected attribute never changes through a generic mutation. The
+    primitives were the only generic write path that never read the policy.
+    """
+    from tabletheory_py import ImmutableModelMutationError, ProtectedFieldMutationError, WritePolicy
+
+    client = StatefulDynamoDBClient()
+    model = ModelDefinition.from_dataclass(
+        WriteOnceItem,
+        table_name="atomic_write_policy",
+        write_policy=WritePolicy(mode="write_once"),
+    )
+    table = Table(model, client=client)
+
+    with pytest.raises(ImmutableModelMutationError):
+        table.increment("WO", "STATE", "counter")
+    with pytest.raises(ImmutableModelMutationError):
+        table.advance("WO", "STATE", "counter", 5)
+
+    protected_model = ModelDefinition.from_dataclass(
+        WriteOnceItem,
+        table_name="atomic_protected_policy",
+        write_policy=WritePolicy(mode="mutable", protected_attributes=("pinnedFloor",)),
+    )
+    protected = Table(protected_model, client=client)
+
+    with pytest.raises(ProtectedFieldMutationError):
+        protected.increment("PROTECTED", "STATE", "pinnedFloor")
+    with pytest.raises(ProtectedFieldMutationError):
+        protected.advance("PROTECTED", "STATE", "pinnedFloor", 5)
+
+    # The ordinary control: the unprotected counter on the same model still
+    # increments, so the refusal is scoped to the declared policy.
+    assert protected.increment("PROTECTED", "STATE", "counter") == 1
