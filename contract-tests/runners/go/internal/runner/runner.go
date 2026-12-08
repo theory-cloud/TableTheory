@@ -184,10 +184,7 @@ func (r *Runner) runStep(t require.TestingT, ctx context.Context, s *scenario.Sc
 		if err != nil {
 			return
 		}
-		require.Equal(t, step.Expect.TTLStatus, status, "ttl status")
-		if step.Expect.TTLAttribute != "" {
-			require.Equal(t, step.Expect.TTLAttribute, attribute, "ttl attribute")
-		}
+		assertTTLExpectation(t, step.Expect, status, attribute)
 		return
 
 	case "dms_parse", "dms_get":
@@ -1274,4 +1271,22 @@ func RepoRootFromModuleDir() (string, error) {
 	// repo root is 5 levels up.
 	dir := filepath.Dir(file)
 	return filepath.Clean(filepath.Join(dir, "..", "..", "..", "..", "..")), nil
+}
+
+// assertTTLExpectation compares an observed time-to-live description with what
+// the scenario asked for.
+//
+// The scenario loader accepts an attribute-only expectation
+// (`expect.ttl_attribute` with no `ttl_status`), so each half is asserted only
+// when the scenario names it. Asserting the always-observed status against an
+// absent expectation made every attribute-only step fail in Go while TypeScript
+// and Python honoured the same scenario file — one shared scenario, two outcomes
+// (scan row 40).
+func assertTTLExpectation(t require.TestingT, expect scenario.Expectation, status, attribute string) {
+	if expect.TTLStatus != "" {
+		require.Equal(t, expect.TTLStatus, status, "ttl status")
+	}
+	if expect.TTLAttribute != "" {
+		require.Equal(t, expect.TTLAttribute, attribute, "ttl attribute")
+	}
 }
