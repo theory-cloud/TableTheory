@@ -9,32 +9,32 @@
         "--frozen",
         "--all-extras"
       ],
-      "durationSeconds": 3.095,
+      "durationSeconds": 3.682,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T00:39:33Z",
+      "finishedAt": "2026-12-08T11:05:04Z",
       "id": "py-sync",
-      "inputsDigest": "sha256:f2136547dfb7a38667700655aa05a907c012057899174e88c48dd92daabea48b",
-      "logDigest": "sha256:390877eac47ae0c518482cfdd15556ce58020b948754894667288192fa2a9481",
-      "logRef": "gov-infra/evidence/validation/local/py-py-sync-20261208T003930Z-18.log",
+      "inputsDigest": "sha256:5f6215b0c45252939de48de754f8d4117d0a9818b5f95ac50f460f3fe9ac52b7",
+      "logDigest": "sha256:783413c239f40ae7c0deeb29a105b5ee7d6a84aaae4b9921d4d7f181bd0e462b",
+      "logRef": "gov-infra/evidence/validation/local/py-py-sync-20261208T110501Z-18.log",
       "reused": false,
-      "startedAt": "2026-12-08T00:39:30Z"
+      "startedAt": "2026-12-08T11:05:01Z"
     },
     {
       "argv": [
         "bash",
         "scripts/verify-python-static.sh"
       ],
-      "durationSeconds": 4.888,
+      "durationSeconds": 5.387,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T00:39:38Z",
+      "finishedAt": "2026-12-08T11:05:10Z",
       "id": "py-static",
-      "inputsDigest": "sha256:d63e0852fe1605468e724a1ab55924f8c462f34eb2e4b9ce0663065f8e3ec691",
-      "logDigest": "sha256:f4e7adc5cf327f00b1d0695459a784844099f7bb60d7d8f396f5f69f0d6f0601",
-      "logRef": "gov-infra/evidence/validation/local/py-py-static-20261208T003933Z-18.log",
+      "inputsDigest": "sha256:549b667fbfa79d8350a00f55818569a19070dbf7fd3e201742a6ac6cbf6aa613",
+      "logDigest": "sha256:571e93c5ffbb515a44ff60acb1e63f2d75f04decfb633c3c4a2523044737195a",
+      "logRef": "gov-infra/evidence/validation/local/py-py-static-20261208T110504Z-18.log",
       "reused": false,
-      "startedAt": "2026-12-08T00:39:33Z"
+      "startedAt": "2026-12-08T11:05:04Z"
     },
     {
       "argv": [
@@ -46,16 +46,16 @@
         "unit",
         "--record-only"
       ],
-      "durationSeconds": 6.688,
+      "durationSeconds": 8.238,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T00:39:45Z",
+      "finishedAt": "2026-12-08T11:05:18Z",
       "id": "py-coverage",
-      "inputsDigest": "sha256:3ae0af42dc1adf32e2dd8fc4edddd1a2c9bf757efd258531b64bfee0ae72917d",
-      "logDigest": "sha256:1b2d61af83142d7e45c4faa04f64bc6d05397e56d6d93c59a3503c8e25812fcf",
-      "logRef": "gov-infra/evidence/validation/local/py-py-coverage-20261208T003938Z-18.log",
+      "inputsDigest": "sha256:c8758e36b493610e49053777fdb75933c88d4da5b4d78f5a5c37f2b498889d1d",
+      "logDigest": "sha256:763b31f1b81eb7af291c56f36fb01efb21db0e9f58d1b4d0b84bb836a87e8480",
+      "logRef": "gov-infra/evidence/validation/local/py-py-coverage-20261208T110510Z-18.log",
       "reused": false,
-      "startedAt": "2026-12-08T00:39:38Z"
+      "startedAt": "2026-12-08T11:05:10Z"
     },
     {
       "argv": [
@@ -67,16 +67,16 @@
         "-q",
         "tests/integration"
       ],
-      "durationSeconds": 2.586,
+      "durationSeconds": 2.714,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T00:39:47Z",
+      "finishedAt": "2026-12-08T11:05:21Z",
       "id": "py-integration",
-      "inputsDigest": "sha256:b597c95a1a19f633f14508a59e2a2b3e76cbeecbcc2f216138606022632540a1",
-      "logDigest": "sha256:6911e539a7c922496fc6ce9073a6f97d2c91aec3ddb587aa072cefb9f365fd94",
-      "logRef": "gov-infra/evidence/validation/local/py-py-integration-20261208T003945Z-18.log",
+      "inputsDigest": "sha256:88666d8840d1126d673c62544f2801fc92492d93c751281eb408c3b50862d3f3",
+      "logDigest": "sha256:324d1555994187034c52e4f4a5743f02dac1e5eec3dee090881a10d0b2691064",
+      "logRef": "gov-infra/evidence/validation/local/py-py-integration-20261208T110518Z-18.log",
       "reused": false,
-      "startedAt": "2026-12-08T00:39:45Z"
+      "startedAt": "2026-12-08T11:05:18Z"
     },
     {
       "argv": [
@@ -85,16 +85,16 @@
         "--language",
         "py"
       ],
-      "durationSeconds": 5.142,
+      "durationSeconds": 6.211,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T00:39:52Z",
+      "finishedAt": "2026-12-08T11:05:27Z",
       "id": "py-consumer-install",
-      "inputsDigest": "sha256:46e66515dad6d558f6a124e1ff0cc46b3396bba058b16c7fabeabd52de101c09",
-      "logDigest": "sha256:85c43438f799642245411abdcfc02b7ab52d6647092837f2d3c8ea1b38d95621",
-      "logRef": "gov-infra/evidence/validation/local/py-py-consumer-install-20261208T003947Z-18.log",
+      "inputsDigest": "sha256:c57375108f326f430e8c51eaaf7a30d0e1fc98a77bbd3b3b622e362cd9a3f9c3",
+      "logDigest": "sha256:d8573104140ece800df0eaf44456145e2c31fec148b18b0a3c40f369dbc68e5f",
+      "logRef": "gov-infra/evidence/validation/local/py-py-consumer-install-20261208T110521Z-18.log",
       "reused": false,
-      "startedAt": "2026-12-08T00:39:47Z"
+      "startedAt": "2026-12-08T11:05:21Z"
     }
   ],
   "consumed": [],
@@ -116,17 +116,17 @@
   },
   "profile": "floor-py3.12",
   "reason": "",
-  "recordedAt": "2026-12-08T00:39:52Z",
+  "recordedAt": "2026-12-08T11:05:27Z",
   "releaseOnly": {
-    "digest": "sha256:374b229f7273b39aba4c4d4d19f912fdb87b2b5f67d579e32fa876f8e7ac6a3a",
+    "digest": "sha256:dc3ac0ba8ddbfb6593f2ec8c34ccfda9dc48e259491c354d376f5ffd0bc01444",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "7.0.1"
+    "version": "7.0.2"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:2a9a644f01196384c5bbc37480ddc594fc099525f317c63d5b33add63fb4e745",
+    "digest": "sha256:faaecd028a87d52c9aa0c3f347908cf27fe0c05297c0e5ccd7ece39ef0fa110b",
     "fileCount": 258,
     "paths": [
       "py/",
@@ -143,8 +143,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:cd474bfdc35da2af7539db3e950eb8b42eed053dca2e9017c4a39b684f815da1",
-    "fileCount": 1380
+    "digest": "sha256:60a9f868dc39365f9cbfb173b15d91fbd9a42251daa7d2c37830a16c57e4b435",
+    "fileCount": 1387
   },
   "verdict": "PASS"
 }

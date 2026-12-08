@@ -209,15 +209,49 @@ if (outbox.operation !== 'lambda_alias_update') {
   );
 }
 
+// A stale optimistic-lock version must be rejected by the same transaction path,
+// proving the version condition is live. The retry carries fresh event and outbox
+// keys on purpose: replaying the original command reuses immutable row keys whose
+// `attribute_not_exists` conditions alone would cancel the transaction, so "it
+// threw" could pass with the version condition removed (scan row 41). With fresh
+// keys the version condition is the only one that can fail, and the rejection is
+// attributed to it rather than to any error.
+const staleObservedAt = '2026-04-24T19:00:01Z';
+const staleTransition = {
+  ...transition,
+  eventItem: {
+    ...transition.eventItem,
+    SK: `EVENT#${staleObservedAt}#${releaseId}`,
+    at: staleObservedAt,
+  },
+  outboxItem: {
+    ...transition.outboxItem,
+    SK: `OUTBOX#lambda-alias#${releaseId}#stale`,
+    nextAttemptAt: staleObservedAt,
+  },
+};
 let staleRejected = false;
 try {
-  await transitionReleaseState(db, transition);
-} catch {
-  staleRejected = true;
+  await transitionReleaseState(db, staleTransition);
+} catch (err) {
+  const code = (err as { code?: string }).code;
+  const message = err instanceof Error ? err.message : String(err);
+  staleRejected =
+    code === 'ErrConditionFailed' ||
+    code === 'ErrVersionConflict' ||
+    /versionConflict|conditional/i.test(message);
 }
 if (!staleRejected) {
   throw new Error(
-    'stale expectedVersion transition succeeded; want a condition failure',
+    'stale expectedVersion transition succeeded or failed for another reason; want a version-condition failure',
+  );
+}
+const afterStale = await db.get('ReleaseStateActual', actualKey);
+if (Number(afterStale.version) !== version) {
+  throw new Error(
+    `a rejected stale write changed the version to ${String(
+      afterStale.version,
+    )}; want ${version}`,
   );
 }
 

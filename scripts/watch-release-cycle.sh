@@ -332,7 +332,16 @@ if [[ "${skip_github}" -eq 0 ]] && command -v gh >/dev/null 2>&1 && gh auth stat
       gh api "repos/${github_repo}/branches/${branch}/protection/required_status_checks" 2>/dev/null || true
     )"
     if [[ -z "${protection_json}" ]]; then
-      warn "branch ${branch} required status checks are not readable (needs admin); verify 'Require branches to be up to date before merging' manually"
+      # A watchpoint that cannot read the setting has not verified it. In
+      # observation mode that is a WARN so a contributor without admin can still
+      # see the rest of the report; in strict mode (the pre-merge and pre-release
+      # gate) it is a FAIL, because passing a gate on an unread setting is the
+      # same as not having the gate.
+      if [[ "${strict}" -eq 1 ]]; then
+        fail "branch ${branch} required status checks are not readable (needs admin), so the up-to-date requirement cannot be verified in strict mode"
+      else
+        warn "branch ${branch} required status checks are not readable (needs admin); verify 'Require branches to be up to date before merging' manually"
+      fi
       continue
     fi
     strict_value="$(release_cycle_json_string_value "${protection_json}" strict)"

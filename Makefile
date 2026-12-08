@@ -24,12 +24,35 @@ DYNAMODB_LOCAL_IMAGE ?= amazon/dynamodb-local:3.1.0@sha256:7ef4a2c45b58c2901e70a
 # shared :8000 convention). docker-up resolves the same endpoint so a suite run
 # on another port never silently starts a second, unused local backend.
 DYNAMODB_ENDPOINT ?= http://localhost:8000
+# DYNAMODB_ENDPOINT is interpolated into shell commands below, so a value carrying
+# a shell metacharacter was a command-injection surface: `make docker-up
+# DYNAMODB_ENDPOINT='http://localhost:8000; rm -rf ...'` ran the second command as
+# part of the `if` condition list (scan row 43). The value must be a plain http(s)
+# URL; anything else is refused before a recipe runs.
+#
+# The check uses make's own functions, so no candidate value is ever spliced into
+# shell text by the check itself. Make's `$(shell ...)` expansion inside a
+# command-line variable assignment happens before this line and cannot be
+# prevented from a Makefile; that limit is recorded with the scan disposition.
+DYNAMODB_ENDPOINT_FORBIDDEN := ; & | $ ` ' " ( ) < > { } \\ * ? ! ~ # % ^
+DYNAMODB_ENDPOINT_BADCHAR := $(firstword $(strip $(foreach c,$(DYNAMODB_ENDPOINT_FORBIDDEN),$(if $(findstring $(c),$(DYNAMODB_ENDPOINT)),<$(c)>))))
+DYNAMODB_ENDPOINT_SCHEME_OK := $(if $(filter http://% https://%,$(DYNAMODB_ENDPOINT)),ok)
+DYNAMODB_ENDPOINT_WORD_COUNT := $(words $(DYNAMODB_ENDPOINT))
+ifneq ($(DYNAMODB_ENDPOINT_BADCHAR),)
+$(error DYNAMODB_ENDPOINT must be a plain http(s) URL with no shell metacharacters, got $(DYNAMODB_ENDPOINT_BADCHAR) in '$(DYNAMODB_ENDPOINT)')
+endif
+ifeq ($(DYNAMODB_ENDPOINT_SCHEME_OK),)
+$(error DYNAMODB_ENDPOINT must start with http:// or https://, got '$(DYNAMODB_ENDPOINT)')
+endif
+ifneq ($(DYNAMODB_ENDPOINT_WORD_COUNT),1)
+$(error DYNAMODB_ENDPOINT must be one word with no whitespace, got '$(DYNAMODB_ENDPOINT)')
+endif
 # Deletes below are repository-relative. Anchoring them to the directory that
 # holds this Makefile is what stops `make -f /path/to/Makefile clean` (or any
 # other invocation from a foreign working directory) from removing an unrelated
 # project's ts/coverage, py/build or build/lambda trees.
 REPO_DIR := $(patsubst %/,%,$(dir $(abspath $(firstword $(MAKEFILE_LIST)))))
-DDB_LOCAL_PROBE := go run ./internal/dynamodbprobe/cmd/dynamodb-local-check -endpoint $(DYNAMODB_ENDPOINT)
+DDB_LOCAL_PROBE := go run ./internal/dynamodbprobe/cmd/dynamodb-local-check -endpoint '$(DYNAMODB_ENDPOINT)'
 
 # Default target
 all: fmt lint test build

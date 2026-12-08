@@ -264,3 +264,26 @@ def test_creation_time_reads_are_grouped_per_table() -> None:
 
     assert _stored_created_at(client, _HELD_TABLE, "8") == _SEEDED
     assert _stored_created_at(client, _TOKEN_TABLE, "9") == "2020-06-07T08:09:10.000000002Z"
+
+
+def test_repro_row09_key_framing_inside_a_value_is_a_different_key() -> None:
+    """A key *value* holding the identity framing must not merge two items.
+
+    Scan row 09: the identity used to be ``name=value`` components joined by NUL,
+    so a value holding the separator plus the next component's framing rendered
+    the identity of a genuinely different key. Only one of the two keys was read
+    and the other item was written with that item's stored creation time.
+    """
+    from tabletheory_py.lifecycle import _key_identity
+
+    first = {"PK": {"S": "x\x00SK=S:y"}, "SK": {"S": "z"}}
+    second = {"PK": {"S": "x"}, "SK": {"S": "y\x00SK=S:z"}}
+
+    first_identity = _key_identity(first, ("PK", "SK"))
+    second_identity = _key_identity(second, ("PK", "SK"))
+    assert first_identity is not None and second_identity is not None
+    assert first_identity != second_identity, "two distinct items must not share an identity"
+
+    # The same key renders one identity, whatever order the names arrive in.
+    reordered = {"SK": {"S": "z"}, "PK": {"S": "x\x00SK=S:y"}}
+    assert _key_identity(reordered, ("PK", "SK")) == first_identity

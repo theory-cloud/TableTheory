@@ -264,3 +264,56 @@ func intPtr(value int) *int {
 func boolPtr(value bool) *bool {
 	return &value
 }
+
+// Scan row 40 (commit:31add73b): the Go runner asserted the always-observed TTL
+// status against an expectation the loader explicitly treats as optional, so an
+// attribute-only `describe_ttl` step failed in Go while TypeScript and Python
+// honoured the same scenario file.
+func TestReproROW40AttributeOnlyTTLExpectationIsHonoured(t *testing.T) {
+	if err := assertTTLExpectationFor(t,
+		scenario.Expectation{TTLAttribute: "ttl"}, "ENABLED", "ttl",
+	); err != nil {
+		t.Fatalf("an attribute-only expectation must not require the live status to match an absent one: %v", err)
+	}
+
+	requireFails(t, func(requireT *requireCaptureT) {
+		assertTTLExpectation(requireT,
+			scenario.Expectation{TTLAttribute: "ttl"}, "ENABLED", "legacy_ttl")
+	})
+
+	requireFails(t, func(requireT *requireCaptureT) {
+		assertTTLExpectation(requireT,
+			scenario.Expectation{TTLStatus: "ENABLED"}, "DISABLED", "ttl")
+	})
+
+	if err := assertTTLExpectationFor(t,
+		scenario.Expectation{TTLStatus: "ENABLED", TTLAttribute: "ttl"}, "ENABLED", "ttl",
+	); err != nil {
+		t.Fatalf("a status-and-attribute expectation must pass on a matching description: %v", err)
+	}
+}
+
+// assertTTLExpectationFor runs assertTTLExpectation for a real *testing.T and
+// reports whether it passed, so the passing cases above assert on the outcome
+// rather than on the absence of a panic.
+func assertTTLExpectationFor(
+	t *testing.T,
+	expect scenario.Expectation,
+	status, attribute string,
+) (err error) {
+	t.Helper()
+	capture := &requireCaptureT{}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if fmt.Sprint(recovered) != "require failed" {
+				panic(recovered)
+			}
+			err = errors.New("assertion failed")
+		}
+	}()
+	assertTTLExpectation(capture, expect, status, attribute)
+	if capture.failed {
+		err = errors.New("assertion failed")
+	}
+	return err
+}

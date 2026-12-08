@@ -67,6 +67,19 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: gomod
+    directory: "/examples/blog"
+    target-branch: staging
+    schedule:
+      interval: weekly
+      day: monday
+      time: "10:30"
+      timezone: America/New_York
+    open-pull-requests-limit: 3
+    groups:
+      go-examples:
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
     directory: "/examples/multi-tenant"
     target-branch: staging
     schedule:

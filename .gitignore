@@ -160,3 +160,6 @@ docs/vendor/
 docs/.bundle/
 docs/_config_versions.yml
 AGENTS.md
+
+# Compiled example binaries (built in place by "go build" while iterating).
+examples/release-state/release-state

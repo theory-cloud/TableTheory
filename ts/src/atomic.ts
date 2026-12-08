@@ -10,6 +10,7 @@ import { hasTheorydbErrorCode, TheorydbError } from './errors.js';
 import { marshalKey } from './marshal.js';
 import type { AttributeSchema, Model } from './model.js';
 import type { SendOptions } from './send-options.js';
+import { assertProtectedFieldsCanMutate } from './write-policy.js';
 
 /**
  * The outcome of one [`advanceAttribute`] call.
@@ -89,6 +90,13 @@ export function resolveAtomicTarget(
     );
   }
   assertNumericAttribute(schema);
+
+  // The primitives are generic high-level write APIs, so the model's declared
+  // mutation policy applies to them exactly as it applies to the query,
+  // transaction and batch writers: a protected attribute never changes through a
+  // generic mutation, which is why the resolved attribute is checked here rather
+  // than only at the client's entry points.
+  assertProtectedFieldsCanMutate(model, [attribute]);
 
   return {
     tableName: model.tableName,

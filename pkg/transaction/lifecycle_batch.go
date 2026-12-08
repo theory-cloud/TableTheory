@@ -305,6 +305,14 @@ func (g *creationTimeGroup) projectionNames() map[string]string {
 // key spelled 3.0 answers for the item stored as 3. Rendering the raw text would
 // let a response item match nothing, and a creation time the item does store
 // would be silently replaced by the write clock.
+//
+// The rendering is injective: every component is written as
+// `name=<byte length>:<value>` and components are separated by a NUL byte. A
+// delimiter that occurs inside a key *value* therefore cannot make two distinct
+// items share an identity. Without the length prefix, a string key whose value
+// contains the separator and the next component's framing (`\x00SK=S:`) renders
+// the same identity as a genuinely different key, and the second item is written
+// with the first item's stored creation time instead of its own.
 func attributeIdentity(attrs map[string]types.AttributeValue, names []string) (string, bool) {
 	if len(names) == 0 {
 		return "", false
@@ -322,6 +330,8 @@ func attributeIdentity(attrs map[string]types.AttributeValue, names []string) (s
 		}
 		identity.WriteString(name)
 		identity.WriteString("=")
+		identity.WriteString(strconv.Itoa(len(part)))
+		identity.WriteString(":")
 		identity.WriteString(part)
 		identity.WriteString("\x00")
 	}

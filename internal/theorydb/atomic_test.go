@@ -13,6 +13,8 @@ import (
 
 	tabletheory "github.com/theory-cloud/tabletheory/v7"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 	"github.com/theory-cloud/tabletheory/v7/pkg/session"
 	"github.com/theory-cloud/tabletheory/v7/pkg/testing/fakedb"
 )
@@ -262,4 +264,72 @@ func TestAtomicPrimitives_PackageHelpersMatchTheInterface(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, advanced.Advanced)
 	assert.Equal(t, int64(3), advanced.Value)
+}
+
+// atomicWriteOnceItem declares the model-level mutation policy the generic
+// query, transaction and batch writers already enforce.
+//
+//nolint:govet // Field order mirrors the production model shape.
+type atomicWriteOnceItem struct {
+	PK      string `theorydb:"pk,attr:PK" json:"PK"`
+	SK      string `theorydb:"sk,attr:SK" json:"SK"`
+	Counter int64  `theorydb:"attr:counter,omitempty" json:"counter,omitempty"`
+}
+
+func (atomicWriteOnceItem) TableName() string { return "atomic_write_once" }
+
+func (atomicWriteOnceItem) WritePolicy() model.WritePolicy {
+	return model.WritePolicy{Mode: model.WritePolicyModeWriteOnce}
+}
+
+// atomicProtectedItem declares one protected attribute that must never change
+// through a generic mutation.
+//
+//nolint:govet // Field order mirrors the production model shape.
+type atomicProtectedItem struct {
+	PK         string `theorydb:"pk,attr:PK" json:"PK"`
+	SK         string `theorydb:"sk,attr:SK" json:"SK"`
+	Counter    int64  `theorydb:"attr:counter,omitempty" json:"counter,omitempty"`
+	FloorValue int64  `theorydb:"attr:pinnedFloor,omitempty" json:"pinnedFloor,omitempty"`
+}
+
+func (atomicProtectedItem) TableName() string { return "atomic_protected" }
+
+func (atomicProtectedItem) WritePolicy() model.WritePolicy {
+	return model.WritePolicy{
+		Mode:                model.WritePolicyModeMutable,
+		ProtectedAttributes: []string{"pinnedFloor"},
+	}
+}
+
+// Scan row 10 (commit:dc672aff): the atomic primitives are generic high-level
+// write APIs, so a model that declares `write_once` — or protects one attribute
+// — must not be mutable through Increment or Advance. They were the only generic
+// write path that never read the policy, so the narrowest possible bypass of a
+// declared policy was a counter increment.
+func TestReproROW10AtomicPrimitivesHonourTheModelWritePolicy(t *testing.T) {
+	ctx := context.Background()
+	counter := guardedCounter(t)
+
+	writeOnce := &atomicWriteOnceItem{PK: "WO", SK: "STATE"}
+	_, err := counter.Increment(ctx, writeOnce, "counter", 1)
+	require.ErrorIs(t, err, theorydbErrors.ErrImmutableModelMutation,
+		"increment must refuse a write_once model")
+	_, err = counter.Advance(ctx, writeOnce, "counter", 1)
+	require.ErrorIs(t, err, theorydbErrors.ErrImmutableModelMutation,
+		"advance must refuse a write_once model")
+
+	protected := &atomicProtectedItem{PK: "PROTECTED", SK: "STATE"}
+	_, err = counter.Increment(ctx, protected, "pinnedFloor", 1)
+	require.ErrorIs(t, err, theorydbErrors.ErrProtectedFieldMutation,
+		"increment must refuse a protected attribute")
+	_, err = counter.Advance(ctx, protected, "pinnedFloor", 1)
+	require.ErrorIs(t, err, theorydbErrors.ErrProtectedFieldMutation,
+		"advance must refuse a protected attribute")
+
+	// The ordinary control: an unprotected counter on the same model still
+	// increments, so the refusal is scoped to the declared policy.
+	value, err := counter.Increment(ctx, protected, "counter", 1)
+	require.NoError(t, err, "an unprotected counter must still increment")
+	assert.Equal(t, int64(1), value)
 }

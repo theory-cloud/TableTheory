@@ -349,7 +349,12 @@ function renderedKey(
     if (value === undefined) return undefined;
     const part = renderedAttribute(value);
     if (part === undefined) return undefined;
-    parts.push(`${name}=${part}`);
+    // The value is length-prefixed in UTF-16 code units, so a delimiter that
+    // occurs inside a key *value* cannot make two distinct items share an
+    // identity. Without the prefix, a string key holding the separator and the
+    // next component's framing renders another key's identity, and the second
+    // item is written with the first item's stored creation time.
+    parts.push(`${name}=${part.length}:${part}`);
   }
   return parts.join('\u0000');
 }

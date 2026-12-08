@@ -72,5 +72,31 @@ bash ./scripts/test-coverage-package-targets-policy.sh
 # still deletes an owned tree, and keeps a sentinel outside the deletion root.
 bash ./scripts/test-cleanup-safety-policy.sh
 
+# Dependency-update coverage: every tracked go.mod / package.json / pyproject.toml
+# has a matching dependabot update entry, so a manifest added by a new example is
+# covered by the same change rather than by a later security alert. The check
+# derives its manifest list from `git ls-files` and proves itself against hostile
+# fixtures (an uncovered directory, and a removed examples/blog entry).
+bash ./scripts/test-dependabot-coverage-policy.sh
+
+# premain/main up-to-date watchpoint (ADV-M3TT-R4-03): the required-status-check
+# protection is a repository setting only an admin can read, so a strict run must
+# fail when it cannot read it instead of passing on an unverified gate. The
+# fixtures use a stubbed `gh` and prove all three outcomes without touching
+# GitHub.
+bash ./scripts/test-release-strict-watch-policy.sh
+
+# Floor evidence host state: a Linux floor record must be produced from clean host
+# state, so the architecture-bound trees are removed by default and
+# --keep-host-state is the single, reported exception. The fixture stubs `docker`
+# (no container runs) and asserts both outcomes.
+bash ./scripts/test-floor-clean-state-policy.sh
+
+# Operator-surface injection: DYNAMODB_ENDPOINT is interpolated into recipes, so a
+# value carrying a shell metacharacter must be refused before a recipe runs. The
+# check is make-only (no candidate value reaches shell text) and the test proves the
+# refusal for `;`, `&&`, `|`, backticks and quotes, plus a valid endpoint expanding.
+bash ./scripts/test-makefile-endpoint-injection-policy.sh
+
 # Preserve legacy success line for scripts that grep for it.
 echo "rubric: PASS"
