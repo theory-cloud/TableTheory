@@ -88,7 +88,6 @@ if TYPE_CHECKING:
         IsrCreationStore,
         IsrCreationStoreConfig,
         create_isr_creation_store,
-        is_lost_attempt as is_lost_isr_creation_attempt,
         isr_creation_error_code,
     )
     from .isr_creation import budget_key as isr_creation_budget_key
@@ -96,6 +95,9 @@ if TYPE_CHECKING:
     from .isr_creation import entry_key as isr_creation_entry_key
     from .isr_creation import entry_view as isr_creation_entry_view
     from .isr_creation import is_fresh as is_isr_entry_fresh
+    from .isr_creation import (
+        is_lost_attempt as is_lost_isr_creation_attempt,
+    )
     from .isr_creation import is_reapable as is_reapable_isr_entry
     from .isr_creation import scope_canonical as isr_creation_scope_canonical
     from .isr_creation import scope_digest as isr_creation_scope_digest
