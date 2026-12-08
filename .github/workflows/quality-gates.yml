@@ -33,6 +33,25 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The provenance check below enumerates the commits the pull request
+          # adds, so it needs the base commit to be present locally.
+          fetch-depth: 0
+
+      # Factory provenance (THE-3825). A pull request that declares a Factory
+      # assignment in its front matter (`assignment_id:`) must have every commit
+      # it adds carry `Refs Factory docs/058 <assignment>.`; release-process
+      # commits (merges and release-please's own release commits) are exempt, and
+      # a pull request that declares no assignment is ordinary maintenance and is
+      # asked for nothing. The requirement is therefore forward-only: it is
+      # reported by name and never enforced by rewriting accepted history.
+      #
+      # It runs here, inside the required rubric job, so a declared assignment
+      # that forgets its trailer fails the same check the staging ruleset already
+      # requires. scripts/test-factory-provenance-policy.sh - run by `make rubric`
+      # - proves each outcome on fixtures and names #922's seven trailer-less
+      # commits from the accepted history.
+      - name: Verify Factory assignment provenance
+        run: bash scripts/verify-factory-provenance.sh --event "${GITHUB_EVENT_PATH}"
 
       - name: Verify the recorded rubric
         run: bash scripts/evidence/verify-gate.sh --gate rubric --profile default

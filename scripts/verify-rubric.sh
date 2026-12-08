@@ -107,5 +107,13 @@ bash ./scripts/test-makefile-endpoint-injection-policy.sh
 # requires the standard `integration` recipe to invoke the lane.
 bash ./scripts/test-example-integration-lane-policy.sh
 
+# Factory provenance (THE-3825): a pull request that declares a Factory assignment
+# in its front matter must have every commit it adds carry
+# `Refs Factory docs/058 <assignment>.`. The requirement is opt-in, so ordinary
+# maintenance and accepted history are never re-judged; the control proves the
+# pass, the release-process exemptions, and each failure mode - including the
+# accepted #922 history it was filed about, which is reported, never rewritten.
+bash ./scripts/test-factory-provenance-policy.sh
+
 # Preserve legacy success line for scripts that grep for it.
 echo "rubric: PASS"

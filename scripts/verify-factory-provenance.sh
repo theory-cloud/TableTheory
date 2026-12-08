@@ -1,0 +1,289 @@
+#!/usr/bin/env bash
+# Purpose: require the Factory provenance trailer on commits that claim a Factory
+# assignment, without rewriting history and without demanding a trailer from
+# ordinary maintenance.
+#
+# THE-3825: the seven commits of PR #922 landed without the repository's
+# `Refs Factory docs/058 <assignment>.` trailer, so the accepted history no longer
+# says which Factory assignment produced it. That history is not rewritten here.
+# What this check does instead is bind the requirement to the pull request that
+# declares an assignment, and apply it from the next commit onward.
+#
+# Opt-in, not blanket:
+#   * A pull request whose body begins with YAML front matter carrying
+#     `assignment_id:` is a Factory-assigned pull request. Every commit it adds -
+#     every commit reachable from the head and not from the base - must carry
+#     `Refs Factory docs/058 <assignment_id>.` on its own line.
+#   * A pull request with no front matter, or with front matter that names no
+#     assignment, is ordinary maintenance: nothing is required. Historical
+#     commits are therefore never re-judged, and no old commit can start failing
+#     this check retroactively.
+#   * Release-process-generated commits are exempt: merge commits (the release
+#     lane merges with pull requests, and a merge is a fact about the branch, not
+#     an authored change) and release-please's own release commits.
+#
+# Fail closed: a declared assignment whose value is malformed fails, and so does
+# an opted-in pull request that exposes no commits at all, because in both cases
+# the check cannot show that the requirement was met.
+#
+# Usage:
+#   bash scripts/verify-factory-provenance.sh --event "$GITHUB_EVENT_PATH"
+#   bash scripts/verify-factory-provenance.sh --pr-body FILE --base SHA --head REF
+#   bash scripts/verify-factory-provenance.sh --pr-body FILE --base SHA --head REF --repo DIR
+#
+# Exit codes: 0 the requirement holds or does not apply; 1 it does not hold; 2 usage.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+event_file=""
+pr_body_file=""
+base=""
+head=""
+repo="${repo_root}"
+want_commits=0
+
+usage() {
+  sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --event)
+      event_file="${2:-}"
+      shift 2
+      ;;
+    --pr-body)
+      pr_body_file="${2:-}"
+      shift 2
+      ;;
+    --base)
+      base="${2:-}"
+      shift 2
+      ;;
+    --head)
+      head="${2:-}"
+      shift 2
+      ;;
+    --repo)
+      repo="${2:-}"
+      shift 2
+      ;;
+    --print-commits)
+      want_commits=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "factory-provenance: unknown argument $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+workdir="$(mktemp -d)"
+cleanup() { rm -rf -- "${workdir}"; }
+trap cleanup EXIT
+
+body_file=""
+if [[ -n "${event_file}" ]]; then
+  if [[ ! -f "${event_file}" ]]; then
+    echo "factory-provenance: FAIL (event payload ${event_file} is missing)" >&2
+    exit 1
+  fi
+  # A workflow_dispatch run has no pull request: there is nothing to bind the
+  # requirement to, so the check does not apply.
+  if ! python3 - "${event_file}" "${workdir}" <<'PY'
+import json
+import sys
+
+event_path, workdir = sys.argv[1], sys.argv[2]
+with open(event_path, encoding="utf-8") as handle:
+    event = json.load(handle)
+pull_request = event.get("pull_request")
+if not pull_request:
+    print("factory-provenance: SKIP (this run has no pull request to bind an assignment to)")
+    raise SystemExit(3)
+body = pull_request.get("body") or ""
+with open(f"{workdir}/body.txt", "w", encoding="utf-8") as handle:
+    handle.write(body)
+with open(f"{workdir}/base.txt", "w", encoding="utf-8") as handle:
+    handle.write(((pull_request.get("base") or {}).get("sha") or "").strip())
+with open(f"{workdir}/head.txt", "w", encoding="utf-8") as handle:
+    handle.write(((pull_request.get("head") or {}).get("sha") or "").strip())
+PY
+  then
+    status=$?
+    if [[ ${status} -eq 3 ]]; then
+      exit 0
+    fi
+    echo "factory-provenance: FAIL (the event payload could not be read)" >&2
+    exit 1
+  fi
+  body_file="${workdir}/body.txt"
+  [[ -z "${base}" ]] && base="$(cat "${workdir}/base.txt")"
+  [[ -z "${head}" ]] && head="$(cat "${workdir}/head.txt")"
+elif [[ -n "${pr_body_file}" ]]; then
+  if [[ ! -f "${pr_body_file}" ]]; then
+    echo "factory-provenance: FAIL (pull request body ${pr_body_file} is missing)" >&2
+    exit 1
+  fi
+  body_file="${pr_body_file}"
+fi
+
+if [[ -z "${body_file}" ]]; then
+  echo "factory-provenance: nothing to check: pass --event or --pr-body" >&2
+  exit 2
+fi
+
+# The assignment the pull request declares, or nothing when the front matter does
+# not opt in. Front matter is the leading `---` block only: a `---` further down
+# the body is prose, not metadata.
+set +e
+assignment="$(python3 - "${body_file}" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+lines = text.splitlines()
+if not lines or lines[0].strip() != "---":
+    print("")
+    raise SystemExit(0)
+for index in range(1, len(lines)):
+    if lines[index].strip() == "---":
+        block = lines[1:index]
+        break
+else:
+    # An unterminated block is not front matter: the body simply starts with a
+    # horizontal rule.
+    print("")
+    raise SystemExit(0)
+
+value = None
+for line in block:
+    match = re.match(r"^assignment_id\s*:\s*(.*)$", line)
+    if match:
+        value = match.group(1).strip().strip('"').strip("'")
+if value is None:
+    # No key: the pull request does not opt in.
+    print("")
+    raise SystemExit(0)
+if value == "":
+    # The key is present and names nothing: a broken opt-in, not an exemption.
+    print("__empty__")
+    raise SystemExit(0)
+print(value)
+PY
+)"
+assignment_status=$?
+set -e
+if [[ ${assignment_status} -ne 0 ]]; then
+  echo "factory-provenance: FAIL (the pull request front matter could not be read)" >&2
+  exit 1
+fi
+
+if [[ -z "${assignment}" ]]; then
+  echo "factory-provenance: SKIP (no assignment_id in the front matter: this is ordinary maintenance)"
+  exit 0
+fi
+
+if [[ "${assignment}" == "__empty__" ]]; then
+  echo "factory-provenance: FAIL (the front matter declares assignment_id with no value; declare the assignment or drop the key)" >&2
+  exit 1
+fi
+
+if [[ ! "${assignment}" =~ ^asgn_[a-z0-9][a-z0-9_]*$ ]]; then
+  echo "factory-provenance: FAIL (assignment_id '${assignment}' is not an assignment id of the form asgn_...)" >&2
+  exit 1
+fi
+
+if [[ -z "${base}" || -z "${head}" ]]; then
+  echo "factory-provenance: FAIL (a declared assignment needs --base and --head to enumerate its commits)" >&2
+  exit 1
+fi
+
+if ! git -C "${repo}" rev-parse --git-dir >/dev/null 2>&1; then
+  echo "factory-provenance: FAIL (${repo} is not a git repository)" >&2
+  exit 1
+fi
+for ref in "${base}" "${head}"; do
+  if ! git -C "${repo}" rev-parse --verify --quiet "${ref}^{commit}" >/dev/null; then
+    echo "factory-provenance: FAIL (commit ${ref} is not present in ${repo}; fetch the pull request range)" >&2
+    exit 1
+  fi
+done
+
+# The commits the pull request adds. Merge commits are exempt below; they are
+# enumerated so the reason is visible rather than implied.
+# Enumerated with a portable read loop rather than `mapfile`: this check runs on
+# the producing host as well as in CI, and a macOS /bin/bash 3.2 has no mapfile.
+commits=()
+while IFS= read -r line; do
+  [[ -n "${line}" ]] && commits+=("${line}")
+done < <(git -C "${repo}" rev-list "${base}..${head}")
+if [[ ${#commits[@]} -eq 0 ]]; then
+  echo "factory-provenance: FAIL (assignment ${assignment} declares no commits in ${base}..${head}, so the trailer cannot be shown)" >&2
+  exit 1
+fi
+
+if [[ ${want_commits} -eq 1 ]]; then
+  printf '%s\n' "${commits[@]}"
+  exit 0
+fi
+
+checked=0
+exempt=0
+missing=()
+wrong=()
+
+for sha in "${commits[@]}"; do
+  subject="$(git -C "${repo}" log -1 --format=%s "${sha}")"
+
+  # Exemption 1: a merge commit. The release lane merges with pull requests, and a
+  # merge is a fact about the branch rather than an authored change.
+  if [[ "$(git -C "${repo}" rev-list --no-walk --count --min-parents=2 "${sha}")" != "0" ]]; then
+    exempt=$((exempt + 1))
+    continue
+  fi
+
+  # Exemption 2: release-please's own release commit. These are generated by the
+  # release process from the released history, and they are the one class of
+  # authored commit this repository does not write by hand.
+  if [[ "${subject}" =~ ^chore(\(main\))?:\ release\  ]] ||
+     [[ "${subject}" =~ ^chore\(release\): ]] ||
+     [[ "$(git -C "${repo}" log -1 --format=%an "${sha}")" == *"release-please"* ]]; then
+    exempt=$((exempt + 1))
+    continue
+  fi
+
+  checked=$((checked + 1))
+
+  message="$(git -C "${repo}" log -1 --format=%B "${sha}")"
+  trailer="Refs Factory docs/058 ${assignment}."
+  if grep -Eq "^Refs Factory docs/058 ${assignment}\\.?[[:space:]]*$" <<<"${message}"; then
+    continue
+  fi
+  if grep -Eq "^Refs Factory docs/058 " <<<"${message}"; then
+    wrong+=("${sha} ${subject}")
+    continue
+  fi
+  missing+=("${sha} ${subject}")
+done
+
+if [[ ${#missing[@]} -gt 0 || ${#wrong[@]} -gt 0 ]]; then
+  for entry in "${missing[@]+"${missing[@]}"}"; do
+    sha="${entry%% *}"
+    echo "factory-provenance: FAIL (commit ${sha} has no 'Refs Factory docs/058 ${assignment}.' trailer: ${entry#* })" >&2
+  done
+  for entry in "${wrong[@]+"${wrong[@]}"}"; do
+    sha="${entry%% *}"
+    echo "factory-provenance: FAIL (commit ${sha} carries another assignment's trailer, not 'Refs Factory docs/058 ${assignment}.': ${entry#* })" >&2
+  done
+  echo "factory-provenance: FAIL (assignment ${assignment}: every commit it adds must carry its own trailer)" >&2
+  exit 1
+fi
+
+echo "factory-provenance: PASS (assignment ${assignment}: ${checked} authored commit(s) carry the trailer, ${exempt} release-process commit(s) exempt)"

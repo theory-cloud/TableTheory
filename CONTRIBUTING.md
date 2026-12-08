@@ -198,6 +198,12 @@ review path before release creation.
 - Use imperative, present-tense subjects.
 - Put issue references in the body when the subject would become too long.
 - Never hide a breaking change behind a non-breaking commit type.
+- Factory-assigned work carries a provenance trailer on its own line at the end of the message:
+  `Refs Factory docs/058 <assignment>.` The requirement is opt-in and forward-only: it applies to every commit a
+  pull request adds when that pull request declares `assignment_id:` in the YAML front matter of its body, and it is
+  exempt for merge commits and release-please's own release commits. A pull request that declares no assignment is
+  ordinary maintenance and is asked for nothing. Accepted history is reported by name, never rewritten — see
+  `scripts/verify-factory-provenance.sh` and the steward guidance in `AGENTS.md`.
 
 ## Testing guidelines
 
