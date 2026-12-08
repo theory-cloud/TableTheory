@@ -304,7 +304,5 @@ def test_read_consistency_rejects_a_false_row_masked_by_a_true_row() -> None:
     only_gets = [row for row in rows if row["op"] != "query"]
     assert read_consistency_violations(only_gets)
 
-    unknown = read_consistency_violations(
-        [{"name": "an unknown op", "op": "scan", "consistent_read": True}]
-    )
+    unknown = read_consistency_violations([{"name": "an unknown op", "op": "scan", "consistent_read": True}])
     assert "an unknown op: op 'scan' is not one of get_item query" in unknown
