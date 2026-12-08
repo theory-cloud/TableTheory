@@ -1,0 +1,242 @@
+schema: isr_creation_accounting.v1
+title: Fleet-wide ISR creation accounting
+intent: >-
+  One shared, language-neutral statement of the accounting semantics every
+  runtime must agree on: the key derivation that makes a scope fleet-wide
+  instead of process-local, the refusal vocabulary, the admission decision for a
+  strongly consistent snapshot, and the expiry rule that keeps reaping from
+  deleting fresh content. Go, TypeScript and Python each assert every case in
+  this file in their own suite; a divergence in any runtime fails its own build.
+source: docs/facetheory/isr-creation-accounting.md
+
+runtimes:
+  go: pkg/isrcreation/fixture_test.go
+  typescript: ts/test/unit/isr-creation-conformance.test.ts
+  python: py/tests/unit/test_isr_creation_conformance.py
+
+scope:
+  tenant: acme
+  route: /products/{slug}
+  policy: isr-policy-v1
+
+# Key derivation. A scope digest that differs between runtimes is a budget that
+# differs between runtimes, which is exactly the fleet-wide bound this model
+# exists to provide.
+key_vectors:
+  - name: scope canonical string
+    op: scope_canonical
+    expect: "isr-creation-scope:v1\ntenant=acme\nroute=/products/{slug}\npolicy=isr-policy-v1\n"
+
+  - name: scope digest
+    op: scope_digest
+    expect: 39bd2d9b61cf7daf1d85b5599bf97a7decd032bb6fa52de81d7d464ed51a9564
+
+  - name: budget key
+    op: budget_key
+    expect_partition: ISRCREATE#39bd2d9b61cf7daf1d85b5599bf97a7decd032bb6fa52de81d7d464ed51a9564
+    expect_sort: BUDGET
+
+  - name: entry key for a param variant
+    op: entry_key
+    cache_key: /products/red-shoes?color=red
+    expect_partition: ISRCREATE#39bd2d9b61cf7daf1d85b5599bf97a7decd032bb6fa52de81d7d464ed51a9564
+    expect_sort: ENTRY#4304f95873637eb70fb5d4835fd170f1f28f09d1357432ee8410f14216cf7fbb
+
+  - name: entry key for another query variant
+    op: entry_key
+    cache_key: /products/red-shoes?color=blue
+    expect_partition: ISRCREATE#39bd2d9b61cf7daf1d85b5599bf97a7decd032bb6fa52de81d7d464ed51a9564
+    expect_sort: ENTRY#cf087ddedf8dae453db408f64f7f2b0b3776992079ecf87f4eea38e35ae3bf92
+
+  - name: tenant scopes the budget
+    op: budget_key
+    scope:
+      tenant: globex
+      route: /products/{slug}
+      policy: isr-policy-v1
+    expect_partition_not: ISRCREATE#39bd2d9b61cf7daf1d85b5599bf97a7decd032bb6fa52de81d7d464ed51a9564
+
+  - name: route scopes the budget
+    op: budget_key
+    scope:
+      tenant: acme
+      route: /products/{slug}/reviews
+      policy: isr-policy-v1
+    expect_partition_not: ISRCREATE#39bd2d9b61cf7daf1d85b5599bf97a7decd032bb6fa52de81d7d464ed51a9564
+
+  - name: policy version scopes the budget
+    op: budget_key
+    scope:
+      tenant: acme
+      route: /products/{slug}
+      policy: isr-policy-v2
+    expect_partition_not: ISRCREATE#39bd2d9b61cf7daf1d85b5599bf97a7decd032bb6fa52de81d7d464ed51a9564
+
+# The refusal vocabulary. Consumers branch on these identities.
+refusal_codes:
+  - isr_creation_capacity_exceeded
+  - isr_creation_already_fresh
+  - isr_creation_lease_held
+  - isr_creation_lease_expired
+  - isr_creation_not_owner
+  - isr_creation_capacity_config_mismatch
+  - isr_creation_schema_unsupported
+  - isr_creation_contended
+  - isr_creation_invalid_request
+
+# Admission decisions for one strongly consistent snapshot. The order of the
+# rules is the contract: schema, then capacity configuration, then fresh content,
+# then lease ownership, then expiry, then capacity.
+decision_cases:
+  - name: no scope yet admits and asks for the budget row
+    now: 2000
+    capacity_limit: 3
+    budget: {present: false}
+    entry: {present: false}
+    expect: {kind: admit_new, token_source: new, create_budget: true}
+
+  - name: below the cap admits a counted entry
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 1}
+    entry: {present: false}
+    expect: {kind: admit_new, token_source: new, create_budget: false}
+
+  - name: at the cap with no entry is the capacity refusal
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 3}
+    entry: {present: false}
+    expect: {kind: refuse, code: isr_creation_capacity_exceeded}
+
+  - name: a fresh entry is served and never rewritten
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 3}
+    entry:
+      present: true
+      creation_state: FRESH
+      fresh_until: 2100
+      generated_at: 1900
+      revalidate_seconds: 200
+      html_pointer: s3://bucket/fresh.html
+      owner_id: worker-a
+      lease_token: token-a
+      lease_expires_at: 1950
+    expect:
+      kind: refuse
+      code: isr_creation_already_fresh
+      serves_fresh: true
+      fresh_html_pointer: s3://bucket/fresh.html
+      fresh_exposes_lease: false
+
+  - name: a stale entry is renewed in place even at the cap
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 3}
+    entry:
+      present: true
+      creation_state: FRESH
+      fresh_until: 2000
+      generated_at: 1800
+      revalidate_seconds: 200
+      html_pointer: s3://bucket/stale.html
+    expect: {kind: admit_takeover, token_source: new, counts_a_slot: false}
+
+  - name: a live lease held by another owner is not stolen
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 1}
+    entry:
+      present: true
+      creation_state: LEASED
+      owner_id: worker-b
+      lease_token: token-b
+      lease_expires_at: 2010
+    expect: {kind: refuse, code: isr_creation_lease_held}
+
+  - name: a live lease held by the same owner is renewed with its own token
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 1}
+    entry:
+      present: true
+      creation_state: LEASED
+      owner_id: worker-a
+      lease_token: token-a
+      lease_expires_at: 2010
+    expect:
+      kind: renew
+      token_source: existing
+      existing_token: token-a
+      counts_a_slot: false
+
+  - name: an expired lease is taken over without a second slot
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 3}
+    entry:
+      present: true
+      creation_state: LEASED
+      owner_id: worker-b
+      lease_token: token-b
+      lease_expires_at: 2000
+    expect: {kind: admit_takeover, token_source: new, counts_a_slot: false}
+
+  - name: a foreign capacity configuration fails closed
+    now: 2000
+    capacity_limit: 5
+    budget: {present: true, capacity_limit: 3, active_entries: 1}
+    entry: {present: false}
+    expect: {kind: error, code: isr_creation_capacity_config_mismatch}
+
+  - name: an unsupported budget schema fails closed
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 0, schema_version: "2"}
+    entry: {present: false}
+    expect: {kind: error, code: isr_creation_schema_unsupported}
+
+  - name: an absent schema version is read as v1
+    now: 2000
+    capacity_limit: 3
+    budget: {present: true, capacity_limit: 3, active_entries: 1, schema_version: ""}
+    entry: {present: false}
+    expect: {kind: admit_new, token_source: new}
+
+# Expiry. Reaping is bounded and never deletes fresh content.
+reap_cases:
+  - name: a fresh entry inside its window is not reclaimable
+    now: 2000
+    row: {creation_state: FRESH, fresh_until: 2001}
+    expect_reapable: false
+
+  - name: a fresh entry at its boundary is reclaimable
+    now: 2000
+    row: {creation_state: FRESH, fresh_until: 2000}
+    expect_reapable: true
+
+  - name: a fresh entry past its window is reclaimable
+    now: 2000
+    row: {creation_state: FRESH, fresh_until: 1999}
+    expect_reapable: true
+
+  - name: a fresh row without a boundary is not reclaimable
+    now: 2000
+    row: {creation_state: FRESH, fresh_until: 0}
+    expect_reapable: false
+
+  - name: a live lease is not reclaimable
+    now: 2000
+    row: {creation_state: LEASED, lease_expires_at: 2001}
+    expect_reapable: false
+
+  - name: an expired lease is reclaimable
+    now: 2000
+    row: {creation_state: LEASED, lease_expires_at: 2000}
+    expect_reapable: true
+
+  - name: an unknown state is not reclaimable
+    now: 2000
+    row: {creation_state: UNKNOWN, lease_expires_at: 0}
+    expect_reapable: false
