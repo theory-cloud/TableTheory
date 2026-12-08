@@ -60,6 +60,9 @@ stub_dir="${work}/bin"
 mkdir -p "${stub_dir}"
 cat >"${stub_dir}/docker" <<'STUB'
 #!/usr/bin/env bash
+if [[ -n "${STUB_LOG:-}" ]]; then
+  printf '%s\n' "$@" >>"${STUB_LOG}"
+fi
 exit 0
 STUB
 chmod +x "${stub_dir}/docker"
@@ -75,8 +78,10 @@ markers_present() {
 
 # Positive control: the default is clean host state.
 clean_root="$(prepare_tree default)"
+clean_log="${work}/clean-argv.log"
+: >"${clean_log}"
 set +e
-output="$(PATH="${stub_dir}:${PATH}" "${helper_shell}" "${clean_root}/scripts/evidence/floor-run.sh" \
+output="$(STUB_LOG="${clean_log}" PATH="${stub_dir}:${PATH}" "${helper_shell}" "${clean_root}/scripts/evidence/floor-run.sh" \
   --profile floor-py3.12 --gate py 2>&1)"
 status=$?
 set -e
@@ -91,11 +96,19 @@ grep -Fq "host-state=clean" <<<"${output}" || {
 if markers_present "${clean_root}"; then
   fail "the default run must remove the architecture-bound trees"
 fi
+# A clean container has nothing to reuse, so its collector must be told to
+# execute every command: a reused command would claim a proof this run did not
+# produce.
+grep -Fq -- "--force" "${clean_log}" || {
+  fail "a clean-host-state run must force the collector to execute its commands"
+}
 
 # The exception is explicit and says so.
 kept_root="$(prepare_tree kept)"
+kept_log="${work}/kept-argv.log"
+: >"${kept_log}"
 set +e
-output="$(PATH="${stub_dir}:${PATH}" "${helper_shell}" "${kept_root}/scripts/evidence/floor-run.sh" \
+output="$(STUB_LOG="${kept_log}" PATH="${stub_dir}:${PATH}" "${helper_shell}" "${kept_root}/scripts/evidence/floor-run.sh" \
   --profile floor-py3.12 --gate py --keep-host-state 2>&1)"
 status=$?
 set -e
@@ -108,6 +121,8 @@ grep -Fq "host-state=kept" <<<"${output}" || {
   fail "the opt-out run must report host-state=kept"
 }
 markers_present "${kept_root}" || fail "--keep-host-state must keep the trees"
+grep -Fq -- "--force" "${kept_log}" \
+  && fail "the explicit kept-state exception must not force execution on its own"
 
 # The helper must not offer a second, silent way to reuse a tree: the retired
 # opt-in spelling is gone, so a caller cannot believe it requested a clean run

@@ -238,7 +238,11 @@ for collector_argument in "${collector_args[@]+"${collector_args[@]}"}"; do
 done
 
 if [[ "${clean_host_state}" == "true" ]]; then
-  echo "floor-run: profile=${profile} image=${image} platform=linux/arm64 host-state=clean" >&2
+  # A clean container has no tree to reuse, so a command reported as reused
+  # would be a claim this run did not produce — the same defect it exists to
+  # prevent, one level down. Clean state therefore forces execution.
+  collector+=" --force"
+  echo "floor-run: profile=${profile} image=${image} platform=linux/arm64 host-state=clean force=executed" >&2
 else
   echo "floor-run: profile=${profile} image=${image} platform=linux/arm64 host-state=kept (exception: reused trees are not a clean floor proof)" >&2
 fi
