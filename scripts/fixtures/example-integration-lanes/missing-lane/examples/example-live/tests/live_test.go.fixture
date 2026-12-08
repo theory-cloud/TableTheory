@@ -1,0 +1,6 @@
+package tests
+
+import "os"
+
+// A fixture test that reaches a live DynamoDB: it names the endpoint it dials.
+func liveEndpoint() string { return os.Getenv("DYNAMODB_ENDPOINT") }

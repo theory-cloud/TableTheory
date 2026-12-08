@@ -15,7 +15,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -26,12 +26,12 @@ import (
 	"testing"
 	"time"
 
-	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/theory-cloud/tabletheory/v7"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/internal/testdb"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/internal/dynamodbprobe"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
@@ -54,7 +54,18 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("AWS_ACCESS_KEY_ID", "dummy")
 	_ = os.Setenv("AWS_SECRET_ACCESS_KEY", "dummy")
-	os.Exit(m.Run())
+
+	code := m.Run()
+	// Delete exactly the tables this package created, after every test has run:
+	// a failing test still cleans up, and a table this package merely adopted is
+	// left where it is.
+	if err := testdb.DropOwned(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "owned table cleanup: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
 }
 
 // meteringStore opens a TableTheory handle on the loopback DynamoDB endpoint and
@@ -74,7 +85,9 @@ func meteringStore(t *testing.T) core.ExtendedDB {
 	db, err := tabletheory.New(session.Config{Region: "us-east-1", Endpoint: endpoint})
 	require.NoError(t, err)
 
-	for _, model := range []any{
+	// The tables this run creates are deleted when the package finishes; a table
+	// that already exists is adopted and never deleted.
+	testdb.Provision(t, db,
 		&models.Organization{},
 		&models.User{},
 		&models.Project{},
@@ -86,15 +99,8 @@ func meteringStore(t *testing.T) core.ExtendedDB {
 		&models.Session{},
 		&models.Credential{},
 		&models.RateLimitWindow{},
-	} {
-		if err := db.EnsureTable(model); err != nil {
-			var existsErr *ddbtypes.ResourceInUseException
-			if errors.As(err, &existsErr) {
-				continue
-			}
-			require.NoErrorf(t, err, "ensure table for %T", model)
-		}
-	}
+	)
+
 	return db
 }
 

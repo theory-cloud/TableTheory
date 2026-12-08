@@ -79,6 +79,15 @@ docker compose up -d
 make test
 ```
 
+The suite runs one package at a time (`go test -p 1`) because the packages share
+the example's table names and each package deletes **the tables it created** when
+it finishes. A table that already existed — the local server's, another suite's,
+or a leftover from an interrupted run — is adopted and cleared, never deleted:
+the identity comes from the framework's create call, not from the absence of an
+error. The repository's integration target runs this suite the same way through
+`scripts/verify-example-integration.sh`, so a change here is also covered by
+`make integration`.
+
 4. **Run the server and authenticate**:
 ```bash
 make run                                                   # generates a per-process signing secret
