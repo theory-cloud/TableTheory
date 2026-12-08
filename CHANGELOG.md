@@ -210,6 +210,70 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.0.2](https://github.com/theory-cloud/TableTheory/compare/v7.0.2-rc...v7.0.2) (2026-12-08)
+
+Stable promotion of `v7.0.2-rc`.
+
+
+## [7.0.2-rc](https://github.com/theory-cloud/TableTheory/compare/v7.0.1...v7.0.2-rc) (2026-12-08)
+
+
+### Bug Fixes
+
+* **cleanup:** prove ownership before every local delete (docs/162 R2) ([10d26c4](https://github.com/theory-cloud/TableTheory/commit/10d26c450b377d2b695377d00b40602f100e98f8))
+* **deps:** bump go-contract-runner AWS SDK modules ([#898](https://github.com/theory-cloud/TableTheory/issues/898)) ([1bed47b](https://github.com/theory-cloud/TableTheory/commit/1bed47bfcd601e97f8b84fd985a869d357670fd4))
+* **deps:** bump go-examples AWS SDK modules in examples/basic/contacts ([#901](https://github.com/theory-cloud/TableTheory/issues/901)) ([af75518](https://github.com/theory-cloud/TableTheory/commit/af755187f2c6882a9f5a8af24343010f3f4a3787))
+* **deps:** bump go-examples AWS SDK modules in examples/basic/notes ([#900](https://github.com/theory-cloud/TableTheory/issues/900)) ([cc4be01](https://github.com/theory-cloud/TableTheory/commit/cc4be01acd47829be415295c475e38b1c0c75f27))
+* **deps:** bump go-examples AWS SDK modules in examples/basic/todo ([#899](https://github.com/theory-cloud/TableTheory/issues/899)) ([29ee73e](https://github.com/theory-cloud/TableTheory/commit/29ee73e254df1865b5eccbd6adf83bd5a219a316))
+* **deps:** bump go-examples AWS SDK modules in examples/multi-tenant ([#902](https://github.com/theory-cloud/TableTheory/issues/902)) ([10fb9c8](https://github.com/theory-cloud/TableTheory/commit/10fb9c8c9a28280d92f6488a421da41eea7d1fea))
+* **deps:** bump go-root AWS SDK modules past stale [#897](https://github.com/theory-cloud/TableTheory/issues/897) head ([5d0bce7](https://github.com/theory-cloud/TableTheory/commit/5d0bce7e5bd78eb5812ea1718e6bb50999767ab8))
+* **deps:** bump the github-actions group to current release tags ([#906](https://github.com/theory-cloud/TableTheory/issues/906)) ([e02cbc2](https://github.com/theory-cloud/TableTheory/commit/e02cbc2edaa1ae7521ce41ab19c9e9ea9dec22d8))
+* **deps:** bump the npm-examples group in examples/cdk-multilang ([#904](https://github.com/theory-cloud/TableTheory/issues/904)) ([89d4a80](https://github.com/theory-cloud/TableTheory/commit/89d4a805245e11a78f514d6ffdce1a9e88f01c71))
+* **deps:** bump the ts-contract-runner group ([#905](https://github.com/theory-cloud/TableTheory/issues/905)) ([f36dd7e](https://github.com/theory-cloud/TableTheory/commit/f36dd7e4303f6183871e15ec7aa14efc7368d9de))
+* **deps:** bump the ts-runtime group to current releases ([#908](https://github.com/theory-cloud/TableTheory/issues/908)) ([16b97af](https://github.com/theory-cloud/TableTheory/commit/16b97afb1d27fe241f53a3dfc2e45d25790df9ee))
+* **deps:** pin minimatch 11.0.10 and cross-spawn 7.1.2 in the ts toolchain ([918dfe8](https://github.com/theory-cloud/TableTheory/commit/918dfe8889d7e687c53526e1d6cff1adc0a4821e))
+* **deps:** re-tidy examples/blog against the bumped SDK graph ([fc2c57d](https://github.com/theory-cloud/TableTheory/commit/fc2c57d94b4ae72306eff3b9f7a23518800563f4))
+* **docs:** document the expiring aws-cdk-lib minimatch exception ([e12c01f](https://github.com/theory-cloud/TableTheory/commit/e12c01f8cc74fbc3ef56731984e8657a493924c7))
+* **docs:** record the 47-row security scan triage ([93c5e5a](https://github.com/theory-cloud/TableTheory/commit/93c5e5aba14054d9e7472a18cec64ece7b207303))
+* **evidence:** re-collect every gate and floor record for the dependency change ([acbb5b4](https://github.com/theory-cloud/TableTheory/commit/acbb5b48c61c62bc2703b4a526d711ed1aa98f24))
+* **evidence:** re-record format, lint, integration and ts gates ([945b7f9](https://github.com/theory-cloud/TableTheory/commit/945b7f900cbe3ccbd339829695cd654d20b14282))
+* **evidence:** recollect every validation record the R2 branch staled ([dad49e6](https://github.com/theory-cloud/TableTheory/commit/dad49e6e9ff9885975bdf105bc59ce49bcf0db5d))
+* **evidence:** recollect the records the entrypoint metering changed ([29030d1](https://github.com/theory-cloud/TableTheory/commit/29030d1c0958c646e1f11d3af88618794075105c))
+* **evidence:** recollect the records the R4 repairs changed ([9086e38](https://github.com/theory-cloud/TableTheory/commit/9086e3870e3a9920594a31ca77d1838fa9ec5cc6))
+* **evidence:** refresh the nine passing default-profile gate records ([d599cc9](https://github.com/theory-cloud/TableTheory/commit/d599cc9775cab296fd22ac5fb57f63ec6081e38f))
+* **evidence:** refresh the records the dependency and exception changed ([a249ac4](https://github.com/theory-cloud/TableTheory/commit/a249ac4dd7472856ee1926339062f46f10a66de0))
+* **evidence:** refresh the runtime-floor and Linux Go integration records ([62a7a38](https://github.com/theory-cloud/TableTheory/commit/62a7a383a1e463cab16d12e1a8e1a02315332a76))
+* **evidence:** reproduce the linux-arm64 go-integration record ([3ea25ba](https://github.com/theory-cloud/TableTheory/commit/3ea25baab2326f4b6029beea35ec0ea879cc6b8b))
+* **examples:** add failing-first security repros and the examples lint gate ([3cd2d89](https://github.com/theory-cloud/TableTheory/commit/3cd2d891900f368b08cb4f83db23dd02cd2a6736))
+* **examples:** count each rate-limit cap in its own bucket ([d10ebeb](https://github.com/theory-cloud/TableTheory/commit/d10ebeb666e9a8086054930a670b1065a03c0ab7))
+* **examples:** meter after authentication on both entrypoints ([4b77f82](https://github.com/theory-cloud/TableTheory/commit/4b77f82910e13e072e21ebb4ee47c39f014b3068))
+* **examples:** mint a signing secret for the local meter fixture ([a879e25](https://github.com/theory-cloud/TableTheory/commit/a879e25019ab2186b8c5bb1e937cbcabfc778025))
+* **examples:** omit zero-value sparse usage index keys ([eb478b6](https://github.com/theory-cloud/TableTheory/commit/eb478b65309102ca7a796b06c528ccf28e65ad2e))
+* **examples:** prove the local harness scratch tree is owned ([894483d](https://github.com/theory-cloud/TableTheory/commit/894483d627b4cf1d371ce3e9c6849c38c14e429a))
+* **examples:** report a usage write the store refused ([2bd3644](https://github.com/theory-cloud/TableTheory/commit/2bd3644ef61f01cd5d220a688049d0b22649ec8a))
+* make multi-tenant identity, plans, limits and locks server-side ([a3e1d7a](https://github.com/theory-cloud/TableTheory/commit/a3e1d7a493a90db5950b91dd4e5357d81b51e6fc))
+* **make:** anchor clean targets to the checkout that owns them ([ac9ce69](https://github.com/theory-cloud/TableTheory/commit/ac9ce69def431647a56a6a2176022ba89e1e1643))
+* **multi-tenant:** assign plans on the server after billing authority ([ee16a29](https://github.com/theory-cloud/TableTheory/commit/ee16a29ccb3d569a13acefbaaece2a9f9fc24cb9))
+* **multi-tenant:** consume invitations atomically and stop skipping middleware ([c36ed6a](https://github.com/theory-cloud/TableTheory/commit/c36ed6a94a0300f9863db34f9a13172b883ea82a))
+* **multi-tenant:** count API-key usage, meter reads and cap bandwidth ([9b8269e](https://github.com/theory-cloud/TableTheory/commit/9b8269ef7d451217997aa234ea1c04b0001f6cfb))
+* **multi-tenant:** make identity a server-issued session, not a signature ([440fa33](https://github.com/theory-cloud/TableTheory/commit/440fa333f108cf66ec17df1555aae8f85ea2d00e))
+* **multi-tenant:** refuse to bind the local server off loopback ([c81f437](https://github.com/theory-cloud/TableTheory/commit/c81f43771f932de16df082bf8bf4b7edfb887919))
+* **multi-tenant:** scope the organization listing to the caller's memberships ([03620bf](https://github.com/theory-cloud/TableTheory/commit/03620bf48428cf29d1cac21f660e795858d659a1))
+* **multi-tenant:** stop an administrator suspending the owner ([b65b230](https://github.com/theory-cloud/TableTheory/commit/b65b23054172f9cfec04d304b52f41889e11b61f))
+* **release:** back-merge published 7.0.1 into staging ([3044e15](https://github.com/theory-cloud/TableTheory/commit/3044e155cc5b711302f37e74fd4d8cd947689e13))
+* **release:** refuse an unowned subtree staging root ([f5c2e2a](https://github.com/theory-cloud/TableTheory/commit/f5c2e2a3cb85ee5788c4fe01c05e3dce3d05d44f))
+* **releasestate:** order the version-binding test structs for fieldalignment ([acafbd4](https://github.com/theory-cloud/TableTheory/commit/acafbd41727fa70e84446ae0a4737f021392c125))
+* **releasestate:** require the expected version on every transition ([701aa5a](https://github.com/theory-cloud/TableTheory/commit/701aa5a7e1fe15846ee917e89d879a1987bfb82f))
+* **scripts:** correct the cleanup-safety runtime parity reference ([23680eb](https://github.com/theory-cloud/TableTheory/commit/23680ebcc3a171220b20063794cd7dbac30b5c95))
+* **scripts:** keep shell cleanup inside its owned target ([8ff0b9b](https://github.com/theory-cloud/TableTheory/commit/8ff0b9bdc99a7e06c8de75f2446b82ad8506d445))
+* **scripts:** prove delete ownership before any cleanup runs ([27ebe4a](https://github.com/theory-cloud/TableTheory/commit/27ebe4a345f22056f2288847cf5605f8c2f6d82a))
+* **security:** consolidate dependency and Dependabot updates ([57a1813](https://github.com/theory-cloud/TableTheory/commit/57a1813464817404c099e395ee39eb47de96a632))
+* **security:** govern the expiring aws-cdk-lib minimatch exception ([549fef8](https://github.com/theory-cloud/TableTheory/commit/549fef889004061e66de304aa021123ac57e9c66))
+* **security:** move docs addressable to patched 2.10.0 ([#101](https://github.com/theory-cloud/TableTheory/issues/101)-[#114](https://github.com/theory-cloud/TableTheory/issues/114)) ([248391b](https://github.com/theory-cloud/TableTheory/commit/248391bb7c5e1d8d2c57ac89c0ef1f9f264ace76))
+* **security:** release dependency and Dependabot updates ([2d46522](https://github.com/theory-cloud/TableTheory/commit/2d4652204f7a904db8b85880ed83278d3a51fb02))
+* **tests:** retarget the local-server allowlist entry to its real line ([391163f](https://github.com/theory-cloud/TableTheory/commit/391163fd8018d558d0e8852904305628d3645418))
+* **ts:** report a release-state binding error before the missing version ([595f858](https://github.com/theory-cloud/TableTheory/commit/595f858d66553286a56d42050eef119ec81b49f8))
+
 ## [7.0.1](https://github.com/theory-cloud/TableTheory/compare/v7.0.1-rc...v7.0.1) (2026-11-30)
 
 Stable promotion of `v7.0.1-rc`.
