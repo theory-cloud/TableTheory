@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -287,11 +288,17 @@ func keyNames(schema []types.KeySchemaElement) ([2]string, bool) {
 // deleteTableAndWait deletes one table and returns an error unless deletion
 // completed inside the bound. A delete that never completes must fail here rather
 // than let the caller recreate a table over live state.
+//
+// Absence is classification, not a message: a delete of an absent table is the
+// state the caller asked for, but only the service's typed ResourceNotFoundException
+// says so. A string match on the error text would also treat a transport failure
+// whose text mentions the code as proof of deletion, and the caller would then
+// create a table it believes is gone.
 func (tc *TestContext) deleteTableAndWait(ctx context.Context, tableName string) error {
 	_, err := tc.DynamoDBClient.DeleteTable(ctx, &dynamodb.DeleteTableInput{
 		TableName: &tableName,
 	})
-	if err != nil && !strings.Contains(err.Error(), "ResourceNotFoundException") {
+	if err != nil && !isTableNotFoundError(err) {
 		return fmt.Errorf("failed to delete table %s: %w", tableName, err)
 	}
 
@@ -300,7 +307,7 @@ func (tc *TestContext) deleteTableAndWait(ctx context.Context, tableName string)
 		_, describeErr := tc.DynamoDBClient.DescribeTable(ctx, &dynamodb.DescribeTableInput{
 			TableName: &tableName,
 		})
-		if describeErr != nil && strings.Contains(describeErr.Error(), "ResourceNotFoundException") {
+		if isTableNotFoundError(describeErr) {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -469,8 +476,8 @@ func (tc *TestContext) DeleteTable(t *testing.T, tableName string) {
 	})
 
 	if err != nil {
-		// Ignore ResourceNotFoundException
-		if !strings.Contains(err.Error(), "ResourceNotFoundException") {
+		// An absent table is the requested end state; anything else is worth a line.
+		if !isTableNotFoundError(err) {
 			t.Logf("Failed to delete table %s: %v", tableName, err)
 		}
 	}
@@ -481,7 +488,7 @@ func (tc *TestContext) DeleteTable(t *testing.T, tableName string) {
 			TableName: &tableName,
 		})
 
-		if err != nil && strings.Contains(err.Error(), "ResourceNotFoundException") {
+		if isTableNotFoundError(err) {
 			return // Table successfully deleted
 		}
 
@@ -569,10 +576,24 @@ func (tc *TestContext) Cleanup() error {
 
 // Test utility functions
 
+// isTableExistsError reports whether a create lost the race to another creator.
+//
+// The classification is the typed service error the API models, never a substring
+// of the message. A message is not a contract: "ResourceInUseException" in the
+// text of an unrelated failure - a transport reset, a throttled call, a local
+// proxy rejection - must not turn a failed create into an adopted table, because
+// the tests that follow would then read state this context never produced.
 func isTableExistsError(err error) bool {
-	return err != nil &&
-		(strings.Contains(err.Error(), "ResourceInUseException") ||
-			strings.Contains(err.Error(), "already exists"))
+	var inUse *types.ResourceInUseException
+	return errors.As(err, &inUse)
+}
+
+// isTableNotFoundError reports whether the service said the table is absent.
+// Like isTableExistsError it asks the typed error, and it unwraps: the call sites
+// compare errors the SDK and the framework have wrapped.
+func isTableNotFoundError(err error) bool {
+	var notFound *types.ResourceNotFoundException
+	return errors.As(err, &notFound)
 }
 
 var testModelTableNames = map[string]string{
