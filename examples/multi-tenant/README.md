@@ -81,15 +81,28 @@ make test
 
 4. **Run the server and authenticate**:
 ```bash
-make run                              # starts the server with a local JWT_SECRET
-make token USER=user123 ORG=orgabc    # prints an HS256 bearer token
-curl -H "Authorization: Bearer <token>" "http://localhost:8080/organizations/org%23orgabc"
+make run                                                   # generates a per-process signing secret
+curl -X POST localhost:8080/organizations -d '{"name":"Acme","slug":"acme",
+  "owner_email":"owner@acme.test","owner_password":"owner-password"}'
+make token ORG=acme EMAIL=owner@acme.test PASSWORD=owner-password   # prints a server-issued token
+curl -H "Authorization: Bearer <token>" "http://localhost:8080/organizations/org%23..."
 ```
 
-Every request is authenticated: the server verifies the bearer token's HS256
-signature with `JWT_SECRET` and derives the caller's user and organization from
-it. A caller may only reach the organization its token is bound to, so a token
-for one organization cannot read or change another organization's resources.
+**Identity is a server-side exchange, not a signature.** The server holds the
+signing secret; the repository does not, and the secret has no default — the
+server refuses to start without one. A client proves a credential
+(`POST /sessions` with an organization slug, an email, and a password), the
+server creates a session row and only then mints the token, and every entrypoint
+resolves the session a token names before trusting any claim. So a token that
+names no session the server created is refused **even when it is signed with the
+server's own secret**; `DELETE /sessions/current` revokes the session and the
+same token stops working. Tokens also carry `iss` and `aud`, and a token minted
+for another service is refused.
+
+A caller may only reach the organization its session is bound to, so a token for
+one organization cannot read or change another organization's resources, and
+`GET /organizations` lists only the organizations where the caller holds an
+active membership.
 
 ### Authorization model
 
@@ -131,9 +144,9 @@ API-key verification has two different state boundaries:
   survive warm invocations. A cold start, a new deployment, or a parallel
   execution environment starts with empty history; that is a deliberate
   process-local bound, not a distributed lock.
-- **Persistent (DynamoDB-backed).** The per-key hourly rate limit counts
-  recorded usage in DynamoDB and remains authoritative across cold starts and
-  parallel environments. The warm failure history narrows pre-authentication
+- **Persistent (DynamoDB-backed).** The per-key hourly rate limit is one atomic
+  conditional counter in DynamoDB and remains authoritative across cold starts
+  and parallel environments. The warm failure history narrows pre-authentication
   CPU work; it does not replace the persistent rate limit.
 
 Successful verifications are never cached. Revocation, rotation, and expiry take
@@ -151,9 +164,47 @@ POST /organizations
   "name": "Acme Corp",
   "slug": "acme-corp",
   "owner_email": "admin@acme.com",
-  "plan": "starter"
+  "owner_password": "at-least-8-characters"
 }
 ```
+
+Signup creates a **free** organization and the owner's credential. Plan
+assignment is a server decision: signup refuses a caller-supplied `plan` with
+`403`, and a paid plan is only applied by the server after billing is on file
+(`PUT /organizations/{org_id}/plan`, owner only).
+
+#### Sign In (session exchange)
+```http
+POST /sessions
+
+{
+  "org_slug": "acme-corp",
+  "email": "admin@acme.com",
+  "password": "at-least-8-characters"
+}
+```
+
+The response carries `token`, `session_id`, `expires_at`, and the caller's
+`user_id`/`org_id`/`role`. Every request that is not one of the documented public
+exchanges needs that token, and every token needs its session to still be live.
+
+#### Sign Out (session revocation)
+```http
+DELETE /sessions/current
+Authorization: Bearer {token}
+```
+
+#### Assign Plan (server authority)
+```http
+PUT /organizations/{org_id}/plan
+Authorization: Bearer {token}
+
+{ "plan": "pro" }
+```
+
+Owner only, and only after billing has written a customer id on the
+organization. Until then a paid plan is refused with `403`, which is what
+keeps plan assignment a server decision rather than a caller-supplied field.
 
 #### Get Organization
 ```http
@@ -343,11 +394,40 @@ sam deploy --guided
 3. **Active Principal Authorization**: Every protected route requires an active
    stored user or an active, unexpired API key; directory and organization
    usage reads are limited to owners/admins and self as described above
-4. **Two Rate-Limit Boundaries**: Process-local wrong-secret throttling and
-   bcrypt slot bounds for a warm environment, plus the persistent
-   DynamoDB-backed per-key hourly limit
-5. **Audit Trail**: All actions logged with 90-day retention
-6. **MFA Support**: Optional two-factor authentication
+4. **Three Rate-Limit Boundaries**: A request limiter on every route — per
+   principal when authenticated, per client address on the public exchanges;
+   the persistent per-key hourly budget an API key carries; and the
+   process-local wrong-secret throttling plus bcrypt slot bounds that protect a
+   warm environment. Every budget is one atomic conditional counter, so a limit
+   either admits a request or refuses it, never both. A principal subject to two
+   caps counts in a bucket per cap: the counter key carries the budget name as
+   well as the principal, so one request spends one unit of each budget instead
+   of two units of one.
+5. **Metered Usage**: Every served request that carries a tenant is recorded as
+   billable API usage, attributed flatly to the API key or user that made it, so
+   reads are counted and a per-key report is a query rather than a scan. Each
+   entrypoint applies metering itself, immediately after it authenticates the
+   caller (`cmd/local` inside its route-table middleware, `cmd/lambda` before it
+   enters the table) — a shared route table cannot meter correctly on its own,
+   because it cannot know when a request's tenant exists yet. Plan caps cover
+   users, projects, storage, bandwidth and API requests; a non-positive limit
+   means unlimited.
+
+   Project and API-key attribution are *sparse* index keys: a usage row that
+   names no project, or was made without a key, carries neither the attribute
+   nor an empty value, so the row stays out of that index. DynamoDB rejects an
+   item whose secondary-index key value is an empty string, so the model omits
+   the attribute (`theorydb:"index:...,sparse,omitempty"`); omitting it is what
+   makes the index sparse and what lets a projectless request be written at all.
+
+   A usage write that fails is reported, not discarded: the request the caller
+   already made is still answered, and the failure reaches the entrypoint's
+   metering reporter (a log line by default, `MeterMiddlewareWithReporter` to
+   send it elsewhere) with the tenant and the store's error. A tenant whose
+   usage could not be recorded is therefore visible to an operator instead of
+   looking like a tenant that owed nothing.
+6. **Audit Trail**: All actions logged with 90-day retention
+7. **MFA Support**: Optional two-factor authentication
 
 ## Cost Model
 

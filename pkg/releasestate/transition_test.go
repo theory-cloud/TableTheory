@@ -12,8 +12,9 @@ import (
 )
 
 type transitionActual struct {
-	PK string `theorydb:"pk"`
-	SK string `theorydb:"sk"`
+	PK      string `theorydb:"pk"`
+	SK      string `theorydb:"sk"`
+	Version int64  `theorydb:"version"`
 }
 
 type transitionEvent struct {
@@ -160,6 +161,13 @@ func (b *fakeUpdateBuilder) ReturnValues(option string) core.UpdateBuilder { ret
 func (b *fakeUpdateBuilder) Execute() error                                { return nil }
 func (b *fakeUpdateBuilder) ExecuteWithResult(result any) error            { return nil }
 
+// transitionExpectedVersion is the version every test transition is locked to.
+// The lock is required, so it is supplied everywhere a transition is exercised.
+func transitionExpectedVersion() *int64 {
+	version := int64(1)
+	return &version
+}
+
 func TestTransitionAppendEventAddsTransactionalUpdateAndCreate(t *testing.T) {
 	expectedVersion := int64(7)
 	writer := &fakeTransactionWriter{builder: &fakeTransactionBuilder{}}
@@ -184,22 +192,26 @@ func TestTransitionAppendEventAddsTransactionalUpdateAndCreate(t *testing.T) {
 }
 
 func TestAddTransitionAppendEventValidatesInput(t *testing.T) {
-	err := TransitionAppendEvent(context.Background(), nil, TransitionAppendEventInput{})
-	require.ErrorIs(t, err, theorydbErrors.ErrInvalidModel)
-
-	err = AddTransitionAppendEvent(&fakeTransactionBuilder{}, TransitionAppendEventInput{})
+	err := TransitionAppendEvent(context.Background(), nil, TransitionAppendEventInput{
+		ExpectedVersion: transitionExpectedVersion()})
 	require.ErrorIs(t, err, theorydbErrors.ErrInvalidModel)
 
 	err = AddTransitionAppendEvent(&fakeTransactionBuilder{}, TransitionAppendEventInput{
-		Actual: &transitionActual{PK: "RELEASE#svc", SK: "ACTUAL"},
-		Event:  &transitionEvent{PK: "RELEASE#svc", SK: "EVENT#1"},
+		ExpectedVersion: transitionExpectedVersion()})
+	require.ErrorIs(t, err, theorydbErrors.ErrInvalidModel)
+
+	err = AddTransitionAppendEvent(&fakeTransactionBuilder{}, TransitionAppendEventInput{
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &transitionActual{PK: "RELEASE#svc", SK: "ACTUAL"},
+		Event:           &transitionEvent{PK: "RELEASE#svc", SK: "EVENT#1"},
 	})
 	require.ErrorIs(t, err, theorydbErrors.ErrInvalidOperator)
 
 	err = AddTransitionAppendEvent(&fakeTransactionBuilder{}, TransitionAppendEventInput{
-		Actual: &transitionActual{PK: "RELEASE#svc", SK: "ACTUAL"},
-		Event:  &transitionEvent{PK: "RELEASE#svc", SK: "EVENT#1"},
-		Set:    map[string]any{"version": 2},
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &transitionActual{PK: "RELEASE#svc", SK: "ACTUAL"},
+		Event:           &transitionEvent{PK: "RELEASE#svc", SK: "EVENT#1"},
+		Set:             map[string]any{"version": 2},
 	})
 	require.ErrorIs(t, err, theorydbErrors.ErrInvalidModel)
 }
@@ -208,9 +220,10 @@ func TestTransitionAppendEventRejectsMismatchedEventPartition(t *testing.T) {
 	writer := &fakeTransactionWriter{builder: &fakeTransactionBuilder{}}
 
 	err := TransitionAppendEvent(context.Background(), writer, TransitionAppendEventInput{
-		Actual: &transitionActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
-		Event:  &transitionEvent{PK: "RELEASE#service-b", SK: "EVENT#1"},
-		Set:    map[string]any{"status": "active"},
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &transitionActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
+		Event:           &transitionEvent{PK: "RELEASE#service-b", SK: "EVENT#1"},
+		Set:             map[string]any{"status": "active"},
 	})
 	require.ErrorIs(t, err, theorydbErrors.ErrInvalidModel)
 	require.False(t, writer.called)
@@ -218,9 +231,10 @@ func TestTransitionAppendEventRejectsMismatchedEventPartition(t *testing.T) {
 
 	builder := &fakeTransactionBuilder{}
 	err = AddTransitionAppendEvent(builder, TransitionAppendEventInput{
-		Actual: &transitionActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
-		Event:  &transitionEvent{PK: "RELEASE#service-b", SK: "EVENT#1"},
-		Set:    map[string]any{"status": "active"},
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &transitionActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
+		Event:           &transitionEvent{PK: "RELEASE#service-b", SK: "EVENT#1"},
+		Set:             map[string]any{"status": "active"},
 	})
 	require.ErrorIs(t, err, theorydbErrors.ErrInvalidModel)
 	require.Empty(t, builder.ops)
@@ -257,10 +271,11 @@ func TestTransitionAppendEventIncludesOutboxInOneTransaction(t *testing.T) {
 	writer := &fakeTransactionWriter{builder: &fakeTransactionBuilder{}}
 
 	err := TransitionAppendEvent(context.Background(), writer, TransitionAppendEventInput{
-		Actual: &transitionActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
-		Event:  &transitionEvent{PK: "RELEASE#service-a", SK: "EVENT#1"},
-		Outbox: &transitionOutbox{PK: "RELEASE#service-a", SK: "OUTBOX#lambda-alias#rel_002"},
-		Set:    map[string]any{"status": "active"},
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &transitionActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
+		Event:           &transitionEvent{PK: "RELEASE#service-a", SK: "EVENT#1"},
+		Outbox:          &transitionOutbox{PK: "RELEASE#service-a", SK: "OUTBOX#lambda-alias#rel_002"},
+		Set:             map[string]any{"status": "active"},
 	})
 	require.NoError(t, err)
 	require.True(t, writer.called)
@@ -327,10 +342,11 @@ func TestTransitionAppendEventRejectsMismatchedVersionField(t *testing.T) {
 
 func TestTransitionAppendEventAcceptsTheModelVersionAttribute(t *testing.T) {
 	input := TransitionAppendEventInput{
-		Actual:       &transitionAttredVersionActual{PK: "RELEASE#svc", SK: "ACTUAL"},
-		Event:        &transitionEvent{PK: "RELEASE#svc", SK: "EVENT#1"},
-		Set:          map[string]any{"status": "active"},
-		VersionField: "revision",
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &transitionAttredVersionActual{PK: "RELEASE#svc", SK: "ACTUAL"},
+		Event:           &transitionEvent{PK: "RELEASE#svc", SK: "EVENT#1"},
+		Set:             map[string]any{"status": "active"},
+		VersionField:    "revision",
 	}
 	require.NoError(t, AddTransitionAppendEvent(&fakeTransactionBuilder{}, input))
 

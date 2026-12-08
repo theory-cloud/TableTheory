@@ -93,8 +93,34 @@ A TableTheory Go model is an ordinary struct decorated with the `theorydb:` tag 
 | `theorydb:"updated_at"`    | Lifecycle timestamp populated on every write                 |
 | `theorydb:"ttl"`           | DynamoDB TimeToLive attribute                                |
 | `theorydb:"omitempty"`     | Omit attribute when the field is the zero value              |
+| `theorydb:"index:gsi1,pk,sparse"` | Marks an index key as a sparse-key candidate         |
 
 Every `theorydb` tag is accompanied by a matching `json` tag per the [Development guidelines](https://tabletheory.theorycloud.ai/development-guidelines/).
+
+### Sparse index membership
+
+A global secondary index is sparse when the items that are not indexed do not
+carry its key attribute. Writing the attribute with an empty value is not the
+same thing: DynamoDB rejects an item whose secondary-index key value is an empty
+string (`ValidationException: The AttributeValue for a key attribute cannot
+contain an empty string value`), so a sparse key that is written as `""` fails
+the whole write instead of leaving the index.
+
+`sparse` declares that intent in the model; `omitempty` is what produces it. A
+sparse index key needs both, in that order, because the index clause ends at the
+first token that is not an index modifier:
+
+```go
+// A usage row names a project only when the request named one. The item leaves
+// gsi-project-resources when the field is empty, instead of being written with
+// an empty key DynamoDB would reject.
+ProjectID string `theorydb:"index:gsi-project-resources,pk,sparse,omitempty" json:"project_id,omitempty"`
+```
+
+`omitempty` also makes the field unselected by a no-argument `Update()`, which is
+the intended behavior for an attribution a later write should not clear by
+accident. Omitting is per-field: no other empty attribute changes because a
+field is marked sparse.
 
 ## CRUD via the Query builder
 

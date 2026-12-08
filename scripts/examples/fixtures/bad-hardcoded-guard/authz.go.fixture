@@ -1,0 +1,7 @@
+package fixture
+
+// The hostile fixture: an authorization helper that always answers true.
+
+func canAccessOrganization(orgID, userID string) bool {
+	return true
+}

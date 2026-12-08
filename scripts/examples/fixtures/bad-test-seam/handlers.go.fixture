@@ -1,0 +1,16 @@
+package fixture
+
+// The hostile fixture: a shipped (non-test) handler reads a test identity
+// header, so any caller can present themself as any user.
+
+import (
+	"context"
+	"net/http"
+)
+
+func withTestIdentity(w http.ResponseWriter, r *http.Request) *http.Request {
+	if userID := r.Header.Get("X-Test-User-ID"); userID != "" {
+		return r.WithContext(context.WithValue(r.Context(), "user_id", userID))
+	}
+	return r
+}

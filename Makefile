@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 
-.PHONY: all build test test-unit unit-cover clean lint fmt fmt-check docker-up docker-down docker-clean integration contract-tests example-local examples-local examples-local-selftest examples-local-down generate-contract-models verify-generated-models generate-api-reference verify-api-reference sync-runtime-docs-site verify-runtime-docs-site verify-generative-artifacts benchmark stress test-all verify-coverage verify-go-modules verify-ci-toolchain verify-planning-docs sec rubric rubric-fast stage-theorycloud-tabletheory-subtree verify-theorycloud-tabletheory-subtree sync-theorycloud-tabletheory-subtree trigger-theorycloud-publish
+.PHONY: all build test test-unit unit-cover clean lint fmt fmt-check docker-up docker-down docker-clean integration contract-tests example-local examples-local examples-lint examples-lint-selftest examples-local-selftest examples-local-down generate-contract-models verify-generated-models generate-api-reference verify-api-reference sync-runtime-docs-site verify-runtime-docs-site verify-generative-artifacts benchmark stress test-all verify-coverage verify-go-modules verify-ci-toolchain verify-planning-docs sec rubric rubric-fast stage-theorycloud-tabletheory-subtree verify-theorycloud-tabletheory-subtree sync-theorycloud-tabletheory-subtree trigger-theorycloud-publish
 
 # Variables
 GOMOD := github.com/theory-cloud/tabletheory/v7
@@ -24,6 +24,11 @@ DYNAMODB_LOCAL_IMAGE ?= amazon/dynamodb-local:3.1.0@sha256:7ef4a2c45b58c2901e70a
 # shared :8000 convention). docker-up resolves the same endpoint so a suite run
 # on another port never silently starts a second, unused local backend.
 DYNAMODB_ENDPOINT ?= http://localhost:8000
+# Deletes below are repository-relative. Anchoring them to the directory that
+# holds this Makefile is what stops `make -f /path/to/Makefile clean` (or any
+# other invocation from a foreign working directory) from removing an unrelated
+# project's ts/coverage, py/build or build/lambda trees.
+REPO_DIR := $(patsubst %/,%,$(dir $(abspath $(firstword $(MAKEFILE_LIST)))))
 DDB_LOCAL_PROBE := go run ./internal/dynamodbprobe/cmd/dynamodb-local-check -endpoint $(DYNAMODB_ENDPOINT)
 
 # Default target
@@ -80,6 +85,17 @@ examples-local: examples-local-selftest
 # real two-instance concurrency isolation test (needs Docker).
 examples-local-selftest:
 	@python3 ./scripts/local/test_examples_local.py
+
+# Enforce the four shared examples invariants (EXL-1 no unauthenticated
+# mutation seam, EXL-2 no public test seam, EXL-3 no middleware bypass, EXL-4 no
+# hardcoded authorized guard) on this repository's example trees. The checker
+# lives in scripts/examples/lint_examples.py; the self-test below proves each
+# rule still rejects a hostile fixture.
+examples-lint:
+	@bash ./scripts/verify-examples-lint.sh
+
+examples-lint-selftest:
+	@bash ./scripts/test-examples-lint-policy.sh
 
 # Remove leftover harness containers and networks from any run.
 examples-local-down:
@@ -155,11 +171,11 @@ lint:
 # Clean build artifacts
 clean:
 	@echo "Cleaning..."
-	@rm -f coverage*.out coverage.html gosec.sarif
-	@rm -f py/coverage.xml py/coverage-*.txt py/coverage-*.json py/.coverage
-	@rm -f gov-infra/evidence/*-output.log gov-infra/evidence/DOC-5-parity.log
-	@rm -rf ts/coverage ts/dist py/build py/dist build/lambda
-	@go clean -cache
+	@cd "$(REPO_DIR)" && rm -f -- coverage*.out coverage.html gosec.sarif
+	@cd "$(REPO_DIR)" && rm -f -- py/coverage.xml py/coverage-*.txt py/coverage-*.json py/.coverage
+	@cd "$(REPO_DIR)" && rm -f -- gov-infra/evidence/*-output.log gov-infra/evidence/DOC-5-parity.log
+	@cd "$(REPO_DIR)" && rm -rf -- ts/coverage ts/dist py/build py/dist build/lambda
+	@cd "$(REPO_DIR)" && go clean -cache
 
 # Start DynamoDB Local
 docker-up:
@@ -209,7 +225,11 @@ docker-down:
 # Remove DynamoDB Local container (useful for cleanup)
 docker-clean:
 	@echo "Removing DynamoDB Local container..."
-	@if [ -f docker-compose.yml ]; then \
+	@cd "$(REPO_DIR)" && if [ -n "$${COMPOSE_PROJECT_NAME:-}" ]; then \
+		echo "docker-clean: refusing to run with COMPOSE_PROJECT_NAME set ($${COMPOSE_PROJECT_NAME}); the teardown would target that compose project instead of this checkout" >&2; \
+		exit 1; \
+	fi
+	@cd "$(REPO_DIR)" && if [ -f docker-compose.yml ]; then \
 		docker compose down; \
 		echo "Containers removed"; \
 	elif docker ps -a --format '{{.Names}}' | grep -qx 'dynamodb-local'; then \

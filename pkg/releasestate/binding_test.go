@@ -57,7 +57,8 @@ func bindingActualOf(t *testing.T, input TransitionAppendEventInput) *bindingAct
 
 func bindingInput() TransitionAppendEventInput {
 	return TransitionAppendEventInput{
-		Actual: &bindingActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &bindingActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
 		Event: &bindingEvent{
 			PK:        "RELEASE#service-a",
 			SK:        "EVENT#1",
@@ -402,6 +403,7 @@ type bindingEmbeddedActual struct {
 	PK string `theorydb:"pk,attr:PK"`
 	SK string `theorydb:"sk,attr:SK"`
 	BindingEmbeddedFields
+	Version int64 `theorydb:"version"`
 }
 
 type BindingEmbeddedFields struct {
@@ -410,6 +412,7 @@ type BindingEmbeddedFields struct {
 
 func TestTransitionBindingReadsPromotedEmbeddedFields(t *testing.T) {
 	input := TransitionAppendEventInput{
+		ExpectedVersion: transitionExpectedVersion(),
 		Actual: &bindingEmbeddedActual{
 			PK:                    "RELEASE#service-a",
 			SK:                    "ACTUAL",
@@ -428,9 +431,10 @@ func TestTransitionBindingReadsPromotedEmbeddedFields(t *testing.T) {
 }
 
 type bindingGsiFirst struct {
-	GsiPK string `theorydb:"index:gsi1,pk,attr:gsi1pk"`
-	PK    string `theorydb:"pk,attr:PK"`
-	SK    string `theorydb:"sk,attr:SK"`
+	GsiPK   string `theorydb:"index:gsi1,pk,attr:gsi1pk"`
+	PK      string `theorydb:"pk,attr:PK"`
+	SK      string `theorydb:"sk,attr:SK"`
+	Version int64  `theorydb:"version"`
 }
 
 func TestTransitionOutboxPartitionUsesTablePKNotIndexKey(t *testing.T) {
@@ -461,6 +465,7 @@ type bindingJSONTagActual struct {
 	PK              string `theorydb:"pk,attr:PK"`
 	SK              string `theorydb:"sk,attr:SK"`
 	PinnedReleaseID string `json:"pinnedReleaseId"`
+	Version         int64  `theorydb:"version"`
 }
 
 func TestTransitionBindingUsesStoredAttributeNamesNotJSONTags(t *testing.T) {
@@ -611,7 +616,8 @@ type bindingNestedMapEvent struct {
 
 func TestTransitionNestedMapKeyTypeMismatchRejectsWithoutPanic(t *testing.T) {
 	input := TransitionAppendEventInput{
-		Actual: &bindingActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &bindingActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
 		Event: &bindingNestedMapEvent{
 			PK:      "RELEASE#service-a",
 			SK:      "EVENT#1",
@@ -686,10 +692,11 @@ func TestBindingValuesDistinguishNilAndEmptySlices(t *testing.T) {
 
 func TestTransitionBindingDistinguishesNilAndEmptySlices(t *testing.T) {
 	input := TransitionAppendEventInput{
-		Actual:       &bindingActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
-		Event:        &bindingSliceEvent{PK: "RELEASE#service-a", SK: "EVENT#1", Events: []string{}},
-		Set:          map[string]any{"events": []string(nil)},
-		EventBinding: map[string]string{"events": "set:events"},
+		ExpectedVersion: transitionExpectedVersion(),
+		Actual:          &bindingActual{PK: "RELEASE#service-a", SK: "ACTUAL"},
+		Event:           &bindingSliceEvent{PK: "RELEASE#service-a", SK: "EVENT#1", Events: []string{}},
+		Set:             map[string]any{"events": []string(nil)},
+		EventBinding:    map[string]string{"events": "set:events"},
 	}
 
 	writer := &fakeTransactionWriter{}

@@ -48,35 +48,44 @@ Additional endpoints:
 
 ## Dependency audit note
 
-The current pin is `aws-cdk-lib@2.278.0`, which publishes bundled `minimatch@11.0.9` — the fixed version for
-GHSA-g3hv-75wg-m249 — and bundled `brace-expansion@5.0.13`, the fixed version for the three brace-expansion advisories
-earlier `aws-cdk-lib` releases shipped. npm overrides cannot replace these copies because AWS publishes them inside
-`aws-cdk-lib`, so the only fix was the `aws-cdk-lib` upgrade itself.
+The current pin is `aws-cdk-lib@2.278.0`, which publishes bundled `minimatch@11.0.9` and bundled
+`brace-expansion@5.0.13` (the fixed version for the three brace-expansion advisories earlier `aws-cdk-lib` releases
+shipped). npm overrides cannot replace these copies because AWS publishes them inside `aws-cdk-lib`, so the only fix is
+an `aws-cdk-lib` upgrade.
 
-The two prior visible, expiring findings for this example (the bundled `minimatch` leaf and npm's derived `aws-cdk-lib`
-parent entry) are retired. `gov-infra/planning/theorydb-visible-npm-audit-findings.json` declares no findings for
-`examples/cdk-multilang`, and SEC-2 no longer needs `NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true` to accept them.
+The bundled `minimatch@11.0.9` carries `GHSA-3924-r96c-gp9w` (fixed in `11.0.10`), and `aws-cdk-lib@2.278.0` is the
+newest published release — npm's only offered remedy is a downgrade to `2.277.0`, which fails the `2.278.0` floor guard
+below and re-opens `GHSA-g3hv-75wg-m249`. One visible, expiring exception therefore stands in
+`gov-infra/planning/theorydb-visible-npm-audit-findings.json`: the bundled leaf finding plus npm's derived `aws-cdk-lib`
+parent entry for that same copy, expiring **2026-12-14**, authorized by the Option A R2 operator decision recorded at
+`factory-receipts/waves/2026-12-06-remediation-wave/m3-tt-operator-decision-r2.md` (milestone M3-TT, THE-3762). No
+other advisory or package may be excepted; the pair is one risk that npm reports twice.
 
-Non-bundled minimatch copies are fixed by upgrade, never by exception: the `ts` eslint toolchain is pinned to minimatch
-`11.0.1` through the `overrides` block in `ts/package.json`.
+Non-bundled minimatch copies are fixed by upgrade, never by exception: `ts/package.json` pins minimatch to exactly
+`11.0.10` through its `overrides` block, and `cross-spawn` to `7.1.2`.
 
 `scripts/test-npm-audit-policy.sh` is the guard that keeps this state honest. It asserts the graph directly and fails
 closed in every direction:
 
 - `aws-cdk-lib` must be `>= 2.278.0`, with a resolved tarball URL and a `sha512-` integrity hash.
-- The bundled `node_modules/aws-cdk-lib/node_modules/minimatch` entry must exist, be marked `inBundle: true`, and resolve
-  to `>= 11.0.1`; the bundled `brace-expansion` must exist, be `inBundle: true`, and resolve to `>= 5.0.12`.
+- The bundled `node_modules/aws-cdk-lib/node_modules/minimatch` entry must exist, be marked `inBundle: true`, and
+  resolve to `>= 11.0.1`; the bundled `brace-expansion` must exist, be `inBundle: true`, and resolve to `>= 5.0.12`.
 - No `minimatch` below `11.0.1` may exist anywhere in the audited lockfiles (the CDK example, `ts`, and the
-  contract-tests runners).
-- The `ts` override and lockfile must pin minimatch exactly `11.0.1`.
-- No residual visible policy entry may reference the retired GHSA-g3hv-75wg-m249 pair for `examples/cdk-multilang`.
+  contract-tests runners), and the `ts` override plus every `ts` lockfile copy must be exactly `11.0.10` — the floor
+  and the exact pin are separate constants, so a dev-tooling copy at the floor is refused.
+- The visible policy must declare exactly the authorized `GHSA-3924-r96c-gp9w` pair with status
+  `upstream-bundled-pending-fix` and expiry `2026-12-14`. A third entry, a missing entry, a different advisory, a
+  non-visible entry, and any restored `GHSA-g3hv-75wg-m249` entry all fail.
+- Once the bundled copy reaches `11.0.10` the policy must declare nothing, so the exception cannot outlive the bundle
+  it covers.
 - Malformed lockfiles, manifests, and policies all fail closed.
 
 Synthetic negative controls (an old `10.2.6` bundled or root minimatch, a missing bundled entry, a missing CDK entry or
-integrity, a bundle that is not `inBundle`, an old `ts` override or lockfile, a vulnerable contract-tests runner
-lockfile, a residual visible-policy entry, and malformed inputs) all fail closed, so the guard is green only while the
-reviewed fixed bundle and the empty policy agree. When AWS publishes a future bundle, take the version bump and update
-the guard's floor — do not re-add a visible entry or an allowlist suppression to mask a non-bundled advisory.
+integrity, a bundle that is not `inBundle`, the retired `11.0.1` `ts` override and lock copy, a vulnerable contract-tests
+runner lockfile, an extra or missing visible entry, a drifted expiry, and malformed inputs) all fail closed, and the
+positive controls keep the floor and the removal path honest: a runner copy at the floor and a fixed bundle with a
+cleared policy must both pass. When AWS publishes a future bundle, take the version bump, delete the visible entries and
+update the guard's floor — do not add a second exception or an allowlist suppression to mask a non-bundled advisory.
 
 ## Smoke test
 

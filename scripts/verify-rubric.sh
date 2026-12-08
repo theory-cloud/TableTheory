@@ -66,5 +66,11 @@ bash ./scripts/test-generated-ts-key-contract-tdz-policy.sh
 # segments once, matching `go tool cover` (finding 033ccfd5).
 bash ./scripts/test-coverage-package-targets-policy.sh
 
+# docs/162 R2 cleanup safety: the shared delete guard refuses `/`, $HOME, the
+# working directory, this checkout, their ancestors, the shared temporary
+# directory, an empty or relative target, a `..` escape and a symlinked target,
+# still deletes an owned tree, and keeps a sentinel outside the deletion root.
+bash ./scripts/test-cleanup-safety-policy.sh
+
 # Preserve legacy success line for scripts that grep for it.
 echo "rubric: PASS"

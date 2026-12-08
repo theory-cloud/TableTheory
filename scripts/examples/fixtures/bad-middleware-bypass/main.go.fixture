@@ -1,0 +1,23 @@
+package main
+
+// The hostile fixture: the middleware decides its exemption from a path
+// literal, the exact shape that let an invitation route skip every other
+// middleware, and the entrypoint never applies a request-level limiter.
+
+import (
+	"net/http"
+)
+
+func authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" || r.URL.Path == "/invitations/accept" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func Handler() http.Handler {
+	return authMiddleware(NewRouter())
+}

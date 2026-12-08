@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -23,6 +24,14 @@ import (
 )
 
 func main() {
+	// The bearer-token signing secret is a deployment secret with no default.
+	// Refusing to start is the fail-closed answer: a server that cannot sign
+	// cannot mint a session, and a server that guessed a key would accept
+	// tokens whose key an attacker also knows.
+	if _, err := auth.Secret(); err != nil {
+		log.Fatal("Refusing to start: ", err)
+	}
+
 	// Initialize TableTheory
 	dbConfig := session.Config{
 		Region:   "us-east-1",
@@ -41,25 +50,14 @@ func main() {
 		}
 	}
 
-	// Serve the example's single route table, shared with the Lambda entrypoint
-	// (cmd/lambda) so local and deployed routing cannot drift apart.
-	r := handlers.NewRouter(db)
+	// Serve the handler this entrypoint composes; main and the tests that pin
+	// the entrypoint's behavior drive the same constructor.
+	handler := newLocalHandler(db)
 
-	// Apply middleware
-	r.Use(loggingMiddleware)
-	r.Use(authMiddleware(db))
-
-	// Setup CORS
-	c := cors.New(cors.Options{
-		AllowedOrigins:   []string{"http://localhost:3000", "http://localhost:8080"},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"*"},
-		AllowCredentials: true,
-	})
-
-	handler := c.Handler(r)
-
-	listenAddr := resolveListenAddr()
+	listenAddr, err := resolveListenAddr()
+	if err != nil {
+		log.Fatal("Refusing to start: ", err)
+	}
 
 	// Setup server
 	srv := &http.Server{
@@ -96,6 +94,48 @@ func main() {
 	fmt.Println("Server exited")
 }
 
+// newLocalHandler composes the handler the local server serves: the example's
+// single route table, shared with the Lambda entrypoint (cmd/lambda) so local
+// and deployed routing cannot drift apart, plus the local entrypoint's
+// middleware in the order it must run.
+//
+// It is the constructor main serves and the constructor this entrypoint's tests
+// drive, so the order under test is the order that runs. Authentication
+// resolves the principal first; every gate that needs an identity therefore
+// runs after it.
+func newLocalHandler(db core.ExtendedDB) http.Handler {
+	return newLocalHandlerWithMeterReporting(db, nil)
+}
+
+// newLocalHandlerWithMeterReporting is newLocalHandler with metering's failure
+// reporter chosen by the caller: nil logs, and this entrypoint's tests pass a
+// reporter so a failed usage write is observable through the exact chain main
+// serves. It exists so the whole composition — including what happens when a
+// usage write fails — is the composition under test rather than a mock of it.
+func newLocalHandlerWithMeterReporting(db core.ExtendedDB, report handlers.MeterReporter) http.Handler {
+	r := handlers.NewRouter(db)
+
+	// Authentication resolves the principal; metering then bills the request to
+	// that principal's organization; the limiter charges the request to the same
+	// principal — or, on a public exchange, to the caller's address. Each gate
+	// that needs an identity is registered after the gate that establishes it,
+	// because a mux router runs middleware in registration order. Public routes
+	// pass through every gate.
+	r.Use(loggingMiddleware)
+	r.Use(authMiddleware(db))
+	r.Use(handlers.MeterMiddlewareWithReporter(db, report))
+	r.Use(handlers.RateLimitMiddleware(db))
+
+	// Setup CORS
+	c := cors.New(cors.Options{
+		AllowedOrigins:   []string{"http://localhost:3000", "http://localhost:8080"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"*"},
+		AllowCredentials: true,
+	})
+	return c.Handler(r)
+}
+
 // localListenAddr binds the example's local server to loopback only. The local
 // server relies on JWT_SECRET and API keys but is not a hardened edge, so it must
 // never listen on every network interface.
@@ -104,11 +144,54 @@ const localListenAddr = "127.0.0.1:8080"
 // resolveListenAddr returns the address the local server binds. The checked-in
 // local harness assigns a dedicated port so parallel sessions and CI do not
 // collide; every other run keeps the documented loopback default.
-func resolveListenAddr() string {
-	if addr := strings.TrimSpace(os.Getenv("MULTI_TENANT_LISTEN_ADDR")); addr != "" {
-		return addr
+//
+// Only the port is overridable. A host outside the loopback range is refused,
+// because the local server is a development surface with no TLS, no edge
+// controls and no hardened error handling: binding it to a network interface
+// would publish it to every host that can reach this machine.
+func resolveListenAddr() (string, error) {
+	addr := strings.TrimSpace(os.Getenv("MULTI_TENANT_LISTEN_ADDR"))
+	if addr == "" {
+		addr = localListenAddr
 	}
-	return localListenAddr
+
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("listen address %q is not host:port", addr)
+	}
+	if strings.TrimSpace(port) == "" {
+		return "", fmt.Errorf("listen address %q has no port", addr)
+	}
+	if !isLoopbackHost(host) {
+		return "", fmt.Errorf("listen host %q is not loopback; the local server must not be published off-host", host)
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+// isLoopbackHost reports whether a host names the loopback interface. A literal
+// IP is checked directly; a hostname is resolved only through the local
+// resolver, and must still be loopback.
+func isLoopbackHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	addresses, err := net.LookupHost(host)
+	if err != nil {
+		return false
+	}
+	for _, address := range addresses {
+		if ip := net.ParseIP(address); ip == nil || !ip.IsLoopback() {
+			return false
+		}
+	}
+	return len(addresses) > 0
 }
 
 // createTables creates the necessary DynamoDB tables for local development
@@ -123,6 +206,9 @@ func createTables(db core.ExtendedDB) error {
 		&models.AuditLog{},
 		&models.Invitation{},
 		&models.UsageReport{},
+		&models.Session{},
+		&models.Credential{},
+		&models.RateLimitWindow{},
 	}
 
 	for _, model := range models {
@@ -173,11 +259,17 @@ func (lrw *loggingResponseWriter) WriteHeader(code int) {
 // authMiddleware handles authentication for the API
 func authMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 	apiKeyHandler := handlers.NewAPIKeyHandler(db)
+	// An unconfigured secret leaves every bearer request unauthorized: the
+	// middleware never falls back to a default key.
+	secret, _ := auth.Secret()
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip auth for health check and invitation acceptance
-			if r.URL.Path == "/health" || r.URL.Path == "/invitations/accept" {
+			// The documented public exchanges come from one shared allow-list,
+			// never from a path comparison here, and they still pass through
+			// logging and rate limiting: "public" waives the requirement for a
+			// principal, not the middleware.
+			if handlers.IsPublicRoute(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -221,8 +313,17 @@ func authMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 
 			token := strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
 
-			claims, err := auth.Verify(strings.TrimSpace(os.Getenv("JWT_SECRET")), token)
+			claims, err := auth.Verify(secret, token)
 			if err != nil {
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+
+			// A verified signature is not identity. The token must name a
+			// session this server issued, and that session must still be live
+			// and bound to the same tenant and user.
+			session, ok := handlers.ResolveSession(db, claims)
+			if !ok {
 				http.Error(w, "Unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -230,9 +331,10 @@ func authMiddleware(db core.ExtendedDB) func(http.Handler) http.Handler {
 			userID := "user#" + strings.TrimPrefix(strings.TrimSpace(claims.Subject), "user#")
 			orgID := "org#" + strings.TrimPrefix(strings.TrimSpace(claims.OrgID), "org#")
 
-			// Add user info to context
+			// Add user and session info to context
 			ctx := context.WithValue(r.Context(), "user_id", userID)
 			ctx = context.WithValue(ctx, "org_id", orgID)
+			ctx = context.WithValue(ctx, "session_id", session.ID)
 
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

@@ -99,6 +99,9 @@ func newRouteMatrix(t *testing.T) *routeMatrix {
 		&models.Resource{},
 		&models.APIKey{},
 		&models.UsageReport{},
+		&models.Session{},
+		&models.Credential{},
+		&models.RateLimitWindow{},
 	} {
 		if err := database.EnsureTable(model); err != nil {
 			var existsErr *ddbtypes.ResourceInUseException
@@ -361,6 +364,46 @@ func TestAPIGatewayRouteMatrix(t *testing.T) {
 			map[string]interface{}{"org_id": f.orgID}, body)
 		require.Equal(t, http.StatusForbidden, status)
 	})
+}
+
+// meteredOrgRows returns the usage rows metering has written for one tenant.
+func (f *routeMatrix) meteredOrgRows(t *testing.T) []models.Resource {
+	t.Helper()
+
+	var rows []models.Resource
+	require.NoError(t, f.db.Model(&models.Resource{}).Where("OrgID", "=", f.orgID).All(&rows),
+		"reading the tenant's usage rows must succeed")
+	return rows
+}
+
+// TestAPIGatewayMetersServedReads pins this entrypoint's own middleware order: a
+// read the API Gateway path serves is billed usage, and a request whose
+// authorizer attached no tenant is not billable and writes nothing. Metering is
+// applied by serveAPI rather than by the shared route table, so this is the test
+// that notices if that registration is dropped or reordered. The local
+// entrypoint's counterpart is cmd/local's
+// TestReproTT6LocalEntrypointMetersAuthenticatedReads.
+func TestAPIGatewayMetersServedReads(t *testing.T) {
+	f := newRouteMatrix(t)
+
+	require.Empty(t, f.meteredOrgRows(t), "the fixture must start with no billed usage")
+
+	status, body := f.proxyDispatch(t, "project", http.MethodGet,
+		f.orgPath("projects", url.PathEscape(f.assignedProject)), f.keyContext(f.orgKeyID), "")
+	require.Equal(t, http.StatusOK, status, body)
+
+	rows := f.meteredOrgRows(t)
+	require.Len(t, rows, 1, "a read the API Gateway entrypoint served must be billed exactly once")
+	require.Equal(t, f.orgID, rows[0].OrgID)
+	require.Equal(t, f.orgKeyID, rows[0].APIKeyID, "the usage row must name the API key that made the request")
+
+	// A request the authorizer attached no identity to carries no organization,
+	// so it is refused and is not billable.
+	status, body = f.proxyDispatch(t, "project", http.MethodGet,
+		f.orgPath("projects", url.PathEscape(f.assignedProject)), map[string]interface{}{}, "")
+	require.Equal(t, http.StatusForbidden, status, body)
+	require.Len(t, f.meteredOrgRows(t), 1,
+		"a request with no tenant identity must not be metered")
 }
 
 // TestLocalHTTPRouteMatrix sends real HTTP requests over a loopback socket to

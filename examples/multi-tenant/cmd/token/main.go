@@ -1,41 +1,86 @@
-// Command token mints a signed HS256 bearer token for the multi-tenant example's
-// local development server, so a developer can exercise the authenticated API.
-// It is a convenience wrapper around the auth package; the secret it signs with
-// must match the JWT_SECRET the server was started with.
+// Command token performs the multi-tenant example's session exchange against a
+// running server and prints the bearer token the server handed back.
+//
+// It cannot mint a token. The signing secret lives only in the server process,
+// and a token is only meaningful when it names a session the server created
+// after verifying a credential — so this client sends an organization slug, an
+// email, and a password to POST /sessions and prints what comes back. That is
+// the whole point: nothing in this repository can produce an identity by
+// itself.
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"strings"
 	"time"
-
-	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/auth"
 )
 
+const defaultBaseURL = "http://127.0.0.1:8080"
+
 func main() {
-	secret := flag.String("secret", os.Getenv("JWT_SECRET"), "signing secret (defaults to JWT_SECRET)")
-	user := flag.String("user", "", "user ID to place in the token subject")
-	org := flag.String("org", "", "organization ID the token is bound to")
-	ttl := flag.Int64("ttl", 3600, "token lifetime in seconds")
+	baseURL := flag.String("base-url", defaultBaseURL, "base URL of a running multi-tenant server")
+	org := flag.String("org", "", "organization slug to sign in to")
+	email := flag.String("email", "", "the user's email address in that organization")
+	password := flag.String("password", "", "the user's password")
 	flag.Parse()
 
-	if *secret == "" || *user == "" || *org == "" {
-		fmt.Fprintln(os.Stderr, "usage: token -secret <secret> -user <user> -org <org> [-ttl seconds]")
+	*org = strings.TrimSpace(*org)
+	*email = strings.TrimSpace(*email)
+	if strings.TrimSpace(*baseURL) == "" || *org == "" || *email == "" || *password == "" {
+		fmt.Fprintln(os.Stderr, "usage: token -base-url <url> -org <slug> -email <email> -password <password>")
 		os.Exit(2)
 	}
 
-	now := time.Now()
-	token, err := auth.Sign(*secret, auth.Claims{
-		Subject:   *user,
-		OrgID:     *org,
-		IssuedAt:  now.Unix(),
-		ExpiresAt: now.Add(time.Duration(*ttl) * time.Second).Unix(),
-	})
+	token, err := signIn(strings.TrimSuffix(*baseURL, "/"), *org, *email, *password)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "failed to sign token:", err)
+		fmt.Fprintln(os.Stderr, "failed to sign in:", err)
 		os.Exit(1)
 	}
-
 	fmt.Println(token)
+}
+
+// signIn posts the credentials to the server's session exchange and returns the
+// bearer token. The response body is read and closed on this goroutine; nothing
+// survives the call.
+func signIn(baseURL, orgSlug, email, password string) (string, error) {
+	payload, err := json.Marshal(map[string]string{
+		"org_slug": orgSlug,
+		"email":    email,
+		"password": password,
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode credentials: %w", err)
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	response, err := client.Post(baseURL+"/sessions", "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("post session exchange: %w", err)
+	}
+	defer response.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return "", fmt.Errorf("read session response: %w", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("session exchange returned %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var issued struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &issued); err != nil {
+		return "", fmt.Errorf("decode session response: %w", err)
+	}
+	if strings.TrimSpace(issued.Token) == "" {
+		return "", fmt.Errorf("session exchange returned no token")
+	}
+	return issued.Token, nil
 }

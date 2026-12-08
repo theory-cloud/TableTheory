@@ -14,6 +14,14 @@ ts_default_threshold="90.0"
 py_default_threshold="90.0"
 required_threshold="90.0"
 
+# Pin the working directory to this checkout before anything below builds a
+# repo-relative path: the coverage surfaces are written to and cleaned from
+# `ts/coverage`, `py/` and `build/`, and those names exist in unrelated
+# projects. Running from another directory must never delete that directory's
+# equivalent trees.
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${repo_root}"
+
 language="all"
 suite=""
 profile="${COVER_PROFILE:-coverage_lib.out}"
