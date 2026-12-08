@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-integration-tests.sh"
       ],
-      "durationSeconds": 157.769,
+      "durationSeconds": 95.93,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T21:35:38Z",
+      "finishedAt": "2026-12-08T23:37:47Z",
       "id": "integration",
-      "inputsDigest": "sha256:680a2e9cf1896f7b5ddef698961952901c0a2b6c3ba08698070f670f088dff2f",
-      "logDigest": "sha256:16f26a7d4f40ec1f7ff652098891ac3b693912c257f4bc180da5301abe661e93",
-      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261208T213300Z-84914.log",
+      "inputsDigest": "sha256:6da24c56246e73c9ab07b8559df064babaf0b461a7a0381cca348bbeab784454",
+      "logDigest": "sha256:8809ac88fbd5d647a5eaf0b5ebc63ea9f49d0b449e65d3e7647cc60b9cf8e6bb",
+      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261208T233611Z-2425.log",
       "reused": false,
-      "startedAt": "2026-12-08T21:33:00Z"
+      "startedAt": "2026-12-08T23:36:11Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-08T21:35:38Z",
+  "recordedAt": "2026-12-08T23:37:47Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:d0c3193a766f1679ec071ce897e63a261ab2f1ab3a1f518b0aaaeb987e57bde8",
-    "fileCount": 992,
+    "digest": "sha256:29b2b0a9b72d31060f669169c4173ff4ae3aa7d03c787b6ea427f97e2bea99fb",
+    "fileCount": 996,
     "paths": [
       "*.go",
       "go.mod",
@@ -73,8 +73,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:226998dcdec01b1d7682e45e60f6831a4e6b86fc9907362a57fcb4310d77204b",
-    "fileCount": 1460
+    "digest": "sha256:5217a1820863d332b1e8ea3142f7000a6f45d29ebd22546b1f08eead148c35ad",
+    "fileCount": 1476
   },
   "verdict": "PASS"
 }

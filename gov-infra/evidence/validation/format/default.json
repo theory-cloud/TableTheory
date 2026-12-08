@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-formatting.sh"
       ],
-      "durationSeconds": 1.657,
+      "durationSeconds": 2.016,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T22:36:01Z",
+      "finishedAt": "2026-12-08T23:33:51Z",
       "id": "format",
-      "inputsDigest": "sha256:5dabd393a8a8f445e0b8fa464f768a984d6c7369725aa8563361a0573a34558d",
+      "inputsDigest": "sha256:dee37cae5ead4373e66e79d7820435b834eeedecc9e80dde468035e23707adf0",
       "logDigest": "sha256:e2943ceba7b8768c048b1f40a617ac660f84ceb41623eeaa39f5da69d27ed148",
-      "logRef": "gov-infra/evidence/validation/local/format-format-20261208T223559Z-97216.log",
+      "logRef": "gov-infra/evidence/validation/local/format-format-20261208T233349Z-2425.log",
       "reused": false,
-      "startedAt": "2026-12-08T22:35:59Z"
+      "startedAt": "2026-12-08T23:33:49Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-08T22:36:01Z",
+  "recordedAt": "2026-12-08T23:33:51Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:2521867f82f1703a856797da73e9410db9de63892e475f9970272c33e6f074e4",
-    "fileCount": 856,
+    "digest": "sha256:a899121a7402af7a738a7c562ba52e489064c735ac68d2e481f24eb24fb09675",
+    "fileCount": 860,
     "paths": [
       "*.go",
       "pkg/",
@@ -62,8 +62,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:de1c6db7f4352fbcf83830c303bdb27c7e7aa0419a96ed82184223a748fcbe8d",
-    "fileCount": 1460
+    "digest": "sha256:5217a1820863d332b1e8ea3142f7000a6f45d29ebd22546b1f08eead148c35ad",
+    "fileCount": 1476
   },
   "verdict": "PASS"
 }
