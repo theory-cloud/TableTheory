@@ -2,6 +2,8 @@ package integration
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,33 +28,56 @@ import (
 // each store instance on its own TableTheory DB handle so a per-process bound
 // cannot pass by accident.
 
-const isrAccountingTable = "isr_creation_accounting_contract"
+// Every ISR integration test below owns its own table. Go binds a table name to a
+// model type, so a per-test marker type is what gives the test a per-test table:
+// two sequential tests cannot clear, observe, or delete each other's accounting
+// state, and the table a test writes is the table it reads back.
+const isrAccountingTablePrefix = "isr_creation_accounting_it"
 
-type isrAccountingBudget struct{ isrcreation.BudgetRow }
+func isrAccountingTableFor[T any]() string {
+	marker := reflect.TypeOf(*new(T))
+	return isrAccountingTablePrefix + "_" + strings.ToLower(marker.Name())
+}
 
-func (isrAccountingBudget) TableName() string { return isrAccountingTable }
+type isrAccountingBudgetFor[T any] struct{ isrcreation.BudgetRow }
 
-type isrAccountingEntry struct{ isrcreation.EntryRow }
+func (isrAccountingBudgetFor[T]) TableName() string { return isrAccountingTableFor[T]() }
 
-func (isrAccountingEntry) TableName() string { return isrAccountingTable }
+type isrAccountingEntryFor[T any] struct{ isrcreation.EntryRow }
 
-func isrAccountingModels() isrcreation.Models {
+func (isrAccountingEntryFor[T]) TableName() string { return isrAccountingTableFor[T]() }
+
+func isrAccountingModelsFor[T any]() isrcreation.Models {
 	return isrcreation.Models{
 		NewBudget: func(pk, sk string) (any, *isrcreation.BudgetRow) {
-			model := &isrAccountingBudget{BudgetRow: isrcreation.BudgetRow{PK: pk, SK: sk}}
+			model := &isrAccountingBudgetFor[T]{BudgetRow: isrcreation.BudgetRow{PK: pk, SK: sk}}
 			return model, &model.BudgetRow
 		},
 		NewEntry: func(pk, sk string) (any, *isrcreation.EntryRow) {
-			model := &isrAccountingEntry{EntryRow: isrcreation.EntryRow{PK: pk, SK: sk}}
+			model := &isrAccountingEntryFor[T]{EntryRow: isrcreation.EntryRow{PK: pk, SK: sk}}
 			return model, &model.EntryRow
 		},
 		NewEntryPage: func() (any, func() []isrcreation.EntryRow) {
-			return isrcreation.EntryPage([]isrAccountingEntry{}, func(e *isrAccountingEntry) *isrcreation.EntryRow {
+			return isrcreation.EntryPage([]isrAccountingEntryFor[T]{}, func(e *isrAccountingEntryFor[T]) *isrcreation.EntryRow {
 				return &e.EntryRow
 			})
 		},
 	}
 }
+
+// The per-test table markers. Each is its own type, so each test's model
+// instantiation resolves to its own table name.
+type (
+	isrTablePerInstanceCapBypass          struct{}
+	isrTableCrossInstanceContention       struct{}
+	isrTableDuplicateAcquireCommitRelease struct{}
+	isrTableOwnerMismatch                 struct{}
+	isrTableExpiry                        struct{}
+	isrTableMissingFreshEntryRefusal      struct{}
+	isrTableMigration                     struct{}
+	isrTableStronglyConsistentReads       struct{}
+	isrTableSequentialIsolation           struct{}
+)
 
 type isrClock struct {
 	mu  sync.Mutex
@@ -72,8 +97,8 @@ func (c *isrClock) Advance(seconds int64) {
 }
 
 // newISRAccountingInstance builds one fleet member: its own TableTheory DB
-// handle and its own accounting store over the shared table.
-func newISRAccountingInstance(t *testing.T, capacity int64, clock *isrClock, owner string) *isrcreation.Store {
+// handle and its own accounting store over the test's table.
+func newISRAccountingInstance[T any](t *testing.T, capacity int64, clock *isrClock, owner string) *isrcreation.Store {
 	t.Helper()
 	db, err := tabletheory.New(session.Config{
 		Region:   "us-east-1",
@@ -85,7 +110,7 @@ func newISRAccountingInstance(t *testing.T, capacity int64, clock *isrClock, own
 	})
 	require.NoError(t, err)
 	counter := 0
-	store, err := isrcreation.Open(db, isrAccountingModels(), isrcreation.Config{
+	store, err := isrcreation.Open(db, isrAccountingModelsFor[T](), isrcreation.Config{
 		Scope:           isrAccountingScope(),
 		CapacityLimit:   capacity,
 		TTLGraceSeconds: 3600,
@@ -109,10 +134,10 @@ func isrAccountingScope() isrcreation.Scope {
 
 // putLegacyISRBudget seeds a budget row written before the accounting schema
 // carried a version.
-func putLegacyISRBudget(t *testing.T, testCtx *TestContext, partition string, capacity, active int64) {
+func putLegacyISRBudget[T any](t *testing.T, testCtx *TestContext, partition string, capacity, active int64) {
 	t.Helper()
 	_, err := testCtx.DynamoDBClient.PutItem(context.Background(), &dynamodb.PutItemInput{
-		TableName: aws.String(isrAccountingTable),
+		TableName: aws.String(isrAccountingTableFor[T]()),
 		Item: map[string]types.AttributeValue{
 			"pk":            &types.AttributeValueMemberS{Value: partition},
 			"sk":            &types.AttributeValueMemberS{Value: isrcreation.BudgetSortKey},
@@ -137,10 +162,10 @@ func formatISRInt(value int64) string {
 
 // putLegacyISREntry seeds an entry row the way a pre-schema-version writer would:
 // no schemaVersion attribute, no lifecycle timestamps.
-func putLegacyISREntry(t *testing.T, testCtx *TestContext, partition, sortKey, pointer string) {
+func putLegacyISREntry[T any](t *testing.T, testCtx *TestContext, partition, sortKey, pointer string) {
 	t.Helper()
 	_, err := testCtx.DynamoDBClient.PutItem(context.Background(), &dynamodb.PutItemInput{
-		TableName: aws.String(isrAccountingTable),
+		TableName: aws.String(isrAccountingTableFor[T]()),
 		Item: map[string]types.AttributeValue{
 			"pk":                &types.AttributeValueMemberS{Value: partition},
 			"sk":                &types.AttributeValueMemberS{Value: sortKey},
@@ -154,10 +179,16 @@ func putLegacyISREntry(t *testing.T, testCtx *TestContext, partition, sortKey, p
 	require.NoError(t, err)
 }
 
-func setupISRAccountingTable(t *testing.T) *TestContext {
+// setupISRAccountingTable prepares this test's own table and drops it when the
+// test ends, so the suite's cleanup is bounded to the tables it created.
+func setupISRAccountingTable[T any](t *testing.T) *TestContext {
 	t.Helper()
 	testCtx := InitTestDB(t)
-	testCtx.CreateTableIfNotExists(t, &isrAccountingEntry{})
+	model := &isrAccountingEntryFor[T]{}
+	testCtx.CreateTableIfNotExists(t, model)
+	t.Cleanup(func() {
+		testCtx.DropOwnedTable(t, model)
+	})
 	return testCtx
 }
 
@@ -173,12 +204,12 @@ func requireISRActiveEntries(t *testing.T, store *isrcreation.Store, expected in
 // independent DB handles share one budget, so a third distinct creation is
 // refused even though each store would allow two.
 func TestReproISRCreationIntegrationPerInstanceCapBypass(t *testing.T) {
-	setupISRAccountingTable(t)
+	setupISRAccountingTable[isrTablePerInstanceCapBypass](t)
 	ctx := context.Background()
 	clock := &isrClock{now: 1_000_000}
 
-	staging := newISRAccountingInstance(t, 2, clock, "worker-a")
-	production := newISRAccountingInstance(t, 2, clock, "worker-b")
+	staging := newISRAccountingInstance[isrTablePerInstanceCapBypass](t, 2, clock, "worker-a")
+	production := newISRAccountingInstance[isrTablePerInstanceCapBypass](t, 2, clock, "worker-b")
 
 	_, err := staging.Acquire(ctx, isrcreation.AcquireInput{CacheKey: "/products/red?color=red", OwnerID: "worker-a"})
 	require.NoError(t, err)
@@ -195,12 +226,12 @@ func TestReproISRCreationIntegrationPerInstanceCapBypass(t *testing.T) {
 // repro_TT_ISR_CREATION/cross_instance_contention (integration): twelve
 // concurrent contenders across two instances admit exactly the capacity.
 func TestReproISRCreationIntegrationCrossInstanceContention(t *testing.T) {
-	setupISRAccountingTable(t)
+	setupISRAccountingTable[isrTableCrossInstanceContention](t)
 	ctx := context.Background()
 	clock := &isrClock{now: 2_000_000}
 
-	first := newISRAccountingInstance(t, 4, clock, "instance-a")
-	second := newISRAccountingInstance(t, 4, clock, "instance-b")
+	first := newISRAccountingInstance[isrTableCrossInstanceContention](t, 4, clock, "instance-a")
+	second := newISRAccountingInstance[isrTableCrossInstanceContention](t, 4, clock, "instance-b")
 	require.NoError(t, first.EnsureScope(ctx, 0))
 
 	stores := []*isrcreation.Store{first, second}
@@ -237,10 +268,10 @@ func TestReproISRCreationIntegrationCrossInstanceContention(t *testing.T) {
 // repro_TT_ISR_CREATION/duplicate_acquire_commit_release (integration): retries of
 // every operation are idempotent and never move the count twice.
 func TestReproISRCreationIntegrationDuplicateAcquireCommitRelease(t *testing.T) {
-	setupISRAccountingTable(t)
+	setupISRAccountingTable[isrTableDuplicateAcquireCommitRelease](t)
 	ctx := context.Background()
 	clock := &isrClock{now: 3_000_000}
-	store := newISRAccountingInstance(t, 3, clock, "worker-a")
+	store := newISRAccountingInstance[isrTableDuplicateAcquireCommitRelease](t, 3, clock, "worker-a")
 	cacheKey := "/products/retry?color=red"
 
 	first, err := store.Acquire(ctx, isrcreation.AcquireInput{CacheKey: cacheKey, OwnerID: "worker-a"})
@@ -291,11 +322,11 @@ func TestReproISRCreationIntegrationDuplicateAcquireCommitRelease(t *testing.T) 
 // repro_TT_ISR_CREATION/owner_mismatch (integration): a foreign owner can neither
 // steal a live lease nor commit or release it.
 func TestReproISRCreationIntegrationOwnerMismatch(t *testing.T) {
-	setupISRAccountingTable(t)
+	setupISRAccountingTable[isrTableOwnerMismatch](t)
 	ctx := context.Background()
 	clock := &isrClock{now: 4_000_000}
-	ownerStore := newISRAccountingInstance(t, 3, clock, "owner")
-	otherStore := newISRAccountingInstance(t, 3, clock, "intruder")
+	ownerStore := newISRAccountingInstance[isrTableOwnerMismatch](t, 3, clock, "owner")
+	otherStore := newISRAccountingInstance[isrTableOwnerMismatch](t, 3, clock, "intruder")
 	cacheKey := "/products/owned?color=red"
 
 	lease, err := ownerStore.Acquire(ctx, isrcreation.AcquireInput{CacheKey: cacheKey, OwnerID: "owner"})
@@ -337,10 +368,10 @@ func TestReproISRCreationIntegrationOwnerMismatch(t *testing.T) {
 // repro_TT_ISR_CREATION/expiry (integration): expired leases are taken over and
 // expired entries reaped, and fresh content is never deleted.
 func TestReproISRCreationIntegrationExpiry(t *testing.T) {
-	setupISRAccountingTable(t)
+	setupISRAccountingTable[isrTableExpiry](t)
 	ctx := context.Background()
 	clock := &isrClock{now: 5_000_000}
-	store := newISRAccountingInstance(t, 2, clock, "worker-a")
+	store := newISRAccountingInstance[isrTableExpiry](t, 2, clock, "worker-a")
 	cacheKey := "/products/expiring?color=red"
 
 	lease, err := store.Acquire(ctx, isrcreation.AcquireInput{CacheKey: cacheKey, OwnerID: "worker-a"})
@@ -383,10 +414,10 @@ func TestReproISRCreationIntegrationExpiry(t *testing.T) {
 // repro_TT_ISR_CREATION/missing_fresh_entry_refusal (integration): a miss with the
 // budget full refuses with the typed capacity error and writes nothing.
 func TestReproISRCreationIntegrationMissingFreshEntryRefusal(t *testing.T) {
-	setupISRAccountingTable(t)
+	setupISRAccountingTable[isrTableMissingFreshEntryRefusal](t)
 	ctx := context.Background()
 	clock := &isrClock{now: 6_000_000}
-	store := newISRAccountingInstance(t, 1, clock, "worker-a")
+	store := newISRAccountingInstance[isrTableMissingFreshEntryRefusal](t, 1, clock, "worker-a")
 
 	lease, err := store.Acquire(ctx, isrcreation.AcquireInput{CacheKey: "/products/first", OwnerID: "worker-a"})
 	require.NoError(t, err)
@@ -418,10 +449,10 @@ func TestReproISRCreationIntegrationMissingFreshEntryRefusal(t *testing.T) {
 // working, unknown versions fail closed, and the capacity converges only when the
 // scope is idle.
 func TestReproISRCreationIntegrationMigration(t *testing.T) {
-	testCtx := setupISRAccountingTable(t)
+	testCtx := setupISRAccountingTable[isrTableMigration](t)
 	ctx := context.Background()
 	clock := &isrClock{now: 7_000_000}
-	store := newISRAccountingInstance(t, 2, clock, "worker-a")
+	store := newISRAccountingInstance[isrTableMigration](t, 2, clock, "worker-a")
 
 	// Seed a scope written before the accounting schema existed: a budget and an
 	// entry row with no schemaVersion attribute, and the entry already stale.
@@ -429,8 +460,8 @@ func TestReproISRCreationIntegrationMigration(t *testing.T) {
 	require.NoError(t, err)
 	_, legacySK, err := isrcreation.EntryKey(isrAccountingScope(), "/products/legacy")
 	require.NoError(t, err)
-	putLegacyISRBudget(t, testCtx, partition, 2, 1)
-	putLegacyISREntry(t, testCtx, partition, legacySK, "s3://bucket/legacy.html")
+	putLegacyISRBudget[isrTableMigration](t, testCtx, partition, 2, 1)
+	putLegacyISREntry[isrTableMigration](t, testCtx, partition, legacySK, "s3://bucket/legacy.html")
 
 	view, fresh, err := store.Get(ctx, "/products/legacy", 0)
 	require.NoError(t, err)
@@ -446,7 +477,7 @@ func TestReproISRCreationIntegrationMigration(t *testing.T) {
 	requireISRActiveEntries(t, store, 1)
 
 	// A different capacity refuses while entries are live.
-	raised := newISRAccountingInstance(t, 5, clock, "worker-b")
+	raised := newISRAccountingInstance[isrTableMigration](t, 5, clock, "worker-b")
 	err = raised.EnsureScope(ctx, 0)
 	require.Error(t, err)
 	assert.Equal(t, isrcreation.CodeCapacityConfigMismatch, isrcreation.ErrorCode(err))
@@ -460,4 +491,172 @@ func TestReproISRCreationIntegrationMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, budget)
 	assert.Equal(t, int64(5), budget.CapacityLimit)
+}
+
+// recordingDynamoAPI records the reads the store issues against DynamoDB Local so
+// the read discipline can be asserted on the real wire request, not only on the
+// compiled one.
+type recordingDynamoAPI struct {
+	*dynamodb.Client
+
+	gets    []*dynamodb.GetItemInput
+	queries []*dynamodb.QueryInput
+	mu      sync.Mutex
+}
+
+func (r *recordingDynamoAPI) GetItem(
+	ctx context.Context,
+	params *dynamodb.GetItemInput,
+	optFns ...func(*dynamodb.Options),
+) (*dynamodb.GetItemOutput, error) {
+	r.mu.Lock()
+	r.gets = append(r.gets, params)
+	r.mu.Unlock()
+	return r.Client.GetItem(ctx, params, optFns...)
+}
+
+func (r *recordingDynamoAPI) Query(
+	ctx context.Context,
+	params *dynamodb.QueryInput,
+	optFns ...func(*dynamodb.Options),
+) (*dynamodb.QueryOutput, error) {
+	r.mu.Lock()
+	r.queries = append(r.queries, params)
+	r.mu.Unlock()
+	return r.Client.Query(ctx, params, optFns...)
+}
+
+func (r *recordingDynamoAPI) reads() ([]*dynamodb.GetItemInput, []*dynamodb.QueryInput) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*dynamodb.GetItemInput(nil), r.gets...),
+		append([]*dynamodb.QueryInput(nil), r.queries...)
+}
+
+// repro_TT_ISR_CREATION/strongly_consistent_reads (integration): every read the
+// store issues to DynamoDB Local asks for a strongly consistent read.
+func TestReproISRCreationIntegrationStronglyConsistentReads(t *testing.T) {
+	setupISRAccountingTable[isrTableStronglyConsistentReads](t)
+	ctx := context.Background()
+
+	endpoint := TestEndpoint()
+	cfg, err := config.LoadDefaultConfig(ctx,
+		config.WithRegion("us-east-1"),
+		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("dummy", "dummy", "")),
+	)
+	require.NoError(t, err)
+	recorder := &recordingDynamoAPI{Client: dynamodb.NewFromConfig(cfg, func(o *dynamodb.Options) {
+		o.BaseEndpoint = &endpoint
+	})}
+
+	db, err := tabletheory.NewWithClient(session.Config{
+		Region:   "us-east-1",
+		Endpoint: endpoint,
+	}, recorder)
+	require.NoError(t, err)
+
+	clock := &isrClock{now: 8_000_000}
+	store, err := isrcreation.Open(db, isrAccountingModelsFor[isrTableStronglyConsistentReads](), isrcreation.Config{
+		Scope:           isrAccountingScope(),
+		CapacityLimit:   2,
+		TTLGraceSeconds: 3_600,
+		Now:             clock.Now,
+		Token:           func() string { return "token-fixed" },
+	})
+	require.NoError(t, err)
+
+	_, err = store.Budget(ctx)
+	require.NoError(t, err)
+	_, _, err = store.Get(ctx, "/products/consistent?color=red", 0)
+	require.NoError(t, err)
+	_, err = store.Acquire(ctx, isrcreation.AcquireInput{
+		CacheKey: "/products/consistent?color=red",
+		OwnerID:  "worker-a",
+	})
+	require.NoError(t, err)
+	clock.Advance(10_000)
+	_, err = store.ReapExpired(ctx, clock.Now(), 5)
+	require.NoError(t, err)
+
+	gets, queries := recorder.reads()
+	require.GreaterOrEqual(t, len(gets), 2, "the store must read the entry and the budget")
+	require.NotEmpty(t, queries, "reaping must read the expired rows")
+	for _, get := range gets {
+		require.NotNil(t, get.ConsistentRead,
+			"a read left at the eventually consistent default is not the accounting contract")
+		assert.True(t, *get.ConsistentRead)
+	}
+	for _, query := range queries {
+		require.NotNil(t, query.ConsistentRead,
+			"a reap query left at the eventually consistent default is not the accounting contract")
+		assert.True(t, *query.ConsistentRead)
+	}
+}
+
+// repro_TT_ISR_CREATION/sequential_isolation (integration): two sequential tests
+// over the same model do not destroy each other's table. A setup that deleted and
+// recreated a live table is the stale-state hazard: the first context's next write
+// lands on a table that no longer holds its rows, or - when the recreation loses
+// the race - on the previous test's rows.
+func TestReproISRCreationIntegrationSequentialIsolation(t *testing.T) {
+	first := InitTestDB(t)
+	model := &isrAccountingEntryFor[isrTableSequentialIsolation]{}
+	first.CreateTableIfNotExists(t, model)
+	tableName := isrAccountingTableFor[isrTableSequentialIsolation]()
+
+	// The first test leaves a row behind, exactly as a test that seeds state does.
+	_, err := first.DynamoDBClient.PutItem(context.Background(), &dynamodb.PutItemInput{
+		TableName: aws.String(tableName),
+		Item: map[string]types.AttributeValue{
+			"pk": &types.AttributeValueMemberS{Value: "marker"},
+			"sk": &types.AttributeValueMemberS{Value: "marker"},
+		},
+	})
+	require.NoError(t, err)
+
+	before, err := first.DynamoDBClient.DescribeTable(context.Background(), &dynamodb.DescribeTableInput{
+		TableName: aws.String(tableName),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, before.Table.CreationDateTime)
+
+	// The next sequential test prepares the same model.
+	second := InitTestDB(t)
+	second.CreateTableIfNotExists(t, model)
+
+	after, err := second.DynamoDBClient.DescribeTable(context.Background(), &dynamodb.DescribeTableInput{
+		TableName: aws.String(tableName),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, after.Table.CreationDateTime)
+	assert.True(t, after.Table.CreationDateTime.Equal(*before.Table.CreationDateTime),
+		"the second setup must adopt the live table, not destroy and recreate it")
+
+	// Adopting still means starting clean, so the next test never inherits rows it
+	// did not write.
+	marker, err := second.DynamoDBClient.GetItem(context.Background(), &dynamodb.GetItemInput{
+		TableName: aws.String(tableName),
+		Key: map[string]types.AttributeValue{
+			"pk": &types.AttributeValueMemberS{Value: "marker"},
+			"sk": &types.AttributeValueMemberS{Value: "marker"},
+		},
+		ConsistentRead: aws.Bool(true),
+	})
+	require.NoError(t, err)
+	assert.Nil(t, marker.Item, "an adopted table is cleared, so the next test starts clean")
+
+	// The first context's table is still there and still usable.
+	_, err = first.DynamoDBClient.DescribeTable(context.Background(), &dynamodb.DescribeTableInput{
+		TableName: aws.String(tableName),
+	})
+	require.NoError(t, err, "the first context's table must survive the second setup")
+
+	// The second context adopted the table, so it does not own it, and its cleanup
+	// must not delete it.
+	assert.Empty(t, second.OwnedTables(), "an adopted table is not owned by the adopting context")
+	require.NoError(t, second.Cleanup())
+	_, err = first.DynamoDBClient.DescribeTable(context.Background(), &dynamodb.DescribeTableInput{
+		TableName: aws.String(tableName),
+	})
+	require.NoError(t, err, "cleanup must refuse to delete a table it does not own")
 }

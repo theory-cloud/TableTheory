@@ -25,7 +25,19 @@ from tabletheory_py.isr_creation import (
 # on its own client so a per-process bound cannot pass by accident.
 
 ENDPOINT = os.environ.get("DYNAMODB_ENDPOINT", "http://localhost:8000")
-TABLE = "isr_creation_accounting_contract_py"
+# Each test owns its own table: a name derived from the test's own identity, created
+# by the fixture below and deleted by it. Two sequential tests therefore cannot see,
+# clear, or delete each other's accounting state, and the delete-and-recreate reset
+# that a shared name needs - the one that can leave a stale table behind - is not
+# needed at all.
+TABLE_BASE = "isr_creation_accounting_it_py"
+_TABLE = {"name": TABLE_BASE}
+
+
+def TABLE() -> str:  # noqa: N802 - kept call-compatible with the previous constant
+    return _TABLE["name"]
+
+
 SCOPE = IsrCreationScope(tenant="acme", route="/products/{slug}", policy="isr-policy-contract")
 
 
@@ -39,13 +51,24 @@ def _client() -> Any:
     )
 
 
-def _reset_table(client: Any) -> None:
+@pytest.fixture(autouse=True)
+def per_test_table() -> Any:
+    """Give each test its own table and drop it when the test ends."""
+    name = f"{TABLE_BASE}_{uuid.uuid4().hex[:8]}"
+    previous = _TABLE["name"]
+    _TABLE["name"] = name
+    client = _client()
+    _create_table(client, name)
     try:
-        client.delete_table(TableName=TABLE)
-    except client.exceptions.ResourceNotFoundException:
-        pass
+        yield name
+    finally:
+        _delete_table(client, name)
+        _TABLE["name"] = previous
+
+
+def _create_table(client: Any, name: str) -> None:
     client.create_table(
-        TableName=TABLE,
+        TableName=name,
         KeySchema=[
             {"AttributeName": "pk", "KeyType": "HASH"},
             {"AttributeName": "sk", "KeyType": "RANGE"},
@@ -56,7 +79,24 @@ def _reset_table(client: Any) -> None:
         ],
         BillingMode="PAY_PER_REQUEST",
     )
-    client.get_waiter("table_exists").wait(TableName=TABLE)
+    client.get_waiter("table_exists").wait(TableName=name)
+
+
+def _delete_table(client: Any, name: str) -> None:
+    try:
+        client.delete_table(TableName=name)
+    except client.exceptions.ResourceNotFoundException:
+        return
+    client.get_waiter("table_not_exists").wait(TableName=name)
+
+
+def _reset_table(client: Any) -> None:
+    """Make the test's own table usable.
+
+    The fixture created this table for this test only, so there is nothing stale to
+    clear: the setup never has to delete and recreate a live table.
+    """
+    client.get_waiter("table_exists").wait(TableName=TABLE())
 
 
 def _open(client: Any, capacity: int, clock: dict[str, int], owner: str) -> IsrCreationStore:
@@ -68,7 +108,7 @@ def _open(client: Any, capacity: int, clock: dict[str, int], owner: str) -> IsrC
 
     return create_isr_creation_store(
         client=client,
-        table_name=TABLE,
+        table_name=TABLE(),
         scope=SCOPE,
         capacity_limit=capacity,
         ttl_grace_seconds=3_600,
@@ -83,10 +123,8 @@ def _active_entries(store: IsrCreationStore) -> int:
 
 
 def _sweep(client: Any) -> None:
-    try:
-        client.delete_table(TableName=TABLE)
-    except client.exceptions.ResourceNotFoundException:
-        pass
+    """Drop the test's own table; the fixture's teardown tolerates it being gone."""
+    _delete_table(client, TABLE())
 
 
 # repro_TT_ISR_CREATION/per_instance_cap_bypass (integration): two stores with
@@ -302,7 +340,7 @@ def test_repro_TT_ISR_CREATION_migration() -> None:
         budget_pk, budget_sk = budget_key(SCOPE)
         entry_pk, entry_sk = entry_key(SCOPE, "/products/legacy")
         client.put_item(
-            TableName=TABLE,
+            TableName=TABLE(),
             Item={
                 "pk": {"S": budget_pk},
                 "sk": {"S": budget_sk},
@@ -311,7 +349,7 @@ def test_repro_TT_ISR_CREATION_migration() -> None:
             },
         )
         client.put_item(
-            TableName=TABLE,
+            TableName=TABLE(),
             Item={
                 "pk": {"S": entry_pk},
                 "sk": {"S": entry_sk},
