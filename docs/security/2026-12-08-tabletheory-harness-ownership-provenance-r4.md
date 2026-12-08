@@ -213,6 +213,13 @@ through the namespace agent (see R4-F4).
 - **R4-F3 — accepted history carries no trailer.** #922's seven commits are reported by name and left
   intact. The requirement is bound to the pull request declaration, so no historical commit can start
   failing retroactively and none was rewritten to satisfy it.
+- **R4-F5 — the integration gate's input scope stops at the Makefile.** The `integration` gate's
+  declared paths include `Makefile` and the four `scripts/verify-*.sh` entrypoints it runs, but not
+  `scripts/verify-example-integration.sh` or the lane data files, so editing the lane alone does not stale
+  a valid integration record. Widening a gate's scope is a `scripts/evidence/validation-gates.json` change,
+  which stales all fifteen pairs including the three TypeScript ones; this branch deliberately did not pay
+  that cost mid-flight and instead re-collected the integration record after every lane change. The scope
+  should be widened in a dedicated pass.
 - **R4-F4 — the steward guidance surface is materialized, not tracked.** `AGENTS.md` is git-ignored
   (`.gitignore:162`) and untracked: it is installed from the published namespace agent. The provenance
   guidance therefore lands in the tracked `CONTRIBUTING.md`, and the equivalent paragraph for agents has
@@ -233,9 +240,26 @@ system interpreter:
 - `bash scripts/verify-example-integration.sh` (build, vet, `-p 1` test for `examples/multi-tenant`).
 - `bash scripts/test-example-integration-lane-policy.sh`, `bash scripts/test-factory-provenance-policy.sh`.
 - `bash scripts/verify-doc-integrity.sh` (doc links, generated API reference, generative artifacts).
-- `make rubric` and the re-collected evidence records: the gates this branch staled are re-produced from
-  this committed tree at checkout-identical file modes, and the exact-head CI result is recorded on the
-  pull request rather than asserted here.
+- `make rubric`: PASS (35 checks pass, 0 fail, 0 blocked) on the committed tree, including the two new
+  policy controls and the doc/API-reference integrity checks.
+- Evidence records: twelve of the fifteen gate/profile pairs were re-produced from this committed tree at
+  checkout-identical file modes - the ten default-profile gates plus the `py` floors and the
+  `go-integration` Linux floor. The three `ts` pairs were unchanged by this branch (`ts/` is untouched) and
+  their records already applied. The exact-head CI result is recorded on the pull request rather than
+  asserted here.
+
+Two environment facts about producing these records on this host, both pre-existing and neither caused by
+this change:
+
+- A floor run needs the local backend's address, not loopback: inside the container the local DynamoDB is
+  reached through `host.docker.internal`, which is why the example's "local endpoint" definition had to
+  accept the container gateway (section 2.2) and why the floor commands are given
+  `--dynamodb-endpoint http://host.docker.internal:8000`.
+- `make examples-local` starts a throwaway DynamoDB Local whose readiness window is around 90 seconds. On
+  this host, with several unrelated sessions saturating every core, that window can be missed and the
+  `examples/cdk-multilang/local` chain fails before any product code runs. It is a host-load artefact:
+  the same gate passes on the same tree when the host is quiet, and nothing about it is asserted here as
+  a product result.
 
 No foreign table was deleted by any test, control or lane in this work: the foreign-table controls assert
 the refusal and the survival of the table and its rows.
