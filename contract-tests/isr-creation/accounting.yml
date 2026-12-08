@@ -240,3 +240,47 @@ reap_cases:
     now: 2000
     row: {creation_state: UNKNOWN, lease_expires_at: 0}
     expect_reapable: false
+
+# Read discipline. The conditional write is the authority for what gets written;
+# the read is the authority for what gets decided, because the decision is
+# re-classified from whatever the read returned. A read left at DynamoDB's
+# eventually consistent default can classify an absent budget that another
+# instance just created, or miss the lease this attempt already lost, so every
+# runtime must issue every read of this model strongly consistently.
+#
+# These rows are properties of the request each runtime compiles, not of a
+# snapshot: the Go, TypeScript and Python columns each drive a store against
+# their own stateful seam, record the requests, and assert the same discipline.
+read_consistency:
+  - name: the entry read is strongly consistent
+    op: get_item
+    consistent_read: true
+  - name: the budget read is strongly consistent
+    op: get_item
+    consistent_read: true
+  - name: the expired-row query is strongly consistent
+    op: query
+    consistent_read: true
+
+# Retry classification. An attempt is lost when the conditional check did not
+# hold, or when DynamoDB canceled the transaction for a transaction conflict:
+# both mean another writer moved the entry or the budget between the read and the
+# write, so the attempt re-reads and re-classifies. Nothing else is contention.
+#
+# The class names are neutral. Each runtime maps them onto its own error
+# identities and asserts its own column; a runtime that retries every canceled
+# transaction would turn a service failure into a capacity refusal, and a runtime
+# that retries only a lost condition would let a sustained conflict escape the
+# isr_creation_contended taxonomy.
+conflict_classification:
+  retry_classes:
+    - condition_failed
+    - transaction_conflict
+  propagate_classes:
+    - throttled
+    - transaction_failed
+    - item_not_found
+    - unknown_error
+  exhaustion:
+    attempts: 2
+    expect_code: isr_creation_contended

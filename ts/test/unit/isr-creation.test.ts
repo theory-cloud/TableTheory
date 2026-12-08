@@ -23,11 +23,13 @@ import {
   isrCreationScopeDigest,
   isrCreationVariantDigest,
   isReapableIsrEntry,
+  isLostAttempt,
   IsrCreationError,
   type IsrCreationEntryRow,
   type IsrCreationScope,
   type IsrCreationStore,
 } from '../../src/isr-creation.js';
+import { TheorydbError } from '../../src/errors.js';
 import { createStatefulDynamoDBClient } from '../../src/testkit/index.js';
 
 const table = 'isr_creation_accounting_unit';
@@ -39,6 +41,7 @@ const scope: IsrCreationScope = {
 
 type Harness = {
   ddb: DynamoDBClient;
+  fake: ReturnType<typeof createStatefulDynamoDBClient>['fake'];
   store: IsrCreationStore;
   items: () => Array<Record<string, unknown>>;
   seed: (row: Record<string, { S?: string; N?: string }>) => void;
@@ -89,6 +92,7 @@ async function harness(
     });
   return {
     ddb,
+    fake,
     store: open(capacityLimit),
     items: () => fake.items(table),
     seed: (row) => fake.seed(table, row as never),
@@ -719,4 +723,115 @@ void test('an unused scope reports no budget and no entry', async () => {
   const read = await h.store.get('/absent');
   assert.equal(read.view, null);
   assert.equal(read.fresh, false);
+});
+
+// repro_TT_ISR_CREATION/conflict_exhaustion: a sustained transaction conflict is
+// re-read and re-classified, and its exhaustion is the typed contended refusal -
+// not a leaked framework error.
+void test('repro: a sustained conflict exhausts into the contended refusal', async () => {
+  const h = await harness(3, { maxAttempts: 2 });
+  h.fake.queueTransactionCancellation([
+    { Code: 'TransactionConflict', Message: 'transaction conflict' },
+  ]);
+
+  await assert.rejects(
+    () =>
+      h.store.acquire({
+        cacheKey: '/products/red?color=red',
+        ownerId: 'worker-a',
+      }),
+    (err: unknown) => {
+      assert.equal(
+        isrCreationErrorCode(err),
+        'isr_creation_contended',
+        'a sustained conflict must surface as the typed contended refusal',
+      );
+      return true;
+    },
+  );
+});
+
+// repro_TT_ISR_CREATION/conflict_escalation_guard: a cancellation that does not
+// mean contention propagates as itself, so a stuck service is never reported as
+// a normal capacity refusal.
+void test('repro: a non-conflict cancellation is not called contention', async () => {
+  const h = await harness(3, { maxAttempts: 2 });
+  h.fake.queueTransactionCancellation([
+    { Code: 'ValidationError', Message: 'malformed update expression' },
+  ]);
+
+  await assert.rejects(
+    () =>
+      h.store.acquire({
+        cacheKey: '/products/red?color=red',
+        ownerId: 'worker-a',
+      }),
+    (err: unknown) => {
+      assert.notEqual(
+        isrCreationErrorCode(err),
+        'isr_creation_contended',
+        'a non-conflict cancellation must not be reported as contention',
+      );
+      assert.equal(
+        (err as { code?: string }).code,
+        'ErrTransactionFailed',
+        'the service failure must propagate as the framework error',
+      );
+      return true;
+    },
+  );
+});
+
+// repro_TT_ISR_CREATION/typed_refusal_needs_no_write: an ordinary typed refusal
+// is decided from the read, so a queued conflict can never re-classify it.
+void test('repro: a capacity refusal needs no transaction', async () => {
+  const h = await harness(1);
+  await h.store.acquire({
+    cacheKey: '/products/red?color=red',
+    ownerId: 'worker-a',
+  });
+  h.fake.queueTransactionCancellation([
+    { Code: 'TransactionConflict', Message: 'transaction conflict' },
+  ]);
+  const itemsBefore = h.items().length;
+
+  await assert.rejects(
+    () =>
+      h.store.acquire({
+        cacheKey: '/products/green?color=green',
+        ownerId: 'worker-b',
+      }),
+    (err: unknown) => {
+      assert.equal(
+        isrCreationErrorCode(err),
+        'isr_creation_capacity_exceeded',
+        'the capacity refusal keeps its own identity',
+      );
+      return true;
+    },
+  );
+  assert.equal(h.items().length, itemsBefore, 'a refusal writes nothing');
+});
+
+// repro_TT_ISR_CREATION/conflict_classification: the neutral classes map onto
+// exactly the retry set and nothing else.
+void test('repro: only a lost attempt is retried', () => {
+  const classes: Record<string, { code: string }> = {
+    condition_failed: { code: 'ErrConditionFailed' },
+    transaction_conflict: { code: 'ErrTransactionConflict' },
+    throttled: { code: 'ErrThrottled' },
+    transaction_failed: { code: 'ErrTransactionFailed' },
+    item_not_found: { code: 'ErrItemNotFound' },
+    unknown_error: { code: 'ErrSomethingElse' },
+  };
+  const retry = new Set(['condition_failed', 'transaction_conflict']);
+  for (const [name, err] of Object.entries(classes)) {
+    assert.equal(
+      isLostAttempt(new TheorydbError(err.code as never, name)),
+      retry.has(name),
+      `${name} classification`,
+    );
+  }
+  assert.equal(isLostAttempt(new Error('transport closed')), false);
+  assert.equal(isLostAttempt(null), false);
 });

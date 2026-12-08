@@ -1,6 +1,10 @@
 package isrcreation
 
-import "errors"
+import (
+	"errors"
+
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
+)
 
 // Refusal codes. These strings are the cross-runtime contract: Go returns them
 // as Error.Code, TypeScript as TheorydbError.code and Python as the exception
@@ -109,4 +113,25 @@ func ErrorCode(err error) string {
 		return target.Code
 	}
 	return ""
+}
+
+// LostAttempt reports whether err is a lost conditional attempt: a conditional
+// check that did not hold, or a transaction the service canceled for a
+// transaction conflict. Both mean the same thing to accounting - another writer
+// moved the rows between the read and the write - so both re-read and
+// re-classify, and exhausting the attempt budget reports CodeContended.
+//
+// Every other failure propagates as itself. A throttled or malformed
+// transaction is not contention, and reporting it as contention would hide a
+// service problem behind a capacity story the consumer would then treat as a
+// normal refusal. contract-tests/isr-creation/accounting.yml pins this
+// classification and all three runtimes assert it.
+func LostAttempt(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, theorydbErrors.ErrConditionFailed) {
+		return true
+	}
+	return errors.Is(err, theorydbErrors.ErrTransactionConflict)
 }

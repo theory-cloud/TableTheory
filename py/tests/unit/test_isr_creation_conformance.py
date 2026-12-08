@@ -6,6 +6,14 @@ from typing import Any
 import pytest
 import yaml
 
+from tabletheory_py.errors import (
+    ConditionFailedError,
+    NotFoundError,
+    ThrottledError,
+    TransactionCanceledError,
+    TransactionConflictError,
+)
+from tabletheory_py.fakedb import StatefulDynamoDBClient
 from tabletheory_py.isr_creation import (
     ISR_CREATION_REFUSAL_CODES,
     ISR_CREATION_SCHEMA_VERSION,
@@ -16,8 +24,10 @@ from tabletheory_py.isr_creation import (
     IsrCreationScope,
     IsrCreationSnapshot,
     budget_key,
+    create_isr_creation_store,
     decide,
     entry_key,
+    is_lost_attempt,
     is_reapable,
     isr_creation_error_code,
     scope_canonical,
@@ -153,3 +163,83 @@ def test_decision_cases(case: dict[str, Any]) -> None:
 )
 def test_reap_cases(case: dict[str, Any]) -> None:
     assert is_reapable(_entry(case["row"]), int(case["now"])) is case["expect_reapable"]
+
+
+def test_read_consistency() -> None:
+    """The fixture declares the read discipline; the store must issue it.
+
+    The stateful fake records the reads it served, so a read left at DynamoDB's
+    eventually consistent default is visible here instead of passing silently.
+    """
+    rows = FIXTURE_DATA["read_consistency"]
+    assert rows, "the fixture must declare the read discipline"
+    declared: dict[str, bool] = {}
+    for row in rows:
+        assert row["op"] in {"get_item", "query"}, f"unknown read_consistency op {row['op']!r}"
+        declared[row["op"]] = declared.get(row["op"], False) or bool(row["consistent_read"])
+    assert declared.get("get_item") is True
+    assert declared.get("query") is True
+
+    client = StatefulDynamoDBClient()
+    table = "isr_creation_accounting_conformance"
+    client.create_table(
+        TableName=table,
+        KeySchema=[
+            {"AttributeName": "pk", "KeyType": "HASH"},
+            {"AttributeName": "sk", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "pk", "AttributeType": "S"},
+            {"AttributeName": "sk", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    store = create_isr_creation_store(
+        client=client,
+        table_name=table,
+        scope=SCOPE,
+        capacity_limit=2,
+        ttl_grace_seconds=3_600,
+        now=lambda: 1_000,
+        token=lambda: "token-fixed",
+    )
+    store.budget()
+    store.get("/products/red?color=red")
+    store.acquire("/products/red?color=red", owner_id="worker-a")
+    store.reap_expired(now_unix=11_000, limit=5)
+
+    reads = [(method, kwargs) for method, kwargs in client.calls if method in {"get_item", "query"}]
+    gets = [kwargs for method, kwargs in reads if method == "get_item"]
+    queries = [kwargs for method, kwargs in reads if method == "query"]
+    assert len(gets) >= 2, "the store must read the entry and the budget"
+    assert queries, "reaping must read the expired rows"
+    for kwargs in gets:
+        assert kwargs.get("ConsistentRead") is True, "every store GetItem must be strongly consistent"
+    for kwargs in queries:
+        assert kwargs.get("ConsistentRead") is True, "the reap Query must be strongly consistent"
+
+
+def test_conflict_classification() -> None:
+    """The neutral fixture classes map onto exactly the retry set and nothing else."""
+    classification = FIXTURE_DATA["conflict_classification"]
+    classes: dict[str, BaseException] = {
+        "condition_failed": ConditionFailedError("condition failed"),
+        "transaction_conflict": TransactionConflictError(
+            message="conflict", reason_codes=("TransactionConflict",)
+        ),
+        "throttled": ThrottledError(message="throttled", reason_codes=("ThrottlingException",)),
+        "transaction_failed": TransactionCanceledError(message="failed", reason_codes=("ValidationError",)),
+        "item_not_found": NotFoundError("missing"),
+        "unknown_error": ValueError("transport closed"),
+    }
+    retry_classes = classification["retry_classes"]
+    propagate_classes = classification["propagate_classes"]
+    assert retry_classes
+    assert propagate_classes
+    for name in retry_classes:
+        assert is_lost_attempt(classes[name]) is True, f"{name} must be retried"
+    for name in propagate_classes:
+        assert is_lost_attempt(classes[name]) is False, f"{name} must propagate"
+    exhaustion = classification["exhaustion"]
+    assert exhaustion["attempts"] > 0
+    assert exhaustion["expect_code"] in ISR_CREATION_REFUSAL_CODES

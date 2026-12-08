@@ -17,9 +17,11 @@ import (
 // contract-tests/isr-creation/accounting.yml, and the TypeScript and Python
 // suites assert the same file with their own implementation.
 type accountingFixture struct {
-	Schema     string `yaml:"schema"`
-	Scope      fixtureScope
-	KeyVectors []struct {
+	Schema                 string                        `yaml:"schema"`
+	ReadConsistency        []fixtureReadConsistency      `yaml:"read_consistency"`
+	ConflictClassification fixtureConflictClassification `yaml:"conflict_classification"`
+	Scope                  fixtureScope
+	KeyVectors             []struct {
 		Name               string        `yaml:"name"`
 		Op                 string        `yaml:"op"`
 		Scope              *fixtureScope `yaml:"scope"`
@@ -56,6 +58,26 @@ type accountingFixture struct {
 		Now            int64      `yaml:"now"`
 		ExpectReapable bool       `yaml:"expect_reapable"`
 	} `yaml:"reap_cases"`
+}
+
+// fixtureReadConsistency is one row of the read discipline the store must issue.
+type fixtureReadConsistency struct {
+	Name           string `yaml:"name"`
+	Op             string `yaml:"op"`
+	ConsistentRead bool   `yaml:"consistent_read"`
+}
+
+// fixtureConflictClassification is the retry classification every runtime shares.
+type fixtureConflictClassification struct {
+	RetryClasses     []string                  `yaml:"retry_classes"`
+	PropagateClasses []string                  `yaml:"propagate_classes"`
+	Exhaustion       fixtureConflictExhaustion `yaml:"exhaustion"`
+}
+
+// fixtureConflictExhaustion is what an exhausted conflict reports.
+type fixtureConflictExhaustion struct {
+	ExpectCode string `yaml:"expect_code"`
+	Attempts   int    `yaml:"attempts"`
 }
 
 type fixtureScope struct {
@@ -196,6 +218,70 @@ func TestSharedIsrCreationAccountingFixtureGoColumn(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("read consistency", func(t *testing.T) {
+		require.NotEmpty(t, fixture.ReadConsistency, "the fixture must declare the read discipline")
+		declared := map[string]bool{}
+		for _, row := range fixture.ReadConsistency {
+			switch row.Op {
+			case "get_item", "query":
+			default:
+				t.Fatalf("unknown read_consistency op %q", row.Op)
+			}
+			declared[row.Op] = declared[row.Op] || row.ConsistentRead
+		}
+		for _, op := range []string{"get_item", "query"} {
+			require.True(t, declared[op],
+				"the fixture must declare a strongly consistent %s read", op)
+		}
+
+		gets, queries := recordIsrCreationReadRequests(t)
+		require.GreaterOrEqual(t, len(gets), 2,
+			"the store must read both the entry and the budget through GetItem")
+		require.NotEmpty(t, queries, "reaping must read the expired rows through Query")
+		for _, get := range gets {
+			require.NotNil(t, get.ConsistentRead,
+				"every store GetItem must request a strongly consistent read")
+			assert.True(t, *get.ConsistentRead,
+				"every store GetItem must request a strongly consistent read")
+		}
+		for _, query := range queries {
+			require.NotNil(t, query.ConsistentRead,
+				"the reap Query must request a strongly consistent read")
+			assert.True(t, *query.ConsistentRead,
+				"the reap Query must request a strongly consistent read")
+		}
+	})
+
+	t.Run("conflict classification", func(t *testing.T) {
+		retry := fixture.ConflictClassification.RetryClasses
+		propagate := fixture.ConflictClassification.PropagateClasses
+		require.NotEmpty(t, retry, "the fixture must declare the retry classes")
+		require.NotEmpty(t, propagate, "the fixture must declare the propagate classes")
+
+		seen := map[string]bool{}
+		for _, class := range retry {
+			err, ok := goConflictClass(class)
+			require.True(t, ok, "unknown retry class %q", class)
+			assert.True(t, isrcreation.LostAttempt(err),
+				"%q must be retried as a lost attempt", class)
+			seen[class] = true
+		}
+		for _, class := range propagate {
+			err, ok := goConflictClass(class)
+			require.True(t, ok, "unknown propagate class %q", class)
+			assert.False(t, isrcreation.LostAttempt(err),
+				"%q must propagate instead of being reported as contention", class)
+			assert.False(t, seen[class], "%q cannot be both retried and propagated", class)
+			seen[class] = true
+		}
+
+		exhaustion := fixture.ConflictClassification.Exhaustion
+		require.Positive(t, exhaustion.Attempts,
+			"the fixture must bound the attempts a conflict is retried for")
+		assert.Contains(t, isrcreation.RefusalCodes, exhaustion.ExpectCode,
+			"an exhausted conflict must report a declared refusal code")
 	})
 
 	t.Run("reap cases", func(t *testing.T) {

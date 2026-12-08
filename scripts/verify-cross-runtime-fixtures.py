@@ -191,6 +191,19 @@ EXPECTED_ISR_REFUSAL_CODES = [
     "isr_creation_contended",
     "isr_creation_invalid_request",
 ]
+EXPECTED_ISR_RETRY_CLASSES = ["condition_failed", "transaction_conflict"]
+EXPECTED_ISR_PROPAGATE_CLASSES = [
+    "throttled",
+    "transaction_failed",
+    "item_not_found",
+    "unknown_error",
+]
+EXPECTED_ISR_READ_CONSISTENCY = [
+    "the entry read is strongly consistent",
+    "the budget read is strongly consistent",
+    "the expired-row query is strongly consistent",
+]
+EXPECTED_ISR_READ_OPS = {"get_item", "query"}
 EXPECTED_ISR_DECISION_CASES = [
     "no scope yet admits and asks for the budget row",
     "below the cap admits a counted entry",
@@ -722,6 +735,75 @@ def check_isr_creation_table(problems: list[str]) -> None:
                 f"{ISR_CREATION_PATH.name}/decision_cases/{name}: admission must not carry a code"
             )
 
+    classification = fixture.get("conflict_classification")
+    if not isinstance(classification, dict):
+        problems.append(f"{ISR_CREATION_PATH.name}: conflict_classification must be a mapping")
+    else:
+        retry_classes = classification.get("retry_classes")
+        if retry_classes != EXPECTED_ISR_RETRY_CLASSES:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}: retry_classes changed; expected "
+                f"{EXPECTED_ISR_RETRY_CLASSES}, got {retry_classes}"
+            )
+        propagate_classes = classification.get("propagate_classes")
+        if propagate_classes != EXPECTED_ISR_PROPAGATE_CLASSES:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}: propagate_classes changed; expected "
+                f"{EXPECTED_ISR_PROPAGATE_CLASSES}, got {propagate_classes}"
+            )
+        if isinstance(retry_classes, list) and isinstance(propagate_classes, list):
+            overlap = set(retry_classes) & set(propagate_classes)
+            if overlap:
+                problems.append(
+                    f"{ISR_CREATION_PATH.name}: {sorted(overlap)} cannot be both retried "
+                    "and propagated"
+                )
+        exhaustion = classification.get("exhaustion")
+        if not isinstance(exhaustion, dict):
+            problems.append(
+                f"{ISR_CREATION_PATH.name}: conflict_classification.exhaustion must be a mapping"
+            )
+        else:
+            if not isinstance(exhaustion.get("attempts"), int) or exhaustion.get("attempts", 0) <= 0:
+                problems.append(
+                    f"{ISR_CREATION_PATH.name}: exhaustion.attempts must be a positive int"
+                )
+            if exhaustion.get("expect_code") != "isr_creation_contended":
+                problems.append(
+                    f"{ISR_CREATION_PATH.name}: exhaustion.expect_code must be "
+                    "isr_creation_contended"
+                )
+
+    read_consistency = rows("read_consistency")
+    names = [row.get("name") for row in read_consistency]
+    if names != EXPECTED_ISR_READ_CONSISTENCY:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: read_consistency changed; expected "
+            f"{EXPECTED_ISR_READ_CONSISTENCY}, got {names}"
+        )
+    declared_ops: set[str] = set()
+    for row in read_consistency:
+        name = row.get("name", "<unnamed>")
+        op = row.get("op")
+        if op not in EXPECTED_ISR_READ_OPS:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/read_consistency/{name}: op {op!r} is not one of "
+                f"{sorted(EXPECTED_ISR_READ_OPS)}"
+            )
+            continue
+        # The whole section exists to forbid an eventually consistent read; a row
+        # that declares consistent_read: false would pin the regression.
+        if row.get("consistent_read") is not True:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/read_consistency/{name}: consistent_read must be true"
+            )
+        declared_ops.add(op)
+    missing_ops = EXPECTED_ISR_READ_OPS - declared_ops
+    if missing_ops:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: read_consistency must declare {sorted(missing_ops)}"
+        )
+
     reap_cases = rows("reap_cases")
     names = [row.get("name") for row in reap_cases]
     if names != EXPECTED_ISR_REAP_CASES:
@@ -743,6 +825,9 @@ def check_isr_creation_table(problems: list[str]) -> None:
     print(
         f"cross-runtime-fixtures: isr-creation key_vectors={len(key_vectors)} "
         f"decision_cases={len(decision_cases)} reap_cases={len(reap_cases)} "
+        f"read_consistency={len(read_consistency)} "
+        f"retry_classes={len(EXPECTED_ISR_RETRY_CLASSES)} "
+        f"propagate_classes={len(EXPECTED_ISR_PROPAGATE_CLASSES)} "
         f"refusal_codes={len(EXPECTED_ISR_REFUSAL_CODES)}"
     )
 

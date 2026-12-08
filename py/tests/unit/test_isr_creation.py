@@ -4,6 +4,13 @@ from typing import Any
 
 import pytest
 
+from tabletheory_py.errors import (
+    ConditionFailedError,
+    NotFoundError,
+    ThrottledError,
+    TransactionCanceledError,
+    TransactionConflictError,
+)
 from tabletheory_py.fakedb import StatefulDynamoDBClient
 from tabletheory_py.isr_creation import (
     DEFAULT_MAX_ATTEMPTS,
@@ -11,6 +18,8 @@ from tabletheory_py.isr_creation import (
     ISR_CREATION_SCHEMA_VERSION,
     ISR_CREATION_STATE_FRESH,
     ISR_CREATION_STATE_LEASED,
+    ISR_CREATION_CAPACITY_EXCEEDED,
+    ISR_CREATION_CONTENDED,
     IsrCreationAcquireRequest,
     IsrCreationBudget,
     IsrCreationEntry,
@@ -24,6 +33,7 @@ from tabletheory_py.isr_creation import (
     entry_key,
     entry_view,
     is_fresh,
+    is_lost_attempt,
     is_reapable,
     isr_creation_error_code,
     schema_supported,
@@ -535,6 +545,11 @@ def test_invalidate_purges_and_frees_the_slot() -> None:
     assert harness.active_entries() == 0
 
 
+def is_creation_error_code_safe(err: BaseException) -> str | None:
+    code = isr_creation_error_code(err)
+    return code or None
+
+
 def test_unused_scope_reports_no_budget_and_no_entry() -> None:
     harness = Harness(2)
     assert harness.store.budget() is None
@@ -543,3 +558,72 @@ def test_unused_scope_reports_no_budget_and_no_entry() -> None:
         isr_creation_error_code(IsrCreationError("isr_creation_contended", "x")) == "isr_creation_contended"
     )
     assert isr_creation_error_code(ValueError("plain")) == ""
+
+
+# repro_TT_ISR_CREATION/conflict_exhaustion: a sustained transaction conflict is
+# re-read and re-classified, and its exhaustion is the typed contended refusal -
+# not a leaked framework error.
+def test_repro_TT_ISR_CREATION_conflict_exhaustion() -> None:
+    harness = Harness(3, max_attempts=2)
+    harness.client.queue_transaction_cancellation(
+        [{"Code": "TransactionConflict", "Message": "transaction conflict"}]
+    )
+
+    with pytest.raises(IsrCreationError) as raised:
+        harness.store.acquire("/a", "worker-a")
+    assert raised.value.code == ISR_CREATION_CONTENDED
+
+    harness.client.queue_transaction_cancellation(None)
+
+
+# repro_TT_ISR_CREATION/conflict_escalation_guard: a cancellation that does not
+# mean contention propagates as itself, so a stuck service is never reported as a
+# normal capacity refusal.
+def test_repro_TT_ISR_CREATION_conflict_escalation_guard() -> None:
+    harness = Harness(3, max_attempts=2)
+    harness.client.queue_transaction_cancellation(
+        [{"Code": "ValidationError", "Message": "malformed update expression"}]
+    )
+
+    with pytest.raises(TransactionCanceledError) as raised:
+        harness.store.acquire("/a", "worker-a")
+    assert not isinstance(raised.value, TransactionConflictError)
+    assert is_creation_error_code_safe(raised.value) is None
+
+    harness.client.queue_transaction_cancellation(None)
+
+
+# repro_TT_ISR_CREATION/typed_refusal_needs_no_write: an ordinary typed refusal is
+# decided from the read, so a queued conflict can never re-classify it.
+def test_repro_TT_ISR_CREATION_typed_refusal_needs_no_write() -> None:
+    harness = Harness(1)
+    harness.store.acquire("/a", "worker-a")
+    harness.client.queue_transaction_cancellation(
+        [{"Code": "TransactionConflict", "Message": "transaction conflict"}]
+    )
+    items_before = len(harness.items())
+
+    with pytest.raises(IsrCreationError) as raised:
+        harness.store.acquire("/b", "worker-b")
+    assert raised.value.code == ISR_CREATION_CAPACITY_EXCEEDED
+    assert len(harness.items()) == items_before
+
+    harness.client.queue_transaction_cancellation(None)
+
+
+# repro_TT_ISR_CREATION/conflict_classification: the neutral classes map onto
+# exactly the retry set and nothing else.
+def test_repro_TT_ISR_CREATION_conflict_classification() -> None:
+    classes = {
+        "condition_failed": ConditionFailedError("condition failed"),
+        "transaction_conflict": TransactionConflictError(
+            message="conflict", reason_codes=("TransactionConflict",)
+        ),
+        "throttled": ThrottledError(message="throttled", reason_codes=("ThrottlingException",)),
+        "transaction_failed": TransactionCanceledError(message="failed", reason_codes=("ValidationError",)),
+        "item_not_found": NotFoundError("missing"),
+        "unknown_error": ValueError("transport closed"),
+    }
+    retry = {"condition_failed", "transaction_conflict"}
+    for name, err in classes.items():
+        assert is_lost_attempt(err) is (name in retry), name

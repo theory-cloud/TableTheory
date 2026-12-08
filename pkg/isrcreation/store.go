@@ -340,7 +340,7 @@ func (s *Store) Commit(ctx context.Context, input CommitInput) error {
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, theorydbErrors.ErrConditionFailed) {
+	if !LostAttempt(err) {
 		return err
 	}
 	return s.classifyCommit(ctx, input, now)
@@ -419,7 +419,11 @@ func (s *Store) Get(ctx context.Context, cacheKey string, nowUnix int64) (EntryV
 // admitted anything.
 func (s *Store) Budget(ctx context.Context) (*BudgetRow, error) {
 	model, row := s.budgetModel()
-	err := s.db.Model(model).WithContext(ctx).Where("pk", "=", row.PK).Where("sk", "=", row.SK).First(model)
+	err := s.db.Model(model).WithContext(ctx).
+		Where("pk", "=", row.PK).
+		Where("sk", "=", row.SK).
+		ConsistentRead().
+		First(model)
 	if err != nil {
 		if errors.Is(err, theorydbErrors.ErrItemNotFound) {
 			return nil, nil
@@ -518,6 +522,7 @@ func (s *Store) queryEntries(ctx context.Context, partition, stateAttribute, sta
 		Filter(stateAttribute, "=", state).
 		Filter(boundaryAttribute, "<=", now).
 		Limit(limit).
+		ConsistentRead().
 		All(page)
 	if err != nil {
 		if errors.Is(err, theorydbErrors.ErrItemNotFound) {
@@ -547,7 +552,7 @@ func (s *Store) reapOne(ctx context.Context, row EntryRow, now int64) (bool, err
 	if err == nil {
 		return true, nil
 	}
-	if errors.Is(err, theorydbErrors.ErrConditionFailed) {
+	if LostAttempt(err) {
 		return false, nil
 	}
 	return false, err
@@ -575,7 +580,7 @@ func (s *Store) deleteEntry(ctx context.Context, cacheKey, ownerID, token string
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, theorydbErrors.ErrConditionFailed) {
+	if !LostAttempt(err) {
 		return err
 	}
 	row, readErr := s.readEntry(ctx, cacheKey)
@@ -685,7 +690,7 @@ func (s *Store) applyAcquire(
 	if err == nil {
 		return true, nil
 	}
-	if errors.Is(err, theorydbErrors.ErrConditionFailed) {
+	if LostAttempt(err) {
 		return false, nil
 	}
 	return false, err
@@ -709,7 +714,7 @@ func (s *Store) ensureBudget(ctx context.Context, now int64) error {
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, theorydbErrors.ErrConditionFailed) {
+	if !LostAttempt(err) {
 		return err
 	}
 
@@ -744,7 +749,7 @@ func (s *Store) ensureBudget(ctx context.Context, now int64) error {
 	if convergeErr == nil {
 		return nil
 	}
-	if errors.Is(convergeErr, theorydbErrors.ErrConditionFailed) {
+	if LostAttempt(convergeErr) {
 		return refusal(CodeCapacityConfigMismatch)
 	}
 	return convergeErr
@@ -764,7 +769,11 @@ func (s *Store) read(ctx context.Context, cacheKey string) (Snapshot, error) {
 
 func (s *Store) readEntry(ctx context.Context, cacheKey string) (*EntryRow, error) {
 	model, row := s.entryModel(cacheKey)
-	err := s.db.Model(model).WithContext(ctx).Where("pk", "=", row.PK).Where("sk", "=", row.SK).First(model)
+	err := s.db.Model(model).WithContext(ctx).
+		Where("pk", "=", row.PK).
+		Where("sk", "=", row.SK).
+		ConsistentRead().
+		First(model)
 	if err != nil {
 		if errors.Is(err, theorydbErrors.ErrItemNotFound) {
 			return nil, nil

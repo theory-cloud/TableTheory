@@ -583,8 +583,25 @@ function budgetRowFromItem(
   };
 }
 
-function isConditionFailure(err: unknown): boolean {
-  return hasTheorydbErrorCode(err, 'ErrConditionFailed');
+/**
+ * Reports whether an accounting attempt was lost: the conditional check did not
+ * hold, or DynamoDB canceled the transaction for a transaction conflict.
+ *
+ * Both mean the same thing to accounting - another writer moved the entry or the
+ * budget between the read and the write - so both re-read and re-classify, and
+ * exhausting the attempt budget reports `isr_creation_contended`.
+ *
+ * Every other failure propagates as itself. A throttled or generic transaction
+ * failure is not contention, and reporting it as contention would hide a service
+ * problem behind a capacity story the consumer treats as an ordinary refusal.
+ * contract-tests/isr-creation/accounting.yml pins this classification and the Go,
+ * TypeScript and Python suites each assert their own column.
+ */
+export function isLostAttempt(err: unknown): boolean {
+  return (
+    hasTheorydbErrorCode(err, 'ErrConditionFailed') ||
+    hasTheorydbErrorCode(err, 'ErrTransactionConflict')
+  );
 }
 
 /**
@@ -780,7 +797,7 @@ export class IsrCreationStore {
       ]);
       return;
     } catch (err) {
-      if (!isConditionFailure(err)) throw err;
+      if (!isLostAttempt(err)) throw err;
     }
     await this.classifyCommit(input, nowUnix);
   }
@@ -1023,7 +1040,7 @@ export class IsrCreationStore {
 
       throw invalid(`unsupported admission kind ${decision.kind}`);
     } catch (err) {
-      if (isConditionFailure(err)) return false;
+      if (isLostAttempt(err)) return false;
       throw err;
     }
   }
@@ -1104,7 +1121,7 @@ export class IsrCreationStore {
       ]);
       return;
     } catch (err) {
-      if (!isConditionFailure(err)) throw err;
+      if (!isLostAttempt(err)) throw err;
     }
 
     const row = await this.readEntry(key);
@@ -1173,7 +1190,7 @@ export class IsrCreationStore {
       ]);
       return true;
     } catch (err) {
-      if (isConditionFailure(err)) return false;
+      if (isLostAttempt(err)) return false;
       throw err;
     }
   }
@@ -1198,7 +1215,7 @@ export class IsrCreationStore {
       ]);
       return;
     } catch (err) {
-      if (!isConditionFailure(err)) throw err;
+      if (!isLostAttempt(err)) throw err;
     }
 
     const stored = await this.readBudget();
@@ -1237,7 +1254,7 @@ export class IsrCreationStore {
         },
       ]);
     } catch (err) {
-      if (isConditionFailure(err)) {
+      if (isLostAttempt(err)) {
         throw refuse(
           'isr_creation_capacity_config_mismatch',
           'the budget changed while the capacity was being converged',

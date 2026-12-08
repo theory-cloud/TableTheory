@@ -27,7 +27,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from .aws_errors import map_transaction_error as _map_transaction_error
-from .errors import ConditionFailedError, TransactionCanceledError
+from .errors import ConditionFailedError, TransactionConflictError
 from .model import ModelDefinition, theorydb_field
 from .query import FilterCondition, FilterGroup, SortKeyCondition
 from .table import Table
@@ -46,6 +46,27 @@ ISR_CREATION_CAPACITY_CONFIG_MISMATCH = "isr_creation_capacity_config_mismatch"
 ISR_CREATION_SCHEMA_UNSUPPORTED = "isr_creation_schema_unsupported"
 ISR_CREATION_CONTENDED = "isr_creation_contended"
 ISR_CREATION_INVALID_REQUEST = "isr_creation_invalid_request"
+
+
+def is_lost_attempt(err: BaseException) -> bool:
+    """Report whether an accounting attempt was lost and should be retried.
+
+    A lost conditional check (``ConditionFailedError``) and a transaction
+    DynamoDB canceled for a transaction conflict (``TransactionConflictError``)
+    mean the same thing to accounting: another writer moved the entry or the
+    budget between the read and the write, so the attempt re-reads and
+    re-classifies, and exhausting the attempt budget raises
+    ``isr_creation_contended``.
+
+    Every other failure propagates as itself. A throttled, malformed, or generic
+    transaction failure is not contention, and reporting it as contention would
+    hide a service problem behind a capacity story the consumer treats as an
+    ordinary refusal. The conflict_classification rows in
+    contract-tests/isr-creation/accounting.yml pin this classification and the
+    Go, TypeScript and Python suites each assert their own column.
+    """
+    return isinstance(err, ConditionFailedError | TransactionConflictError)
+
 
 #: The refusal vocabulary. Consumers branch on these identities.
 ISR_CREATION_REFUSAL_CODES: tuple[str, ...] = (
@@ -711,11 +732,6 @@ class IsrCreationStore:
         except ClientError as err:
             raise _map_transaction_error(err) from err
 
-    def _is_condition_failure(self, err: BaseException) -> bool:
-        # A lost conditional check and a canceled transaction are both a lost
-        # attempt: the caller re-reads and re-classifies rather than writing.
-        return isinstance(err, ConditionFailedError | TransactionCanceledError)
-
     def _apply_acquire(
         self,
         pk: str,
@@ -756,7 +772,7 @@ class IsrCreationStore:
             except ClientError:
                 raise
             except Exception as err:  # noqa: BLE001 - classified below
-                if self._is_condition_failure(err):
+                if is_lost_attempt(err):
                     return False
                 raise
 
@@ -822,7 +838,7 @@ class IsrCreationStore:
             self._transact([{"Update": request}])
             return True
         except Exception as err:  # noqa: BLE001 - classified below
-            if self._is_condition_failure(err):
+            if is_lost_attempt(err):
                 return False
             raise
 
@@ -885,7 +901,7 @@ class IsrCreationStore:
         try:
             self._transact([{"Delete": delete}, {"Update": budget_update}])
         except Exception as err:  # noqa: BLE001 - classified below
-            if not self._is_condition_failure(err):
+            if not is_lost_attempt(err):
                 raise
             applied = False
 
@@ -946,7 +962,7 @@ class IsrCreationStore:
             self._transact([{"Delete": delete}, {"Update": budget_update}])
             return True
         except Exception as err:  # noqa: BLE001 - classified below
-            if self._is_condition_failure(err):
+            if is_lost_attempt(err):
                 return False
             raise
 
@@ -966,7 +982,7 @@ class IsrCreationStore:
             self._transact([{"Put": put}])
             return
         except Exception as err:  # noqa: BLE001 - classified below
-            if not self._is_condition_failure(err):
+            if not is_lost_attempt(err):
                 raise
 
         stored = self._read_budget()
@@ -996,7 +1012,7 @@ class IsrCreationStore:
         try:
             self._transact([{"Update": converge}])
         except Exception as err:  # noqa: BLE001 - classified below
-            if self._is_condition_failure(err):
+            if is_lost_attempt(err):
                 raise IsrCreationError(
                     ISR_CREATION_CAPACITY_CONFIG_MISMATCH,
                     "the budget changed while the capacity was being converged",

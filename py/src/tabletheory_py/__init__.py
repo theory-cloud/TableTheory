@@ -88,6 +88,7 @@ if TYPE_CHECKING:
         IsrCreationStore,
         IsrCreationStoreConfig,
         create_isr_creation_store,
+        is_lost_attempt as is_lost_isr_creation_attempt,
         isr_creation_error_code,
     )
     from .isr_creation import budget_key as isr_creation_budget_key
@@ -230,6 +231,7 @@ _ISR_CREATION_EXPORTS: dict[str, str] = {
     "create_isr_creation_store": "create_isr_creation_store",
     "decide_isr_creation": "decide",
     "is_isr_entry_fresh": "is_fresh",
+    "is_lost_isr_creation_attempt": "is_lost_attempt",
     "is_reapable_isr_entry": "is_reapable",
     "isr_creation_budget_key": "budget_key",
     "isr_creation_entry_key": "entry_key",
@@ -462,6 +464,7 @@ __all__ = [
     "create_isr_creation_store",
     "decide_isr_creation",
     "is_isr_entry_fresh",
+    "is_lost_isr_creation_attempt",
     "is_reapable_isr_entry",
     "isr_creation_budget_key",
     "isr_creation_entry_key",

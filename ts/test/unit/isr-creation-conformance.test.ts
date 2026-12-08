@@ -2,10 +2,16 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import {
+  CreateTableCommand,
+  type DynamoDBClient,
+} from '@aws-sdk/client-dynamodb';
 import { parse } from 'yaml';
 
 import {
+  createIsrCreationStore,
   decideIsrCreation,
+  isLostAttempt,
   ISR_CREATION_REFUSAL_CODES,
   ISR_CREATION_SCHEMA_VERSION,
   isrCreationBudgetKey,
@@ -19,6 +25,8 @@ import {
   type IsrCreationEntryRow,
   type IsrCreationScope,
 } from '../../src/isr-creation.js';
+import { TheorydbError } from '../../src/errors.js';
+import { createStatefulDynamoDBClient } from '../../src/testkit/index.js';
 
 // The shared, language-neutral statement of the accounting contract that the Go,
 // TypeScript and Python suites all consume. It is resolved from this file's own
@@ -83,6 +91,18 @@ type ReapCase = {
   expect_reapable: boolean;
 };
 
+type ConflictClassification = {
+  retry_classes: string[];
+  propagate_classes: string[];
+  exhaustion: { attempts: number; expect_code: string };
+};
+
+type ReadConsistencyCase = {
+  name: string;
+  op: 'get_item' | 'query';
+  consistent_read: boolean;
+};
+
 type AccountingFixture = {
   schema: string;
   scope: FixtureScope;
@@ -90,6 +110,8 @@ type AccountingFixture = {
   refusal_codes: string[];
   decision_cases: DecisionCase[];
   reap_cases: ReapCase[];
+  read_consistency: ReadConsistencyCase[];
+  conflict_classification: ConflictClassification;
 };
 
 function loadFixture(): AccountingFixture {
@@ -240,6 +262,116 @@ void test('shared ISR creation accounting fixture: TypeScript column', async (t)
           );
         }
       });
+    }
+  });
+
+  await t.test('conflict classification', () => {
+    const classification = fixture.conflict_classification;
+    const errors = new Map<string, unknown>([
+      [
+        'condition_failed',
+        new TheorydbError('ErrConditionFailed', 'condition failed'),
+      ],
+      [
+        'transaction_conflict',
+        new TheorydbError('ErrTransactionConflict', 'conflict'),
+      ],
+      ['throttled', new TheorydbError('ErrThrottled', 'throttled')],
+      [
+        'transaction_failed',
+        new TheorydbError('ErrTransactionFailed', 'failed'),
+      ],
+      ['item_not_found', new TheorydbError('ErrItemNotFound', 'not found')],
+      ['unknown_error', new Error('transport closed')],
+    ]);
+    assert.ok(classification.retry_classes.length > 0);
+    assert.ok(classification.propagate_classes.length > 0);
+    for (const name of classification.retry_classes) {
+      const err = errors.get(name);
+      assert.ok(err, `the runtime must implement the ${name} class`);
+      assert.equal(isLostAttempt(err), true, `${name} must be retried`);
+    }
+    for (const name of classification.propagate_classes) {
+      const err = errors.get(name);
+      assert.ok(err, `the runtime must implement the ${name} class`);
+      assert.equal(isLostAttempt(err), false, `${name} must propagate`);
+    }
+    assert.ok(classification.exhaustion.attempts > 0);
+    assert.ok(
+      ISR_CREATION_REFUSAL_CODES.includes(
+        classification.exhaustion.expect_code as never,
+      ),
+      'an exhausted conflict must report a declared refusal code',
+    );
+    assert.equal(isLostAttempt(new Error('transport closed')), false);
+  });
+
+  await t.test('read consistency', async () => {
+    // The fixture declares the read discipline; the store must issue it. The
+    // stateful seam records the read mode of every GetItem and Query the store
+    // compiles, so an eventually consistent read cannot pass unobserved.
+    assert.ok(fixture.read_consistency.length > 0);
+    const declared = new Map<string, boolean>();
+    for (const row of fixture.read_consistency) {
+      assert.ok(
+        row.op === 'get_item' || row.op === 'query',
+        `unknown read_consistency op ${String(row.op)}`,
+      );
+      declared.set(
+        row.op,
+        (declared.get(row.op) ?? false) || row.consistent_read,
+      );
+    }
+    assert.equal(declared.get('get_item'), true);
+    assert.equal(declared.get('query'), true);
+
+    const { client, fake } = createStatefulDynamoDBClient();
+    const ddb = client as unknown as DynamoDBClient;
+    await client.send(
+      new CreateTableCommand({
+        TableName: 'isr_creation_accounting_conformance',
+        KeySchema: [
+          { AttributeName: 'pk', KeyType: 'HASH' },
+          { AttributeName: 'sk', KeyType: 'RANGE' },
+        ],
+        AttributeDefinitions: [
+          { AttributeName: 'pk', AttributeType: 'S' },
+          { AttributeName: 'sk', AttributeType: 'S' },
+        ],
+        BillingMode: 'PAY_PER_REQUEST',
+      }),
+    );
+    const store = createIsrCreationStore({
+      ddb,
+      tableName: 'isr_creation_accounting_conformance',
+      scope,
+      capacityLimit: 2,
+      ttlGraceSeconds: 3_600,
+      now: () => 1_000,
+      token: () => 'token-fixed',
+    });
+    await store.budget();
+    await store.get('/products/red?color=red');
+    await store.acquire({
+      cacheKey: '/products/red?color=red',
+      ownerId: 'worker-a',
+    });
+    await store.reapExpired(11_000, 5);
+
+    const reads = fake.reads();
+    const getReads = reads.filter((read) => read.op === 'get_item');
+    const queryReads = reads.filter((read) => read.op === 'query');
+    assert.ok(
+      getReads.length >= 2,
+      'the store must read the entry and the budget',
+    );
+    assert.ok(queryReads.length >= 1, 'reaping must read the expired rows');
+    for (const read of reads) {
+      assert.equal(
+        read.consistentRead,
+        true,
+        `every ${read.op} the store issues must be strongly consistent`,
+      );
     }
   });
 
