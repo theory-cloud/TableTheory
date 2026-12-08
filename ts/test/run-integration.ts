@@ -6,4 +6,5 @@ await import('./integration/schema-migration.test.js');
 await import('./integration/schema-ttl.test.js');
 await import('./integration/lease.test.js');
 await import('./integration/facetheory-isr.test.js');
+await import('./integration/isr-creation.test.js');
 await import('./integration/atomic-primitives.test.js');
