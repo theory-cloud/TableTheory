@@ -252,8 +252,7 @@ def main() -> None:
     after_stale = actual_table.get(partition, "ACTUAL", consistent_read=True)
     if int(after_stale.version) != int(actual.version):
         raise AssertionError(
-            f"a rejected stale write changed the version to {after_stale.version}; "
-            f"want {actual.version}"
+            f"a rejected stale write changed the version to {after_stale.version}; want {actual.version}"
         )
 
     print(

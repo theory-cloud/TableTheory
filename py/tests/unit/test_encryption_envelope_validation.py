@@ -359,6 +359,4 @@ def test_repro_row18_malformed_nonce_is_refused_before_any_kms_call() -> None:
                 kms_key_arn="arn",
                 kms_client=kms,
             )
-        assert kms.decrypt_calls == 0, (
-            f"a {length}-byte nonce must be refused before any KMS call"
-        )
+        assert kms.decrypt_calls == 0, f"a {length}-byte nonce must be refused before any KMS call"

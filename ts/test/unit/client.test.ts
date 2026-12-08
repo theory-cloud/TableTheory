@@ -1525,7 +1525,11 @@ const ProtectedCounter = defineModel({
     client.advance('ProtectedCounter', { PK: 'A', SK: 'B' }, 'pinnedFloor', 5),
     (e) => e instanceof TheorydbError && e.code === 'ErrProtectedFieldMutation',
   );
-  assert.equal(ddb.sent.length, 0, 'a refused atomic write must not reach DynamoDB');
+  assert.equal(
+    ddb.sent.length,
+    0,
+    'a refused atomic write must not reach DynamoDB',
+  );
 
   // The ordinary control: an unprotected numeric attribute on the same model is
   // still writable, so the refusal is scoped to the declared policy.

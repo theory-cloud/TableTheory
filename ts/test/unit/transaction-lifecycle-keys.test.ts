@@ -466,8 +466,9 @@ void test('a key value holding the identity framing is a different key', async (
     },
   } as unknown as DynamoDBClient;
 
-  const theorydb = new TheorydbClient(counted, { now: () => FIXED_NOW })
-    .register(FramedClaim);
+  const theorydb = new TheorydbClient(counted, {
+    now: () => FIXED_NOW,
+  }).register(FramedClaim);
 
   await theorydb.transactWrite([
     { kind: 'put', model: 'FramedClaim', item: { PK: 'x', SK: framedSecond } },
