@@ -25,7 +25,7 @@ of a PR body that enumerates 23 rows twice over. It is a disposition record, not
 | R-4 | premain/main strict-check watchpoint (ADV-M3TT-R4-03) | this repo, `scripts/watch-release-cycle.sh`; the *setting* is operator-owned | **fixed at source; setting remains operator-owned** | `--strict` now reports FAIL when the required-status-check protection cannot be read, instead of passing on an unverified gate; observation mode keeps the WARN. `scripts/test-release-strict-watch-policy.sh` proves readable-strict (PASS), readable-loose (FAIL) and unreadable (FAIL under `--strict`, WARN + exit 0 otherwise) with a stubbed `gh`. Readback of the live setting is still required and is not claimed here. |
 | R-5 | #910 evidence narrative precision (adversary F-01) | this repo, evidence model | **fixed** | `docs/development/validation-evidence.md` now states the applicability rule the record model already implements: a record proves that the gate's *scope inputs* match, not that it was produced at the final commit, and `recordedAt` therefore may precede the last source change. The records this branch touches were re-collected from a clean, committed tree (§5). |
 | R-6 | `examples/blog` missing from Dependabot coverage (#910 SAN-910-R0-03) | this repo, `.github/dependabot.yml` | **fixed** | gomod entry added for `/examples/blog`, grouped with the other Go examples; `scripts/test-dependabot-coverage-policy.sh` derives every tracked manifest from `git ls-files` and refuses an uncovered directory, with two hostile fixtures (uncovered manifest, removed blog entry). Wired into the rubric. |
-| R-7 | Lambda RIE readiness under load (`load-sensitive Lambda RIE startup`) | this repo, `scripts/local/lambda_runtime.py` | **fixed** | readiness is behavioural: the published port must answer an HTTP request to the invocations endpoint (any status), not merely accept a connection; the budget is bounded, named in the failure, and adjustable with `TABLETHEORY_RIE_READY_SECONDS` (default 90). Three self-tests cover silent-listener, any-status and exhausted-budget. |
+| R-7 | Lambda RIE readiness under load (`load-sensitive Lambda RIE startup`) | this repo, `scripts/local/lambda_runtime.py` | **fixed** | readiness is behavioural: the published port must answer an HTTP request, not merely accept a connection; the budget is bounded, named in the failure, and adjustable with `TABLETHEORY_RIE_READY_SECONDS` (default 90). The probe speaks to the emulator's own router (`GET /`, answered 404) and **never** to the invocations endpoint: a GET there is an invocation, and when the runtime had not finished INIT the overlapping probes made the emulator reserve one sandbox twice (`ReserveFailed: AlreadyReserved`) and panic with a nil-pointer dereference in `rapidcore.(*Server).Invoke`, exiting the container 2 and failing five to six Lambda rows per run. Reproduced through the harness's own start path against the pinned node image (failing containers exited 2 with that panic while 8/8 standalone starts of the same image were ready in under 1.3 s). Four self-tests cover silent-listener, any-status, exhausted-budget and the probed path (`test_runtime_readiness_never_invokes_the_function`). The full matrix then ran `counts: 47 passed, 0 failed` (gate record PASS). One payment row also failed in those runs by not observing its webhook-refusal lines although the container had logged both of them; it passes with this change, and the probe's extra invocations are the common factor, so it is recorded as the same defect rather than a second one. |
 | R-8 | Floor evidence requires forced clean host state | this repo, `scripts/evidence/floor-run.sh` | **fixed** | clean host state is the default; `--keep-host-state` is the single explicit, reported exception (`host-state=clean|kept` on every run). `scripts/test-floor-clean-state-policy.sh` stubs `docker`, asserts the arch-bound trees are removed by default and retained only on request, and refuses the retired silent opt-in. |
 
 ## 2. The 23 open-backlog packet rows
@@ -120,6 +120,9 @@ recorded, as do #910's platform-side branch-ref deletions and its F-01 narrative
   reported for a scoped follow-up rather than changed inside this assignment.
 - **Row 43's `$(shell …)` expansion** is make's own evaluation order; the value is refused
   but the payload runs before any Makefile logic.
+- **The examples harness holds every started function container for the whole run** on a
+  3.8 GB Docker VM, and the emulator's images are large. That is a host-capacity limit,
+  not a product claim: the gate is a local lab gate and its record says so.
 - Deprecated runtime floors in CI (Go `1.26.3` in `govulncheck`, floor legs) are watched by
   the existing `verify-branch-*` / `watch-release-cycle.sh` checks; none was relaxed.
 
@@ -130,7 +133,9 @@ recorded, as do #910's platform-side branch-ref deletions and its F-01 narrative
   `examples/initialization`, `examples/release-state`, `examples/multi-tenant/...`).
 - Python: `uv --directory py run pytest tests/unit` plus `ruff`.
 - TypeScript: `npx tsx --test` over the touched suites plus `tsc --noEmit`.
-- Harness: `python3 -m unittest scripts.local.test_examples_local.LambdaImagePinTests`.
+- Harness: `python3 -m unittest scripts.local.test_examples_local` (the whole module,
+  including the four readiness self-tests) and the complete `make examples-local` matrix
+  (`counts: 47 passed, 0 failed, 0 pending-milestone`).
 - Policy tests: dependabot coverage, strict release watchpoint, floor clean host state,
   Makefile endpoint injection — each with a hostile fixture and a positive control.
 - Cross-runtime and integration suites, the full rubric and the release-cycle watchpoints are
