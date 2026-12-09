@@ -34,7 +34,7 @@ enables.
 
 | # | finding (verbatim id) | what changed | control that isolates it |
 | --- | --- | --- | --- |
-| 01 | `commit:a16bb12197f48191ba1607c0ddc52cf0` | **not closed — residual, named below** | — |
+| 01 | `commit:a16bb12197f48191ba1607c0ddc52cf0` | **not closed** — the contained-collection program is named below, with the two accepted invariants that it has to satisfy together | `scripts/test-evidence-isolation-policy.sh` (39 controls) proves the runner that the reroute targets; it does not prove the reroute |
 | 02 | `commit:1a73b445fbac8191b63a3669af1dde8f` | `release-hygiene.yml` runs only for a release base or a dispatched lane run, and only for an **approved** review | `scripts/test-release-hygiene-policy.sh` (review-state and lane-restriction fixtures) |
 | 05 | `rf_wfr_cef1e24855607d2f64ad63ddb47db03d506327037fd61eb3294674c01017df02:wfo_189cfb494d0fee6be59452abd1d872f1e73cfdd8917a0b966aa1000e831c2a23:occ_5ea6d35472f771ee9cd58b09` | job-level `if: github.ref == 'refs/heads/main'` on `release.yml`, so a dispatch from another ref cannot create a run holding the workflow's write permissions | `scripts/test-release-strict-watch-policy.sh` / release policy suites |
 | 11 | `commit:4bb85fe63bac819181832fae8263de45` | semantic workflow analysis replaces text matching (`scripts/lib/release_lane_semantics.py`) | `verify-release-pr-check-lane.sh --self-test`: the echo-replaced job and the neutralized-invocation job are accepted by the **old lexical rule** and refused by the guard |
@@ -78,26 +78,51 @@ the trust-test step from a copy of `quality-gates.yml` and shows the mutation is
 silent, asserts the real file still executes the tests (non-vacuity), and proves the
 pin refuses each path.
 
-## Row 01 — residual, with the reason
+## Row 01 — the contained-collection program, named precisely
 
-Row 01 is **not closed** in this change. The collector
-(`scripts/evidence/validation_evidence.py`) is inside every gate's declared input
-scope (`scripts/evidence/` appears in all eleven gate path lists), so rerouting its
-execution rewrites every scope digest: all ten default records and the five
-digest-pinned Linux arm64 floor records would have to be re-produced at once. Those
-floor records require an arm64 container runtime and clean host state, and the
-contained execution that would replace host execution needs the gate toolchains
-inside the container — on the approved producing host (macOS/arm64) the Go, Node and
-Python toolchains are native macOS binaries, so a real reroute needs a Linux
-producing host. That is an operator-scoped environment decision, not something this
-change can assert from a macOS host. Claiming the row closed on the strength of the
-existing isolated runner would be exactly the drift the row is about.
+Row 01 is **not closed** in this change, and the reason is a conflict between two
+accepted constraints rather than the producing host's operating system:
 
-What does exist and is proven: `scripts/attestation/isolated_run.py` runs a declared
-command plan with no host home, no socket, no ambient credentials and an encoded
-egress restriction (`scripts/test-evidence-isolation-policy.sh`, 39 controls), and a
-real contained run is recorded at `gov-infra/evidence/attestation/isolated-local.json`.
-Retiring host-executed collection is the remaining step.
+* The accepted isolation contract (Factory `docs/164` R3-1 F1 invariant 4, encoded in
+  `.github/trust/isolation.json`) requires a contained run with **no host home, no
+  container socket, no ambient credential and no egress**, and the probe refuses a run
+  that cannot prove each of those (`scripts/test-evidence-isolation-policy.sh`, 39
+  controls, including `egress unprovable` and `egress reachable` refusals).
+* The tracked gate set is not a set of offline commands. `integration`,
+  `go-integration` and `examples-local` start DynamoDB Local; `builds`, `ts`, `py` and
+  `rubric` install packages (npm, uv/pip, CDK synth), and `rubric` runs `govulncheck`,
+  which reads the vulnerability database.
+
+So the reroute is not a call-site change to `execute_command`. The no-egress invariant
+forbids the package installs and the vulnerability-database read; the no-socket
+invariant forbids starting the Local backend from inside the run. Closing the row means
+building a hermetic provisioning layer *before* rerouting:
+
+1. a digest-pinned toolchain image family (Go pin, Node 22/24/26, Python 3.12/3.14/3.15,
+   `uv`, `golangci-lint`, a C toolchain) built from an encoded Dockerfile;
+2. a declared, checksum-pinned **provision** phase that materializes the
+   lockfile-locked dependency closure into the isolated workspace, followed by the
+   unchanged no-egress probe and then the unchanged gate command;
+3. **service containers** for DynamoDB Local on the declared internal network, so a gate
+   reaches a backend with no host socket and no egress;
+4. collector delegation: `scripts/evidence/validation_evidence.py` stops executing gate
+   commands as host children and takes both the command result and the environment probe
+   from the runner, so the recorded `environment` is the container's real probe;
+5. the `default` profile migrates from `darwin/arm64` to `linux/arm64` - the row's own
+   consequence - and **all fifteen records** are re-produced under the new producing
+   path (ten default, five floors), because `scripts/evidence/` is in all eleven gate
+   path lists;
+6. an encoded CI producer (`ubuntu-24.04-arm`, no operator-set environment variable, no
+   stage-specific branch) so the producing path is a workflow rather than a steward's
+   host.
+
+Those six items are one change, not six: a reroute landed without its records stales
+every gate, and a reroute landed with records nobody executed is the drift this row
+exists to prevent. What is already proven here is the contained runner itself:
+`scripts/attestation/isolated_run.py` runs a declared command plan with no host home, no
+socket, no ambient credentials and an encoded egress restriction, and a real contained
+run is recorded at `gov-infra/evidence/attestation/isolated-local.json`. The collector is
+still host-executed, and this receipt does not claim otherwise.
 
 ## What this phase does not claim
 
@@ -105,7 +130,9 @@ Retiring host-executed collection is the remaining step.
   verifier set that judges it. That refusal is required by the contract.
 - No live GitHub ruleset or required-check enforcement observation.
 - No deployed behaviour, no AWS or cloud action, no customer workload.
-- Row 01 remains open, as above.
+- Row 01 remains open, as above: this change proves the contained runner and states the
+  provisioning program that retires host-executed collection; it does not claim the
+  collector is rerouted.
 - The release-evidence lane's discovery path (pull request → protected run →
   artifact download) is exercised end to end only by a real release; its binding
   decisions are proven offline by the controls above.
