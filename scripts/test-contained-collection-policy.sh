@@ -362,12 +362,71 @@ PY
 status=0
 output="$(python3 "${scratch}/scripts/attestation/isolated_run.py" prepare --profile linux-arm64 \
   --state "${scratch}/state" 2>&1)" || status=$?
-if [[ "${status}" -eq 1 && ( "${output}" == *"image-lock-mismatch"* || "${output}" == *"image-not-declared"* || "${output}" == *"image-unavailable"* ) ]]; then
+if [[ "${status}" -eq 1 && ( "${output}" == *"image-lock-mismatch"* || "${output}" == *"image-not-declared"* || "${output}" == *"image-unavailable"* || "${output}" == *"container-runtime-unavailable"* ) ]]; then
+  # Inside a contained gate there is no container runtime to interrogate, so the
+  # refusal arrives one step earlier. That is still a refusal, and the decision
+  # itself is controlled hermetically below, so the encoded class does not depend
+  # on a runtime being present.
   pass "an image whose toolchain lock is not the one in force is refused (${output:0:80})"
 else
   fail "an image built from other inputs was accepted (exit ${status}: ${output:0:200})"
 fi
 rm -rf "${scratch}"
+
+# The decision the control above exercises through a runtime is also a pure
+# comparison, and that is what is asserted here: an image record whose lock digest
+# differs from the lock in force is refused by name, before any workspace is
+# materialized and with no runtime involved.
+lock_report="$(python3 - <<'PY'
+import argparse
+import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+
+policy = module.load_policy()
+image = module.profile_image(policy, "linux-arm64")
+lock_digest = module.toolchain_lock_digest()
+original = module.image_record
+results = {}
+
+
+def record_with(digest):
+    def fake(ref):
+        return {"ref": ref, "id": "sha256:" + "0" * 64, "lockDigest": digest, "profile": "linux-arm64"}
+
+    return fake
+
+
+args = argparse.Namespace(profile="linux-arm64", state="/tmp/does-not-matter", closure=None, tree="HEAD", phase="capture")
+for label, digest in (("mismatch", lock_digest + "-other"), ("match", lock_digest)):
+    module.image_record = record_with(digest)
+    try:
+        module.prepare(args)
+        results[label] = "accepted"
+    except module.Refusal as error:
+        results[label] = error.reason
+    except Exception as error:  # noqa: BLE001 - the control reports what it saw
+        results[label] = type(error).__name__
+    finally:
+        module.image_record = original
+print(json.dumps(results))
+PY
+)" || lock_report=""
+if [[ "${lock_report}" == *'"mismatch": "image-lock-mismatch"'* ]]; then
+  pass "the lock comparison itself refuses an image built from other inputs, with no runtime involved"
+else
+  fail "the lock comparison did not refuse a mismatched image record: ${lock_report}"
+fi
+if [[ "${lock_report}" == *'"match":'* && "${lock_report}" != *'"match": "image-lock-mismatch"'* ]]; then
+  pass "a matching lock digest is not refused for a lock mismatch (the guard is not unconditional)"
+else
+  fail "a matching lock digest was refused as a mismatch: ${lock_report}"
+fi
 
 # ---------------------------------------------------------------------------
 # The replay authority is the origin of last resort for an absolute artifact URL.
