@@ -1,29 +1,49 @@
 {
   "schemaVersion": 1,
-  "description": "The complete set of upstream origins a contained evidence run may reach, and the prefix each one is served under by the replay authority. The set is closed on purpose: a request for a path under no declared key is refused by name in both capture and replay, so a gate cannot invent an origin it was not provisioned for. Bases are rewritten into the mirror's own origin inside HTML/JSON bodies so a client that follows an absolute link (a wheel URL, an npm tarball, a Go module zip) stays on the same host instead of reaching the internet directly.",
+  "description": "The complete set of upstream origins a contained evidence run may reach, and the prefix each one is served under by the replay authority. The set is closed on purpose: a request that names no declared key and carries no declared host is refused by name in both capture and replay, so a gate cannot invent an origin it was not provisioned for. `serves` is the closed list of host names the authority answers for: an absolute artifact URL - a wheel pinned in a lock file, an npm tarball, a Go module zip - arrives with the artifact path alone, and the Host header it carries is the only thing that still names its origin, so the authority maps it back onto that origin. Bases are also rewritten into the mirror's own origin inside HTML/JSON bodies so a client that follows an absolute link stays on the same host instead of reaching the internet directly.",
   "upstreams": {
     "goproxy": {
       "base": "https://proxy.golang.org",
+      "serves": [
+        "proxy.golang.org"
+      ],
       "purpose": "Go module proxy: module metadata, .mod, .info and .zip objects for the module graph every gate builds."
     },
     "npm": {
       "base": "https://registry.npmjs.org",
+      "serves": [
+        "registry.npmjs.org"
+      ],
       "purpose": "npm registry plus its audit endpoint (/-/npm/v1/security/audits/quick), which is where npm advisory data comes from."
     },
     "pypi": {
       "base": "https://pypi.org",
+      "serves": [
+        "pypi.org"
+      ],
       "purpose": "Python simple index (PEP 503) used by uv and pip to resolve the locked Python closure."
     },
     "pypi-files": {
       "base": "https://files.pythonhosted.org",
+      "serves": [
+        "files.pythonhosted.org"
+      ],
+      "lockUrlArtifacts": true,
+      "schemePort": 443,
       "purpose": "Python distribution files referenced by absolute URL in the simple index; rewritten onto the mirror so the download never leaves it."
     },
     "vulndb": {
       "base": "https://vuln.go.dev",
+      "serves": [
+        "vuln.go.dev"
+      ],
       "purpose": "The Go vulnerability database govulncheck reads (index/db.json, index/modules.json, per-module and per-ID entries)."
     },
     "osv": {
       "base": "https://api.osv.dev",
+      "serves": [
+        "api.osv.dev"
+      ],
       "purpose": "The OSV query API pip-audit uses to resolve advisories for the locked Python closure."
     }
   },

@@ -54,6 +54,7 @@ import sys
 import tempfile
 import time
 import uuid
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -74,6 +75,7 @@ EXIT_OK = 0
 EXIT_REFUSED = 1
 
 MIRROR_SERVICE = "mirror"
+UPSTREAMS_PATH = REPO_ROOT / "scripts" / "evidence" / "mirror" / "upstreams.json"
 READINESS_TIMEOUT_SECONDS = 90
 
 
@@ -293,6 +295,68 @@ def gate_services(policy: Dict[str, Any], gate: str) -> Dict[str, Any]:
     return selected
 
 
+def mirror_host(policy: Dict[str, Any]) -> str:
+    """The name a gate reaches the replay authority by."""
+    return str(((policy.get("services") or {}).get(MIRROR_SERVICE) or {}).get("host", MIRROR_SERVICE))
+
+
+def upstream_hosts(entry: Dict[str, Any], name: str) -> List[str]:
+    """The host names one declared origin answers for.
+
+    ``serves`` is read from the declaration rather than derived here, so the
+    authority that answers for a name and the runner that pins it read the same
+    list; a name one of them invented would be a name the other does not honour.
+    """
+    hosts = [str(item).strip().lower() for item in (entry.get("serves") or []) if str(item).strip()]
+    if not hosts:
+        base = str(entry.get("base", ""))
+        derived = (urlsplit(base).hostname or "").lower() if base else ""
+        if derived:
+            hosts = [derived]
+    if not hosts:
+        raise Refusal("upstream-host-missing", "upstream %r declares no host to serve" % name)
+    return hosts
+
+
+def declared_upstreams(policy: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The closed origin set the authority serves, as declared for this policy."""
+    declared = str((policy.get("replayAuthority") or {}).get("upstreams") or "")
+    if not declared:
+        raise Refusal("replay-authority-undeclared", "the policy declares no upstream list")
+    path = Path(declared)
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    if not path.is_file():
+        raise Refusal("replay-authority-missing", str(path))
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise Refusal("replay-authority-unreadable", str(error))
+    upstreams = document.get("upstreams")
+    if not isinstance(upstreams, dict) or not upstreams:
+        raise Refusal("replay-authority-empty", str(path))
+    return upstreams
+
+
+def replay_host_pins(policy: Dict[str, Any], addresses: Dict[str, str]) -> Dict[str, str]:
+    """Every host name the authority answers for, mapped to the authority.
+
+    This is what makes an absolute artifact URL reachable without public name
+    resolution: the name a lock file pins is answered at the address of the
+    authority that holds the closure, in both phases, and by nothing else. A run
+    with no authority address has no pins, so the mapping can never silently
+    become a public answer.
+    """
+    authority = addresses.get(mirror_host(policy), "")
+    if not authority:
+        return {}
+    served: Dict[str, str] = {}
+    for name, entry in declared_upstreams(policy).items():
+        for host in upstream_hosts(entry, name):
+            served[host] = authority
+    return served
+
+
 def declared_environment(
     policy: Dict[str, Any], phase: str, profile: str, gate: str = ""
 ) -> Dict[str, str]:
@@ -455,17 +519,25 @@ def resolver_probe(
         # The plan path starts no services, so there is nothing to resolve by
         # name; the negative half is still asserted by the egress control.
         return []
+    services = gate_services(policy, gate)
     hosts: Dict[str, int] = {
         str(service.get("host", name)): int(service.get("port", 0) or 0)
-        for name, service in gate_services(policy, gate).items()
+        for name, service in services.items()
     }
     if not hosts:
         return []
+    # The authority's own host names are pinned at the authority as well, so the
+    # probe asserts where they answer: the address of the process that holds the
+    # closure, not a public one. A name that resolved anywhere else would mean a
+    # gate could reach an origin the declaration did not provision for.
+    upstream = sorted(replay_host_pins(policy, {mirror_host(policy): "authority"}))
     return [
-        "python3 - %s %s <<'RESOLVER'"
+        "python3 - %s %s %s %s <<'RESOLVER'"
         % (
             _shell_quote(json.dumps(hosts, sort_keys=True)),
             _shell_quote(json.dumps(str((policy.get("network") or {}).get("hostnameProbe", "dynamodb.us-east-1.amazonaws.com")))),
+            _shell_quote(json.dumps(upstream)),
+            _shell_quote(json.dumps(mirror_host(policy))),
         ),
         "import json",
         "import socket",
@@ -473,6 +545,8 @@ def resolver_probe(
         "",
         "declared = json.loads(sys.argv[1])",
         "external = json.loads(sys.argv[2])",
+        "upstream = json.loads(sys.argv[3])",
+        "authority = json.loads(sys.argv[4])",
         "problems = []",
         "for host, port in sorted(declared.items()):",
         "    try:",
@@ -483,6 +557,28 @@ def resolver_probe(
         "    print('isolation-probe: FAIL (declared service names: %s)' % '; '.join(problems))",
         "    raise SystemExit(1)",
         "print('isolation-probe: PASS (every declared service name resolves)')",
+        "# Every pinned upstream name must answer at the authority's address: that is",
+        "# the whole of the claim that an absolute artifact URL stays on this host.",
+        "authority_addresses = sorted({",
+        "    item[4][0] for item in socket.getaddrinfo(authority, declared.get(authority) or None)",
+        "})",
+        "for host in upstream:",
+        "    try:",
+        "        answers = sorted({item[4][0] for item in socket.getaddrinfo(host, 443)})",
+        "    except OSError as error:",
+        "        problems.append('%s does not resolve (%s)' % (host, error))",
+        "        continue",
+        "    if answers != authority_addresses:",
+        "        problems.append(",
+        "            '%s resolves to %s, not to the replay authority %s'",
+        "            % (host, ','.join(answers), ','.join(authority_addresses))",
+        "        )",
+        "if problems:",
+        "    print('isolation-probe: FAIL (pinned artifact names: %s)' % '; '.join(problems))",
+        "    raise SystemExit(1)",
+        "print(",
+        "    'isolation-probe: PASS (every pinned artifact name resolves to the replay authority)'",
+        ")",
         "try:",
         "    addresses = socket.getaddrinfo(external, 443)",
         "except OSError:",
@@ -922,6 +1018,11 @@ def _start_services(
             str(part).replace("{phase}", authority_mode).replace("{phaseName}", phase)
             for part in service["argv"]
         ]
+        # A listener whose port a client's scheme implies is declared, not hardcoded:
+        # the authority mints its own certificate into the closure on first use, so
+        # nothing here carries key material and nothing here depends on the host.
+        if int(service.get("tlsPort", 0) or 0) > 0:
+            argv += ["--tls-port", str(int(service["tlsPort"]))]
         completed = docker_cli(argv, timeout=300)
         if completed.returncode != 0:
             docker_cli(["docker", "rm", "-f", container])
@@ -990,16 +1091,23 @@ def service_addresses(services: List[Dict[str, Any]], network: str) -> Dict[str,
 
 
 def resolution_argv(policy: Dict[str, Any], addresses: Dict[str, str]) -> List[str]:
-    """A closed resolver plus one hosts entry per declared service.
+    """A closed resolver plus one hosts entry per declared name.
 
-    Nothing else resolves: not a name the run did not declare, and not a real AWS
-    endpoint. The resolver control in the probe proves both halves.
+    Two classes of name are pinned, and nothing else is: the declared services, and
+    the host names the replay authority answers for. The second class is what lets
+    an absolute artifact URL - a wheel a lock file pins by full URL - arrive at the
+    authority without a public lookup, and it is why the no-egress invariant can
+    hold for a gate that installs packages at all. A name the run did not declare -
+    including a real AWS endpoint - still does not resolve, and the resolver control
+    in the probe proves that.
     """
     argv: List[str] = []
     dns = (policy.get("network") or {}).get("dns")
     if dns:
         argv += ["--dns", str(dns)]
-    for host, address in sorted(addresses.items()):
+    entries = dict(addresses)
+    entries.update(replay_host_pins(policy, addresses))
+    for host, address in sorted(entries.items()):
         argv += ["--add-host", "%s:%s" % (host, address)]
     return argv
 

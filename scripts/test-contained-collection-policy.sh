@@ -370,6 +370,353 @@ fi
 rm -rf "${scratch}"
 
 # ---------------------------------------------------------------------------
+# The replay authority is the origin of last resort for an absolute artifact URL.
+#
+# A gate installs packages from lock files that name their artifacts by absolute
+# URL: `py/uv.lock` pins 530 `https://files.pythonhosted.org/...` wheels, and
+# `uv sync --frozen` follows the lock rather than the index. Under the closed
+# resolver the name does not resolve and the gate fails on a fetch rather than on
+# a result, which is what made six gates unproducible through this path. The
+# correction is authority-side and encoded: the authority maps a request whose
+# first path segment is not a declared key onto the origin named by its `Host`
+# header, and the runner pins each such name at the authority for both phases.
+#
+# These controls are hermetic: they start the authority on a loopback port with a
+# prepared closure and speak HTTP(S) to it, so they hold inside a contained gate
+# (which has no docker daemon and no route off the host).
+# ---------------------------------------------------------------------------
+authority_report="$(TT_CONTROL_ROOT="${control_root}" python3 - <<'PY'
+import hashlib
+import json
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+root = Path.cwd()
+mirror = root / "scripts" / "evidence" / "mirror" / "server.py"
+artifact = "packages/aa/bb/example-1.0-py3-none-any.whl"
+canonical = "pypi-files/" + artifact
+
+
+def free_port() -> int:
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    return port
+
+
+def call(port: int, path: str, host: str, scheme: str = "http", context=None) -> dict:
+    request = urllib.request.Request(
+        "%s://127.0.0.1:%d%s" % (scheme, port, path), headers={"Host": host}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10, context=context) as response:
+            return {"status": response.status, "body": response.read().decode("utf-8", "replace")}
+    except urllib.error.HTTPError as error:
+        return {"status": error.code, "body": error.read().decode("utf-8", "replace")}
+    except Exception as error:  # noqa: BLE001 - the control reports the failure it saw
+        return {"status": 0, "body": "%s: %s" % (type(error).__name__, error)}
+
+
+def wait(port: int, path: str = "/healthz", scheme: str = "http", context=None) -> bool:
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        if call(port, path, "127.0.0.1:1", scheme, context)["status"] == 200:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def start(data: Path, extra: list) -> tuple:
+    port = free_port()
+    log = open(str(data / ("server-%d.log" % port)), "wb")
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            str(mirror),
+            "serve",
+            "--mode",
+            "replay",
+            "--data",
+            str(data),
+            "--port",
+            str(port),
+            *extra,
+        ],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+    )
+    return process, port, log
+
+
+control = Path(tempfile.mkdtemp(prefix="authority.", dir=os.environ["TT_CONTROL_ROOT"])) / "mirror"
+(control / "objects").mkdir(parents=True)
+body = b"contained-evidence-wheel-body\n"
+digest = hashlib.sha256(body).hexdigest()
+(control / "objects" / digest).write_bytes(body)
+entry = {"sha256": digest, "status": 200, "contentType": "application/octet-stream", "bytes": len(body)}
+index = {"GET /" + canonical: entry}
+(control / "index.json").write_text(json.dumps(index), encoding="utf-8")
+(control / "manifest.json").write_text(
+    json.dumps({"schemaVersion": 1, "entryCount": 1, "digest": "sha256:" + "0" * 64, "entries": []}),
+    encoding="utf-8",
+)
+
+report = {}
+process, port, log = start(control, [])
+try:
+    report["started"] = wait(port)
+    report["declaredKey"] = call(port, "/" + canonical, "evidence-mirror:%d" % port)
+    report["absoluteUrl"] = call(port, "/" + artifact, "files.pythonhosted.org")
+    report["absoluteUrlWithPort"] = call(port, "/" + artifact, "files.pythonhosted.org:443")
+    report["undeclaredHost"] = call(port, "/" + artifact, "evil.example")
+    report["undeclaredBoth"] = call(port, "/undeclared/" + artifact, "evil.example")
+    report["undeclaredKey"] = call(port, "/undeclared/" + artifact, "files.pythonhosted.org")
+    report["unrecorded"] = call(port, "/packages/aa/bb/absent-9.9.9.whl", "files.pythonhosted.org")
+finally:
+    process.terminate()
+    process.wait(timeout=20)
+    log.close()
+report["indexKeys"] = sorted(json.loads((control / "index.json").read_text(encoding="utf-8")))
+report["expectedBody"] = body.decode("utf-8")
+
+# The https listener is what a lock-file URL needs: the client asks for
+# `https://<host>/<artifact>`, so the authority answers on the port that scheme
+# implies. The certificate is minted into the closure by the authority itself, so
+# no key material is committed and every run gets its own.
+if not shutil.which("openssl"):
+    report["tls"] = {"status": 0, "body": "openssl not available"}
+else:
+    tls_port = free_port()
+    process, _port, log = start(control, ["--tls-port", str(tls_port)])
+    try:
+        context = ssl._create_unverified_context()
+        ready = wait(tls_port, "/healthz", "https", context)
+        report["tlsStarted"] = ready
+        report["tls"] = call(tls_port, "/" + artifact, "files.pythonhosted.org", "https", context)
+        report["tlsDeclaredKey"] = call(tls_port, "/" + canonical, "files.pythonhosted.org", "https", context)
+    finally:
+        process.terminate()
+        process.wait(timeout=20)
+        log.close()
+    report["tlsCertificateMinted"] = (control / "tls" / "cert.pem").is_file()
+
+report["upstreams"] = sorted(
+    json.loads((root / "scripts" / "evidence" / "mirror" / "upstreams.json").read_text(encoding="utf-8"))[
+        "upstreams"
+    ]
+)
+print(json.dumps(report))
+PY
+)" || authority_report=""
+
+authority_field() { # authority_field <dotted path>
+  python3 - "${authority_report}" "$1" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("")
+    raise SystemExit(0)
+value = document
+for part in sys.argv[2].split("."):
+    if isinstance(value, dict):
+        value = value.get(part, "")
+    else:
+        value = ""
+print(value if not isinstance(value, (dict, list)) else json.dumps(value))
+PY
+}
+
+if [[ "$(authority_field started)" == "True" ]]; then
+  pass "the replay authority starts over a prepared closure with no network"
+else
+  fail "the replay authority did not start (${authority_report:0:300})"
+fi
+
+# Ordinary offline collection: the spelling the rewritten index uses still replays.
+if [[ "$(authority_field declaredKey.status)" == "200" ]] \
+  && [[ "$(authority_field declaredKey.body)" == "$(authority_field expectedBody)" ]]; then
+  pass "ordinary replay: a request under a declared key is served from the closure"
+else
+  fail "ordinary replay failed ($(authority_field declaredKey.status): $(authority_field declaredKey.body))"
+fi
+
+# The absolute URL the lock pins, mapped by the Host header onto its origin.
+if [[ "$(authority_field absoluteUrl.status)" == "200" ]] \
+  && [[ "$(authority_field absoluteUrl.body)" == "$(authority_field expectedBody)" ]]; then
+  pass "an absolute artifact URL replays from the closure through its Host header"
+else
+  fail "an absolute artifact URL did not replay ($(authority_field absoluteUrl.status): $(authority_field absoluteUrl.body))"
+fi
+if [[ "$(authority_field absoluteUrlWithPort.status)" == "200" ]]; then
+  pass "the Host header is matched with the port the scheme implies stripped off"
+else
+  fail "a Host header carrying a port was not mapped ($(authority_field absoluteUrlWithPort.status))"
+fi
+
+# The mapping is closed: a host no upstream declares is refused in both phases,
+# and an unrecorded absolute URL is a miss rather than a fetch.
+if [[ "$(authority_field undeclaredHost.status)" == "403" ]] \
+  && [[ "$(authority_field undeclaredHost.body)" == *"undeclared-origin"* ]]; then
+  pass "a Host header no upstream declares is refused by name"
+else
+  fail "an undeclared Host header was not refused ($(authority_field undeclaredHost.status): $(authority_field undeclaredHost.body))"
+fi
+if [[ "$(authority_field undeclaredBoth.status)" == "403" ]] \
+  && [[ "$(authority_field undeclaredBoth.body)" == *"undeclared-origin"* ]]; then
+  pass "a path segment and a host no upstream declares is refused, so the mapping widens nothing"
+else
+  fail "an address no upstream declares was accepted ($(authority_field undeclaredBoth.status): $(authority_field undeclaredBoth.body))"
+fi
+# A declared host with an unknown path maps onto that origin and then misses: the
+# mapping decides which origin answers, never whether the closure has the bytes.
+if [[ "$(authority_field undeclaredKey.status)" == "404" ]] \
+  && [[ "$(authority_field undeclaredKey.body)" == *"not-provisioned"* ]] \
+  && [[ "$(authority_field undeclaredKey.body)" == *"/pypi-files/undeclared/"* ]]; then
+  pass "a declared host maps to its origin, where an unrecorded path is a canonical miss"
+else
+  fail "a declared host did not map to its canonical origin ($(authority_field undeclaredKey.status): $(authority_field undeclaredKey.body))"
+fi
+if [[ "$(authority_field unrecorded.status)" == "404" ]] \
+  && [[ "$(authority_field unrecorded.body)" == *"not-provisioned"* ]]; then
+  pass "an unrecorded absolute URL is a replay miss, never a fetch"
+else
+  fail "an unrecorded absolute URL was not refused ($(authority_field unrecorded.status): $(authority_field unrecorded.body))"
+fi
+
+# One artifact is one entry: the two spellings do not fork the closure, so a
+# capture phase that stores the URL-keyed request replays it under either.
+if [[ "$(authority_field indexKeys)" == '["GET /pypi-files/packages/aa/bb/example-1.0-py3-none-any.whl"]' ]]; then
+  pass "both spellings resolve to one canonical closure entry"
+else
+  fail "the closure forked per spelling: $(authority_field indexKeys)"
+fi
+
+if [[ "$(authority_field tlsStarted)" == "True" ]] \
+  && [[ "$(authority_field tls.status)" == "200" ]] \
+  && [[ "$(authority_field tls.body)" == "$(authority_field expectedBody)" ]]; then
+  pass "the https listener serves an absolute artifact URL at the port its scheme implies"
+else
+  fail "the https listener did not serve the artifact ($(authority_field tls.status): $(authority_field tls.body))"
+fi
+if [[ "$(authority_field tlsCertificateMinted)" == "True" ]]; then
+  pass "the authority mints its own certificate into the run closure, so no key material is committed"
+else
+  fail "the authority did not mint a certificate for its https listener"
+fi
+if [[ "$(authority_field tlsDeclaredKey.status)" == "200" ]]; then
+  pass "the https listener applies the same closed mapping to a declared key"
+else
+  fail "the https listener refused a declared key ($(authority_field tlsDeclaredKey.status))"
+fi
+
+# The runner must pin every absolute-URL artifact host at the authority, in both
+# phases, and must keep the resolver closed.
+host_pin_report="$(python3 - <<'PY'
+import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+
+policy = module.load_policy()
+upstreams = json.load(open("scripts/evidence/mirror/upstreams.json", encoding="utf-8"))["upstreams"]
+artifact_hosts = sorted(
+    host
+    for name, entry in upstreams.items()
+    if entry.get("lockUrlArtifacts")
+    for host in module.upstream_hosts(entry, name)
+)
+addresses = {module.mirror_host(policy): "172.20.0.9"}
+argv = module.resolution_argv(policy, addresses)
+print(
+    json.dumps(
+        {
+            "artifactHosts": artifact_hosts,
+            "argv": argv,
+            "pins": [
+                argv[index + 1] for index, item in enumerate(argv[:-1]) if item == "--add-host"
+            ],
+            "dns": [
+                argv[index + 1] for index, item in enumerate(argv[:-1]) if item == "--dns"
+            ],
+            "authorityPort": (policy.get("services") or {}).get("mirror", {}).get("port"),
+            "tlsPort": (policy.get("services") or {}).get("mirror", {}).get("tlsPort", 0),
+            "trusted": module.declared_environment(policy, "execute", "linux-arm64").get(
+                "UV_INSECURE_HOST", ""
+            ),
+            "probe": module.probe_script(policy, "restricted", "unit", True),
+            "declared": module.declared_environment(policy, "execute", "linux-arm64"),
+        }
+    )
+)
+PY
+)" || host_pin_report=""
+
+pin_field() { # pin_field <dotted path>
+  python3 - "${host_pin_report}" "$1" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("")
+    raise SystemExit(0)
+value = document
+for part in sys.argv[2].split("."):
+    if isinstance(value, dict):
+        value = value.get(part, "")
+    else:
+        value = ""
+print(value if not isinstance(value, (dict, list)) else json.dumps(value))
+PY
+}
+
+for host in files.pythonhosted.org; do
+  if [[ "${host_pin_report}" == *"--add-host\", \"${host}:172.20.0.9\""* ]]; then
+    pass "the runner pins the absolute-URL artifact host ${host} at the authority"
+  else
+    fail "the runner does not pin ${host} at the authority: $(pin_field pins)"
+  fi
+done
+if [[ "$(pin_field dns)" == '["127.0.0.2"]' ]]; then
+  pass "the resolver stays closed: one unreachable nameserver, no public resolver"
+else
+  fail "the runner's resolver is not the closed one: $(pin_field dns)"
+fi
+if [[ "$(pin_field tlsPort)" == "443" ]]; then
+  pass "the authority's https listener is the port the lock's scheme implies"
+else
+  fail "the authority declares no https listener: $(pin_field tlsPort)"
+fi
+if [[ "$(pin_field trusted)" == *"files.pythonhosted.org"* ]]; then
+  pass "the declared environment trusts the authority for the artifact host it serves over https"
+else
+  fail "the declared environment does not trust the artifact host: $(pin_field trusted)"
+fi
+if [[ "$(pin_field probe)" == *"resolves to the replay authority"* ]]; then
+  pass "the probe proves each pinned artifact name resolves to the authority and nowhere else"
+else
+  fail "the probe does not prove where a pinned artifact name resolves"
+fi
+
+# ---------------------------------------------------------------------------
 # Runtime class
 # ---------------------------------------------------------------------------
 if ! command -v docker >/dev/null 2>&1; then

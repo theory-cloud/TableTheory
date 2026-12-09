@@ -59,7 +59,8 @@
           "internal"
         ]
       },
-      "note": "The replay authority is the only process that can reach an origin, and only in the capture phase. In the execute phase it is attached to the internal network alone, so it can serve recorded bytes and nothing else."
+      "note": "The replay authority is the only process that can reach an origin, and only in the capture phase. In the execute phase it is attached to the internal network alone, so it can serve recorded bytes and nothing else. It also answers https on tlsPort, which is the port an absolute artifact URL's scheme implies: a lock file pins files.pythonhosted.org wheels by full URL, the name is pinned at this container, and the certificate is minted into the run's own closure on first use, so no key material is committed and every run gets its own. The client is told to trust this one host by name (UV_INSECURE_HOST), which narrows the exception to an origin the closure already contains.",
+      "tlsPort": 443
     },
     "dynamodb": {
       "host": "evidence-dynamodb",
@@ -154,7 +155,7 @@
     "npm_config_fund": "false",
     "UV_INDEX_URL": "http://{mirror}:8731/pypi/simple",
     "UV_CACHE_DIR": "/var/cache/tt/uv",
-    "UV_INSECURE_HOST": "{mirror}",
+    "UV_INSECURE_HOST": "{mirror},files.pythonhosted.org",
     "PIP_INDEX_URL": "http://{mirror}:8731/pypi/simple",
     "PIP_TRUSTED_HOST": "{mirror}",
     "PIP_AUDIT_OSV_URL": "http://{mirror}:8731/osv/v1/query",
@@ -266,5 +267,9 @@
       "SQS_ENDPOINT": "http://{elasticmq}:9324",
       "TABLETHEORY_LAMBDA_RUNTIMES": "/opt/lambda"
     }
+  },
+  "replayAuthority": {
+    "upstreams": "scripts/evidence/mirror/upstreams.json",
+    "note": "The closed set of origins the replay authority may serve, in the declaration both the authority and the runner read. `serves` is the host name list the authority answers for: a request whose first path segment is a declared key names its origin that way, and a request that is only an absolute artifact path names its origin in its Host header, which the authority maps back onto the declared origin. The runner pins every served host at the authority's address in both phases, so a lock file's absolute wheel URL is captured and replayed without public name resolution. A host the list does not name is refused by name in both phases."
   }
 }

@@ -18,12 +18,25 @@ process that ever spoke to the internet is this one, in a phase that is declared
 checksum-pinned and re-derived, and the execution phase can only obtain bytes that
 phase already fetched and hashed.
 
-The set of origins is closed by ``upstreams.json``. A request whose first path
-segment names no declared key is refused in both phases, so a gate cannot reach an
-origin that was never provisioned for.
+The set of origins is closed by ``upstreams.json``, and it is closed however the
+client addressed a request - which is the part that makes a lock file replayable.
+A client that follows a link the authority rewrote asks for ``/<key>/<path>``, so
+its first path segment names the origin. A client that follows an *absolute* URL
+recorded in a lock file (``https://files.pythonhosted.org/...``) asks for the bare
+artifact path and names its origin only in the ``Host`` header, so the authority
+maps that host back onto the declared origin it serves. A request that does
+neither is refused by name in both phases, so a gate cannot reach an origin that
+was never provisioned for.
+
+An absolute URL's scheme decides the port it is asked on, so the authority also
+serves https - on the port the declaration names - with a certificate it mints into
+the run's own closure on first use. No key material is committed, and every run
+gets its own; the client is told to trust this one host (``UV_INSECURE_HOST``),
+which narrows the exception to an origin the closure already contains.
 
 Usage:
   server.py --mode capture|replay --data DIR [--port 8731] [--upstreams FILE]
+            [--tls-port 443] [--tls-cert FILE] [--tls-key FILE]
   server.py finalize --data DIR
   server.py manifest --data DIR
 """
@@ -34,7 +47,10 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import socket
+import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -45,7 +61,7 @@ import urllib.request
 from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 DEFAULT_PORT = 8731
 DEFAULT_UPSTREAMS = Path(__file__).resolve().parent / "upstreams.json"
@@ -152,21 +168,84 @@ def load_upstreams(path: Path) -> Dict[str, Dict[str, Any]]:
     for key, value in upstreams.items():
         if not isinstance(value, dict) or not str(value.get("base", "")).startswith("https://"):
             raise SystemExit("mirror: upstream %r must declare an https base" % key)
+        # A declared origin must name at least one host, otherwise a client that
+        # addresses it at the root (an absolute URL has no key segment) cannot be
+        # answered at all and the closure would hold an origin nothing can reach.
+        served_hosts(value, key)
     headers = document.get("headers") or {}
     for key in upstreams:
         upstreams[key]["headers"] = headers
     return upstreams
 
 
-def split_request(path: str, upstreams: Dict[str, Dict[str, Any]]) -> Tuple[str, str]:
-    """Map /<key>/<rest> onto a declared origin, refusing an undeclared key."""
+def _hostname(value: str) -> str:
+    """The host a Host header names, with any port and its case removed."""
+    candidate = (value or "").strip()
+    if not candidate:
+        return ""
+    try:
+        return (urlsplit("//" + candidate).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def served_hosts(entry: Dict[str, Any], name: str) -> List[str]:
+    """The closed list of host names one declared origin answers for.
+
+    ``serves`` is declaration data rather than a rule derived from the base URL,
+    so the authority and the runner that pins those names read the same list
+    instead of each deriving one and drifting apart.
+    """
+    hosts = [str(item).strip().lower() for item in (entry.get("serves") or []) if str(item).strip()]
+    if not hosts:
+        derived = _hostname(str(entry.get("base", "")))
+        if derived:
+            hosts = [derived]
+    if not hosts:
+        raise Refused("upstream-host-missing: upstream %r declares no host to serve" % name)
+    return hosts
+
+
+def host_index(upstreams: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
+    index: Dict[str, str] = {}
+    for name, entry in upstreams.items():
+        for host in served_hosts(entry, name):
+            index[host] = name
+    return index
+
+
+def resolve_target(
+    path: str, host_header: Optional[str], upstreams: Dict[str, Dict[str, Any]]
+) -> Tuple[str, str]:
+    """Map one request onto the declared origin that answers it.
+
+    Two spellings address the same origin, and both have to work or the closure is
+    not replayable:
+
+    * ``/<key>/<rest>`` - the spelling this authority rewrites links into, where
+      the first path segment names the origin;
+    * the bare artifact path an *absolute* URL carries (a lock file's
+      ``https://files.pythonhosted.org/...`` wheel), where the ``Host`` header is
+      the only thing that still names the origin.
+
+    Anything else is refused by name in both phases. The refusal is the invariant:
+    the set of reachable origins stays the set the declaration closed.
+    """
     trimmed = path.lstrip("/")
     if not trimmed:
         raise Refused("no-origin: the request names no upstream origin")
     key, _, rest = trimmed.partition("/")
-    if key not in upstreams:
-        raise Refused("undeclared-origin: %r is not a declared upstream" % key)
-    return key, rest
+    if key in upstreams:
+        return key, rest
+    host = _hostname(host_header or "")
+    if host:
+        origin = host_index(upstreams).get(host)
+        if origin:
+            return origin, trimmed
+    raise Refused(
+        "undeclared-origin: %r names no declared upstream%s"
+        % (key, "" if not host else " and Host %r serves none" % host)
+    )
 
 
 def rewrite_body(body: bytes, content_type: str, origin: str, upstreams: Dict[str, Dict[str, Any]]) -> bytes:
@@ -238,13 +317,18 @@ class Handler(BaseHTTPRequestHandler):
     upstreams: Dict[str, Dict[str, Any]]
     mode: str
     served: list
+    # A body rewritten for a client that reached this authority over https has to
+    # carry https back, or the next link it follows is asked on the port the scheme
+    # no longer implies. The scheme is a property of the listener, so it is bound
+    # with the handler rather than inferred from the request.
+    scheme: str = "http"
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003 - stdlib signature
         sys.stderr.write("mirror: " + (fmt % args) + "\n")
 
     def _origin(self) -> str:
         host = self.headers.get("Host") or "%s:%d" % (socket.gethostname(), self.server.server_port)
-        return "http://%s" % host
+        return "%s://%s" % (self.scheme, host)
 
     def _health(self) -> bool:
         return self.path in ("/healthz", "/healthz/")
@@ -300,7 +384,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, "application/json", payload)
             return
-        key = self.closure.key(method, self.path, body)
+        # The origin is resolved before the closure is consulted, so an address the
+        # declaration does not name is refused in both phases rather than being
+        # answered as a miss. Everything below is keyed by the canonical spelling,
+        # which is what makes the two ways of addressing one artifact - the
+        # rewritten link and the lock file's absolute URL - a single closure entry
+        # that either phase can serve.
+        try:
+            origin_key, rest = resolve_target(self.path, self.headers.get("Host"), self.upstreams)
+        except Refused as error:
+            self.closure.record_miss("%s %s (%s)" % (method, self.path, error.reason))
+            self._send(403, "text/plain", ("mirror: refused: %s\n" % error.reason).encode("utf-8"))
+            return
+        canonical = "/%s/%s" % (origin_key, rest) if rest else "/%s" % origin_key
+        key = self.closure.key(method, canonical, body)
         entry = self.closure.get(key)
         try:
             if entry is not None:
@@ -314,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                     ("mirror: not-provisioned: %s\n" % key).encode("utf-8"),
                 )
                 return
-            self._capture(method, key, body)
+            self._capture(method, key, origin_key, rest, body)
         except Refused as error:
             self.closure.record_miss("%s (%s)" % (key, error.reason))
             self._send(403, "text/plain", ("mirror: refused: %s\n" % error.reason).encode("utf-8"))
@@ -322,8 +419,7 @@ class Handler(BaseHTTPRequestHandler):
             self.closure.record_miss("%s (%s)" % (key, error))
             self._send(409, "text/plain", ("mirror: closure-corrupt: %s\n" % error).encode("utf-8"))
 
-    def _capture(self, method: str, key: str, body: bytes) -> None:
-        origin_key, rest = split_request(self.path, self.upstreams)
+    def _capture(self, method: str, key: str, origin_key: str, rest: str, body: bytes) -> None:
         base = str(self.upstreams[origin_key]["base"])
         url = base + "/" + rest if rest else base
         headers = {name: str(value) for name, value in (self.upstreams[origin_key].get("headers") or {}).items()}
@@ -352,21 +448,97 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
 
 
+def ensure_certificate(cert: Path, key: Path) -> None:
+    """Mint this run's own certificate into the closure, once.
+
+    An https client verifies a chain; the authority cannot present a public one for
+    a name it is impersonating, so the run tells that client to trust this one host
+    (``UV_INSECURE_HOST``) and the authority presents a certificate it made for
+    itself. Minting it here rather than committing one keeps key material out of the
+    repository and gives every run its own, and a run whose image has no openssl
+    fails closed rather than serving plaintext on a port a client expects to be
+    encrypted.
+    """
+    if cert.is_file() and key.is_file():
+        return
+    openssl = shutil.which("openssl")
+    if not openssl:
+        raise SystemExit(
+            "mirror: --tls-port needs openssl to mint the run's own certificate; "
+            "refusing rather than serving an unencrypted port"
+        )
+    cert.parent.mkdir(parents=True, exist_ok=True)
+    completed = subprocess.run(
+        [
+            openssl,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-sha256",
+            "-days",
+            "2",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-subj",
+            "/CN=contained-evidence-authority",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0 or not (cert.is_file() and key.is_file()):
+        raise SystemExit(
+            "mirror: the run's certificate could not be minted: "
+            + ((completed.stderr or "").strip() or (completed.stdout or "").strip())[-400:]
+        )
+    key.chmod(0o600)
+
+
 def serve(args: argparse.Namespace) -> int:
     closure = Closure(Path(args.data))
     upstreams = load_upstreams(Path(args.upstreams))
     handler = type("BoundHandler", (Handler,), {"closure": closure, "upstreams": upstreams, "mode": args.mode})
     server = ThreadingHTTPServer(("0.0.0.0", int(args.port)), handler)
+    extra: list[ThreadingHTTPServer] = []
+    tls_port = int(getattr(args, "tls_port", 0) or 0)
+    if tls_port > 0:
+        data = Path(args.data)
+        cert = Path(args.tls_cert) if getattr(args, "tls_cert", "") else data / "tls" / "cert.pem"
+        key = Path(args.tls_key) if getattr(args, "tls_key", "") else data / "tls" / "key.pem"
+        ensure_certificate(cert, key)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(cert), str(key))
+        secure_handler = type(
+            "SecureBoundHandler", (handler,), {"scheme": "https"}
+        )
+        secure = ThreadingHTTPServer(("0.0.0.0", tls_port), secure_handler)
+        secure.socket = context.wrap_socket(secure.socket, server_side=True)
+        extra.append(secure)
     print(
-        "mirror: mode=%s port=%s origins=%s recorded=%d"
-        % (args.mode, args.port, ",".join(sorted(upstreams)), len(closure.index)),
+        "mirror: mode=%s port=%s tls-port=%s origins=%s recorded=%d upstream-hosts=%s"
+        % (
+            args.mode,
+            args.port,
+            tls_port,
+            ",".join(sorted(upstreams)),
+            len(closure.index),
+            ",".join(sorted(host_index(upstreams))),
+        ),
         file=sys.stderr,
     )
+    for server_extra in extra:
+        threading.Thread(target=server_extra.serve_forever, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        for server_extra in extra:
+            server_extra.server_close()
         server.server_close()
     return 0
 
@@ -379,6 +551,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     run.add_argument("--data", required=True)
     run.add_argument("--port", default=str(DEFAULT_PORT))
     run.add_argument("--upstreams", default=str(DEFAULT_UPSTREAMS))
+    run.add_argument(
+        "--tls-port",
+        default="0",
+        help="port to answer https on, for an absolute artifact URL whose scheme implies it (0 disables)",
+    )
+    run.add_argument("--tls-cert", default="", help="certificate path (default: <data>/tls/cert.pem)")
+    run.add_argument("--tls-key", default="", help="key path (default: <data>/tls/key.pem)")
     finalize = sub.add_parser("finalize", help="write the pinned manifest for a captured closure")
     finalize.add_argument("--data", required=True)
     manifest = sub.add_parser("manifest", help="print the pinned manifest")
@@ -387,6 +566,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--data")
     parser.add_argument("--port", default=str(DEFAULT_PORT))
     parser.add_argument("--upstreams", default=str(DEFAULT_UPSTREAMS))
+    parser.add_argument("--tls-port", default="0")
+    parser.add_argument("--tls-cert", default="")
+    parser.add_argument("--tls-key", default="")
     args = parser.parse_args(argv)
 
     if args.command == "finalize":
