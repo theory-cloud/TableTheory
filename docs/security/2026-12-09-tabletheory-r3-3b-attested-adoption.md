@@ -23,12 +23,40 @@ obligations the R3-3a adversary recorded.
 `ADV-TT926-F1` asks that eligibility come only from a protected-ref execution, and
 `ADV-TT926-F3` asks that the enforcement surface be unpinnable by the candidate. Both
 are honoured by refusing this pull request an eligible attestation: the change edits
-the pinned verifier set, so the verifier judging it is the one it is changing, and the
-producer records `verification.verified: true` with `acceptance.merge_eligible: false`
-and names the pinned-path reason. That refusal **is** the property. The first
-merge-eligible attestation is therefore produced for the next pull request that does
-not touch the pinned set, which is what `.github/trust/attestation-phase.json` now
-enables.
+the pinned verifier set, so the verifier judging it is the one it is changing. That
+refusal **is** the property, and the first merge-eligible attestation is produced for the
+next pull request that does not touch the pinned set, which is what
+`.github/trust/attestation-phase.json` now enables.
+
+The artifact this pull request's `attest` job published is worth reading exactly, because
+the verifier that judged it is the R3-3a one:
+
+* `producer.trust_class: protected_attestation_workflow`, produced by
+  `scripts/attestation/attest.py@126a8f1e09cb`, i.e. the protected base and not this
+  candidate;
+* `source.sha` and `source.tree` equal this pull request's head and tree exactly;
+* `verification.protected_ref_readback.verifier_checkout_ancestor: true` with
+  `observed_head_sha: 126a8f1e…`, which is an API read the base verifier performs;
+* `acceptance.merge_eligible: false` with the reason `review-only: candidate-controlled
+  verifier change cannot be trusted for the same pull request; re-run from the protected
+  ref after merge`;
+* and, because the R3-3a document model encodes a *refused verification* as a failed
+  readback, `verification.verified: false`, one `FAIL` readback record and
+  `proof.source_bound: false`. This phase's producer separates those meanings — a refusal
+  keeps `execution_observed` and `source_bound` true and puts the refusal in
+  `verification.verified` alone — but the fix cannot judge itself, so the honest reading
+  of this artifact is "the protected verifier refused this candidate", not "the run
+  failed". The next pull request is judged by the corrected producer.
+
+Because the base verifier can only record the identity the run handed it, the workflow
+now also reads that identity back from the API itself and publishes it beside the
+document as `execution-readback.json`: the run's head, attempt, event and workflow path,
+the candidate commit's tree, the `base...head` ancestry and merge base, the workflow
+content that ran, the protected copy and the candidate checkout digest, and the document
+fields it must agree with — each disagreement refused by name. It decides nothing;
+eligibility stays with the protected verifier and the consumer. Observed on this head:
+`readback: PASS (run=48334224653 attempt=1 head=d8759edc… tree=e424c928… ancestry=ahead
+workflow-changed=True verified=False merge_eligible=False)`.
 
 ## Rows — implementation and control
 
@@ -153,3 +181,13 @@ still host-executed, and this receipt does not claim otherwise.
 4. **The release lane still executes its checks from the promoted tree.** Row 13's
    protection is the pin guard plus the protected verifier; moving the guards
    themselves to a `workflow_run` consumer is a larger change than this one.
+5. **The new API readback runs only in the hosted job.** Its refusals are written into
+   the step and exercised on every `attest` run, but no offline control executes that
+   step's logic against a stubbed API, so a regression there would surface as a failed
+   hosted run rather than as a failed local suite. The consumer's own readback - the one
+   that carries authority - is covered by the 87 offline controls.
+6. **`consumerEnabled` takes effect on the next pull request.** The flip is reviewed
+   here, but the protected consumer step cannot run until the protected ref carries
+   `scripts/attestation/attestation_gate.py`, which is a pinned path this change adds.
+   Until then the consumer step records `bootstrap: no protected consumer` and no
+   eligibility claim exists - named in the job log, not inferred.
