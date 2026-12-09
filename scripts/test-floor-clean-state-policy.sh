@@ -24,23 +24,36 @@ fail() {
   exit 1
 }
 
-# floor-run.sh builds its container setup from a quoted here-document inside a
-# command substitution. Bash 3.2 (the macOS default) expands that body anyway and
-# aborts on `set -u`, which is the accepted Bash 3 floor-portability limit recorded
-# in the #909 closeout. This test therefore runs the helper with a Bash 4+ shell
-# when one is installed and states the limitation instead of pretending to cover it.
-helper_shell="$(command -v bash)"
-for candidate in /opt/homebrew/bin/bash /usr/local/bin/bash; do
-  if [[ -x "${candidate}" ]]; then
+# The helper used to build its container setup from a quoted here-document inside a
+# command substitution, which Bash 3.2 (the macOS default) does not honour: it ended
+# the substitution early and ran the rest of the body as host code, so this test
+# skipped under Bash 4 rather than pretend to cover it. That construction is gone —
+# the setup is a function whose here-document is a plain redirection — so the helper
+# is exercised under the OLDEST bash on the host, which is the shell that used to
+# fail. Nothing is skipped here: a regression must fail this test on the machine that
+# can actually reproduce it.
+shells=()
+for candidate in /bin/bash /usr/bin/bash /usr/local/bin/bash /opt/homebrew/bin/bash "$(command -v bash)"; do
+  [[ -n "${candidate}" && -x "${candidate}" ]] || continue
+  duplicate=""
+  for seen in "${shells[@]+"${shells[@]}"}"; do
+    [[ "$(readlink -f "${seen}" 2>/dev/null || printf '%s' "${seen}")" == \
+       "$(readlink -f "${candidate}" 2>/dev/null || printf '%s' "${candidate}")" ]] && duplicate="1"
+  done
+  [[ -n "${duplicate}" ]] || shells+=("${candidate}")
+done
+[[ ${#shells[@]} -gt 0 ]] || fail "no bash interpreter is available to exercise the helper"
+
+# Oldest first: the portability claim is about the oldest shell, not the newest.
+helper_shell=""
+helper_major=""
+for candidate in "${shells[@]}"; do
+  major="$("${candidate}" -c 'printf %s "${BASH_VERSINFO[0]}"')"
+  if [[ -z "${helper_major}" || "${major}" -lt "${helper_major}" ]]; then
     helper_shell="${candidate}"
-    break
+    helper_major="${major}"
   fi
 done
-helper_major="$("${helper_shell}" -c 'printf %s "${BASH_VERSINFO[0]}"')"
-if [[ "${helper_major}" -lt 4 ]]; then
-  echo "floor-clean-state-policy: SKIP (needs Bash 4+ to execute the helper; found ${helper_shell} ${helper_major}.x — the Bash 3 floor-portability limit is recorded in the #909 closeout)"
-  exit 0
-fi
 
 prepare_tree() {
   local name="$1"
@@ -130,4 +143,15 @@ grep -Fq -- "--force" "${kept_log}" \
 grep -Fq -- "--clean-host-state" "${repo_root}/scripts/evidence/floor-run.sh" \
   && fail "--clean-host-state is the default and must not remain a flag"
 
-echo "floor-clean-state-policy: PASS"
+# The Bash 3 portability regression has one signature: a here-document inside a
+# command substitution. Bash 3.2 does not scan the body for the closing paren, so
+# the substitution ends early and the rest of the body runs as host code. A plain
+# here-document (as in the setup function) is a redirection and is safe on every
+# shell, so the presence of this construct alone reintroduces the defect. Comment
+# lines are stripped first: prose may name the construct, code may not use it.
+if grep -v '^[[:space:]]*#' "${repo_root}/scripts/evidence/floor-run.sh" \
+  | grep -Eq '\$\([[:space:]]*cat[[:space:]]+<<'; then
+  fail "floor-run.sh wraps a here-document in a command substitution, which Bash 3.2 mis-parses"
+fi
+
+echo "floor-clean-state-policy: PASS (exercised under bash ${helper_major}.x at ${helper_shell}; ${#shells[@]} interpreter(s) found, no skip)"
