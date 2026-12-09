@@ -100,7 +100,7 @@ both `make rubric` and the required `Quality Gates (10/10 Rubric)` job:
 
 `gov-infra/evidence/attestation/isolated-local.json` is the record of a real
 container run against this branch's tree (`source.sha`
-`cf631b255b5f9b1332aafcb4663476f7d099bd48`), not a committed assertion:
+`335b65944011cb3e328a7f50caa33c193d7a7960`), not a committed assertion:
 
 - image `sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e`
   (digest-pinned `debian:bookworm-slim`), `network_egress: none`,
@@ -112,7 +112,7 @@ container run against this branch's tree (`source.sha`
 - gate command executed and passed inside the container;
 - `acceptance.merge_eligible: false`, `verification.verified: false`, and the
   recorded verifier is the protected baseline revision
-  `674ad7b3…` — not the tree under test, because a local run cannot verify itself.
+  `834226a8…` — not the tree under test, because a local run cannot verify itself.
 
 ## Deviations from the recovery branch, and why
 
