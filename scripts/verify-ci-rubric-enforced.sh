@@ -137,9 +137,9 @@ if grep -Eq 'run:\s*make rubric' "${wf}"; then
 fi
 
 for verify_line in \
-  'bash scripts/evidence/verify-gate.sh --gate rubric --profile default' \
-  'bash scripts/evidence/verify-gate.sh --gate ts --profile default' \
-  'bash scripts/evidence/verify-gate.sh --gate py --profile default' \
+  'bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64' \
+  'bash scripts/evidence/verify-gate.sh --gate ts --profile linux-arm64' \
+  'bash scripts/evidence/verify-gate.sh --gate py --profile linux-arm64' \
   'bash scripts/evidence/verify-gate.sh --gate examples-local --profile default' \
   'bash scripts/evidence/verify-gate.sh --gate ts --profile floor-node22' \
   'bash scripts/evidence/verify-gate.sh --gate py --profile floor-py3.12' \
