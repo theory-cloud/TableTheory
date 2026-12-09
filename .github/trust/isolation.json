@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "description": "Encoded isolation policy for TableTheory-local evidence execution. The runner refuses to start unless the run matches this declaration exactly, so 'isolated' is a checked property of the run rather than a claim in a document.",
+  "imageRef": "docker.io/library/debian:bookworm-slim",
+  "network": {
+    "default": "none",
+    "restrictedNetworkName": "tabletheory-evidence-egress",
+    "note": "A gate may only request 'restricted' by naming an existing docker network declared here; the runner verifies docker reports that network as internal (no route off the host)."
+  },
+  "workspace": {
+    "containerPath": "/work",
+    "homePath": "/tmp/home",
+    "writable": true
+  },
+  "docker": {
+    "capDrop": "ALL",
+    "readOnlyRoot": true,
+    "noNewPrivileges": true,
+    "pidsLimit": 512,
+    "memory": "4g"
+  },
+  "forbiddenEnvPrefixes": [
+    "AWS_",
+    "GH_",
+    "GITHUB_",
+    "NPM_",
+    "NODE_AUTH_",
+    "DOCKER_",
+    "SSH_",
+    "KUBE",
+    "THEORYCLOUD_",
+    "FACTORY_"
+  ],
+  "forbiddenEnvNames": [
+    "TOKEN",
+    "GIT_ASKPASS",
+    "SSH_AUTH_SOCK",
+    "DYNAMODB_ENDPOINT"
+  ],
+  "forbiddenHostPaths": [
+    "/var/run/docker.sock",
+    "/run/docker.sock",
+    "$HOME/.aws",
+    "$HOME/.ssh",
+    "$HOME/.config/gh",
+    "$HOME/.npmrc",
+    "$HOME/.docker"
+  ],
+  "sentinels": [
+    "home/.aws/credentials",
+    "home/.ssh/id_ed25519",
+    "home/.config/gh/hosts.yml",
+    "home/.npmrc",
+    "home/.docker/config.json",
+    "socket/docker.sock"
+  ]
+}
