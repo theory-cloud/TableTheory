@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-builds.sh"
       ],
-      "durationSeconds": 28.304,
+      "durationSeconds": 24.152,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T14:08:39Z",
+      "finishedAt": "2026-12-09T14:36:47Z",
       "id": "builds",
       "inputsDigest": "sha256:dab91d7459807de6e994f9abdc6772f0f5ec83a0d117a65df953769e4fecfa63",
-      "logDigest": "sha256:b0d1cba6d1b284f006f910cbb470ab93a1119659813fdf5efb5f24065fa42f2e",
-      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261209T140811Z-67551.log",
+      "logDigest": "sha256:2d08742dba8b0193877f31eb84e55a684bd6894a13f1fa1f97ff2dd825bbc032",
+      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261209T143623Z-44842.log",
       "reused": false,
-      "startedAt": "2026-12-09T14:08:11Z"
+      "startedAt": "2026-12-09T14:36:23Z"
     }
   ],
   "consumed": [],
@@ -35,8 +35,8 @@
     "tool": "scripts/evidence/validation_evidence.py"
   },
   "profile": "default",
-  "reason": "relevant inputs changed during the run; the record is not reusable",
-  "recordedAt": "2026-12-09T14:08:39Z",
+  "reason": "",
+  "recordedAt": "2026-12-09T14:36:47Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -72,8 +72,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:dbbc8ed5d1ca2ca9661e33ecbc6482db72a3188ff12f62990d0ec6f60ff7afa6",
-    "fileCount": 1532
+    "digest": "sha256:460b134630da6b56336dbb4f76ba818a27994ea205538b4ec53dff67d3d4023c",
+    "fileCount": 1533
   },
-  "verdict": "FAIL"
+  "verdict": "PASS"
 }
