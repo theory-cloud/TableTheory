@@ -52,6 +52,7 @@ bash ./scripts/test-consumer-dependency-policy.sh
 bash ./scripts/verify-protected-verifier-pin.sh --self-test
 bash ./scripts/test-evidence-attestation-policy.sh
 bash ./scripts/test-evidence-isolation-policy.sh
+bash ./scripts/test-contained-collection-policy.sh
 
 # TTSEC2-M3-T2 Pages publication trust boundary: no workflow may deploy GitHub
 # Pages from a `pull_request` trigger, and build-only runs must

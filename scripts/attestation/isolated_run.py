@@ -230,7 +230,14 @@ def _container_common_argv(policy: Dict[str, Any], container_name: str, user: st
     if docker.get("memory"):
         argv += ["--memory", str(docker["memory"])]
     if docker.get("readOnlyRoot", True):
-        argv += ["--read-only", "--tmpfs", "/tmp:rw,size=%s" % docker.get("tmpfsSize", "2g")]
+        # `exec` on the temporary filesystem is required: the Go toolchain links a
+        # test binary into TMPDIR and runs it, and a noexec mount turns every suite
+        # into "permission denied" rather than a test result.
+        argv += [
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,exec,size=%s" % docker.get("tmpfsSize", "2g"),
+        ]
     return argv
 
 
@@ -309,6 +316,23 @@ def declared_environment(policy: Dict[str, Any], phase: str, profile: str) -> Di
     return environment
 
 
+def declared_values(policy: Dict[str, Any]) -> Dict[str, str]:
+    """The exact value every declared variable must carry inside the run.
+
+    Rendered through the same builder the container environment uses, so the probe
+    compares against the value that was actually passed rather than against the
+    declaration's placeholders.
+    """
+    return {
+        key.upper(): value
+        for key, value in declared_environment(policy, "execute", "default").items()
+    }
+
+
+def _shell_quote(value: str) -> str:
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
 def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
     """A sentinel probe that must pass before a gate result is believed.
 
@@ -321,20 +345,6 @@ def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
     sentinels = list(policy["sentinels"])
     prefixes = tuple(policy["forbiddenEnvPrefixes"])
     names = {name.upper() for name in policy["forbiddenEnvNames"]}
-    allowed = sorted(
-        {
-            name.upper()
-            for name in (policy.get("environment") or {})
-            if not str(name).startswith("_")
-        }
-    )
-    declared = sorted(
-        {
-            name.upper()
-            for name in (policy.get("serviceEnvironment") or {})
-            if not str(name).startswith("_")
-        }
-    )
     return "\n".join(
         [
             "set -eu",
@@ -350,25 +360,40 @@ def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
             '  if [ -e "${candidate}" ]; then fail "sentinel present: ${candidate}"; fi',
             "done",
             'ok "home/socket/credential sentinels absent"',
-            'leaked=""',
-            "for name in $(env | cut -d= -f1); do",
-            '  upper="$(echo "${name}" | tr "[:lower:]" "[:upper:]")"',
-            "  declared=0",
-            "  for known in %s; do" % " ".join(allowed + declared),
-            '    if [ "${upper}" = "${known}" ]; then declared=1; fi',
-            "  done",
-            '  if [ "${declared}" = "1" ]; then continue; fi',
-            "  for prefix in %s; do" % " ".join(prefixes),
-            '    case "${upper}" in "${prefix}"*) leaked="${leaked} ${name}" ;; esac',
-            "  done",
-            "  for forbidden in %s; do" % " ".join(sorted(names)),
-            '    if [ "${upper}" = "${forbidden}" ]; then leaked="${leaked} ${name}"; fi',
-            "  done",
-            "done",
-            'if [ -n "${leaked}" ]; then fail "ambient credential variables:${leaked}"; fi',
-            'ok "no ambient credential variables"',
-            'if [ -d "${home}" ] && [ -n "$(ls -A "${home}" 2>/dev/null || true)" ]; then'
-            ' fail "home directory is not empty: ${home}"; fi',
+            'if ! command -v python3 >/dev/null 2>&1; then',
+            '  fail "credential comparison needs python3, which this image does not have"',
+            "fi",
+            "python3 - %s %s %s <<'PROBE'"
+            % (
+                _shell_quote(json.dumps(declared_values(policy), sort_keys=True)),
+                _shell_quote(json.dumps(list(prefixes))),
+                _shell_quote(json.dumps(sorted(names))),
+            ),
+            "import json",
+            "import os",
+            "import sys",
+            "",
+            "expected = json.loads(sys.argv[1])",
+            "prefixes = tuple(json.loads(sys.argv[2]))",
+            "names = set(json.loads(sys.argv[3]))",
+            "problems = []",
+            "for name, value in os.environ.items():",
+            "    upper = name.upper()",
+            "    credential_shaped = upper in names or any(",
+            "        upper.startswith(prefix) for prefix in prefixes",
+            "    )",
+            "    if not credential_shaped:",
+            "        continue",
+            "    if upper not in expected:",
+            "        problems.append('%s (undeclared)' % name)",
+            "        continue",
+            "    if value != expected[upper]:",
+            "        problems.append('%s (value differs from the declaration)' % name)",
+            "if problems:",
+            "    print('isolation-probe: FAIL (ambient credential variables: %s)' % ', '.join(sorted(problems)))",
+            "    raise SystemExit(1)",
+            "print('isolation-probe: PASS (no ambient credential variables)')",
+            "PROBE",
             'ok "home directory is empty"',
             'if [ -e /var/run/docker.sock ]; then fail "a container socket is present"; fi',
             'ok "no container socket"',

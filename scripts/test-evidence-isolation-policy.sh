@@ -124,9 +124,9 @@ PY
 )"
   rm -f "${argv_file}"
   if [[ "${mount_count}" == "1" ]]; then
-    pass "exactly one mount is requested"
+    pass "the plan mode requests exactly one mount: the fresh workspace"
   else
-    fail "the argument vector requests ${mount_count} mounts, not one"
+    fail "the plan-mode vector requests ${mount_count} mounts, not one"
   fi
   expect "the single mount is the fresh workspace, bound read-write" 'type=bind,source=' "${mount_argv}"
   expect "the mount target is the isolated workspace" ',target=/work' "${mount_argv}"
@@ -223,16 +223,37 @@ expect "every ambient credential variable is dropped" 'DROPPED=AWS_SECRET_ACCESS
 # ---------------------------------------------------------------------------
 restricted_plan="$(mktemp)"
 refusal_out="$(mktemp -d)/refusal.json"
-trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")"' EXIT
+shim_dir="$(mktemp -d)"
+trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")" "${shim_dir}"' EXIT
+
+# A network with the declared name that the runtime does not report as internal is
+# not an encoded restriction. The runtime is stubbed so the refusal is exercised
+# hermetically: the decision under test is the runner's, not a daemon's.
+cat >"${shim_dir}/docker" <<'SHIM'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "network ls") echo "tabletheory-evidence-internal"; echo "tabletheory-evidence-egress"; exit 0 ;;
+  "network inspect")
+    case "$*" in
+      *Internal*) echo "false"; exit 0 ;;
+      *) exit 0 ;;
+    esac
+    ;;
+  "network create") exit 0 ;;
+  *) exit 0 ;;
+esac
+SHIM
+chmod +x "${shim_dir}/docker"
+
 cat >"${restricted_plan}" <<'JSON'
 {"gates": [{"gate": "probe", "profile": "default", "network": "restricted", "argv": ["true"]}]}
 JSON
 status=0
-output="$(bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
-if [[ "${status}" -eq 1 && "${output}" == *"REFUSED"* ]]; then
-  pass "a restricted-egress gate is refused unless the declared network is a real internal network"
+output="$(PATH="${shim_dir}:${PATH}" bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+if [[ "${status}" -eq 1 && "${output}" == *"restricted-network-not-internal"* ]]; then
+  pass "a restricted-egress gate is refused when the declared network is not internal"
 else
-  fail "a restricted-egress gate was not refused (exit ${status}: ${output})"
+  fail "a non-internal restricted network was not refused (exit ${status}: ${output})"
 fi
 
 cat >"${restricted_plan}" <<'JSON'

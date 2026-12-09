@@ -98,7 +98,9 @@
     "PIP_TRUSTED_HOST": "{mirror}",
     "PIP_AUDIT_OSV_URL": "http://{mirror}:8731/osv/v1/query",
     "DYNAMODB_ENDPOINT": "http://{dynamodb}:8000",
-    "PIP_CACHE_DIR": "/work/.tt-cache/pip"
+    "PIP_CACHE_DIR": "/work/.tt-cache/pip",
+    "TABLE_THEORY_EVIDENCE_CONTAINED": "isolated",
+    "GOBIN": "/usr/local/bin"
   },
   "serviceEnvironment": {
     "AWS_REGION": "us-east-1",
@@ -147,7 +149,9 @@
   "notes": {
     "environment": "Declared, not inherited. Every value names a declared service or a workspace-local scratch path; no host value reaches the container.",
     "serviceEnvironment": "The pinned local backend's documented dummy credentials. They are declared here so the probe can prove that an ambient credential of the same name cannot ride along: a credential-shaped variable present with any other value fails the probe.",
-    "phases": "The two phases run the same command set in the same topology; the only difference is that the capture phase may reach a declared origin and the execute phase may not. Neither phase is offline-by-flag: a tool is directed at the replay authority by the declared environment, so a request the closure does not hold fails closed instead of being answered from a tool-local cache the record never bound."
+    "phases": "The two phases run the same command set in the same topology; the only difference is that the capture phase may reach a declared origin and the execute phase may not. Neither phase is offline-by-flag: a tool is directed at the replay authority by the declared environment, so a request the closure does not hold fails closed instead of being answered from a tool-local cache the record never bound.",
+    "containedMarker": "The marker a gate can read to know it is running inside this sandbox. It grants nothing by itself: the only place it is consulted is the locality rule for the DynamoDB endpoint, where it turns 'loopback or container gateway' into 'loopback, container gateway, or a single-label service name on this run's internal network'.",
+    "gobin": "GOBIN points at the image's own binary directory so the lint gate's version guard finds the pinned linter instead of installing one at run time. The root filesystem is read-only, so a version mismatch fails closed rather than silently installing a different linter."
   },
   "phases": {
     "capture": {

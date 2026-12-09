@@ -76,6 +76,22 @@ fi
 # loopback interface or the gateway of the container this lane runs in - the same
 # definition the example's internal/testdb.IsLocalEndpoint applies, which is how a
 # Linux floor proof reaches the local backend without ever naming a hosted one.
+#
+# A contained evidence run (scripts/attestation/isolated_run.py) starts the pinned
+# backend as a service on an internal docker network and names it, so the endpoint
+# is a single-label service name rather than loopback. That spelling is local for a
+# stronger reason than loopback: a single-label name has no public resolution path,
+# and the run it is used in has no route off the host, so the name can only resolve
+# to a container on the run's own network. The allowance is therefore gated on the
+# run declaring itself contained rather than granted to every caller.
+contained_backend() {
+  [[ "${TABLE_THEORY_EVIDENCE_CONTAINED:-}" == "isolated" ]] || return 1
+  local host
+  host="$(printf '%s' "${endpoint}" \
+    | sed -e 's|^[a-z]*://||' -e 's|[:/].*$||')"
+  [[ -n "${host}" && "${host}" != *.* && "${host}" != "localhost" ]]
+}
+
 case "${endpoint}" in
   http://localhost:*|http://127.*|http://0.0.0.0:*|http://\[::1\]:*|\
   http://host.docker.internal:*|http://gateway.docker.internal:*|\
@@ -83,8 +99,12 @@ case "${endpoint}" in
   https://host.docker.internal:*|https://gateway.docker.internal:*)
     ;;
   *)
-    echo "example-integration: FAIL (DYNAMODB_ENDPOINT must name a local backend - loopback or the container gateway - got '${endpoint}')" >&2
-    exit 1
+    if contained_backend; then
+      echo "example-integration: contained backend '${endpoint}' (single-label service on the run's internal network)"
+    else
+      echo "example-integration: FAIL (DYNAMODB_ENDPOINT must name a local backend - loopback, the container gateway, or a contained run's service name - got '${endpoint}')" >&2
+      exit 1
+    fi
     ;;
 esac
 

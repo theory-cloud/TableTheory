@@ -70,6 +70,7 @@ jobs:
           bash scripts/verify-protected-verifier-pin.sh --self-test
           bash scripts/test-evidence-attestation-policy.sh
           bash scripts/test-evidence-isolation-policy.sh
+          bash scripts/test-contained-collection-policy.sh
 
       # The migration boundary, enforced against the tree rather than described:
       # a committed record keeps being verified by its own gate, and can never

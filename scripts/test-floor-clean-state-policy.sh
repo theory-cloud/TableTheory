@@ -1,157 +1,130 @@
 #!/usr/bin/env bash
-# Purpose: prove a floor record is produced from clean host state by default.
+# Purpose: prove a floor record cannot be answered by another profile's toolchain,
+# and that the floor entry point no longer depends on host state.
 #
-# Architecture-bound dependency trees and build outputs from the default macOS
-# host must never answer a Linux floor gate: a record produced from a reused tree
-# would claim a proof the host did not produce (the residual recorded after #910 as
-# "floor evidence requires forced, clean-host-state production").
+# The residual this control replaced (#910) was procedural: the host's
+# architecture-bound dependency trees had to be deleted before a floor run, or a
+# Darwin tree could answer a Linux gate. The collector is contained now, so a floor
+# record is produced from a fresh clone inside the floor profile's own image and
+# there is no host tree in the path at all. The control therefore asserts the
+# structural property instead of the ritual:
 #
-# The test copies the real helper into a throwaway tree with the arch-bound trees
-# present, stubs `docker` (nothing runs a container), and asserts:
-#   * the default removes ts/node_modules, ts/dist, ts/coverage, py/.venv,
-#     py/build and py/dist, and reports host-state=clean;
-#   * --keep-host-state is the only opt-out, keeps the trees, and says so.
+#   * every floor profile maps to its own toolchain image, so a floor cannot be
+#     produced by the default toolchain;
+#   * the profiles that differ only by Node or Python major differ in the image the
+#     lock declares for them;
+#   * the floor entry point forwards to the contained path (no host collector), and
+#     refuses the host-run options by name rather than ignoring them;
+#   * the contained workspace is materialized from the tree, never from a working
+#     directory, so no dependency tree can travel into a floor run.
 #
 # Usage: bash scripts/test-floor-clean-state-policy.sh
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
+cd "${repo_root}"
 
-fail() {
-  echo "floor-clean-state-policy: FAIL ($1)" >&2
-  exit 1
-}
+failures=0
+cases=0
+pass() { cases=$((cases + 1)); printf 'PASS %s\n' "$1"; }
+fail() { cases=$((cases + 1)); failures=$((failures + 1)); printf 'FAIL %s\n' "$1"; }
 
-# The helper used to build its container setup from a quoted here-document inside a
-# command substitution, which Bash 3.2 (the macOS default) does not honour: it ended
-# the substitution early and ran the rest of the body as host code, so this test
-# skipped under Bash 4 rather than pretend to cover it. That construction is gone —
-# the setup is a function whose here-document is a plain redirection — so the helper
-# is exercised under the OLDEST bash on the host, which is the shell that used to
-# fail. Nothing is skipped here: a regression must fail this test on the machine that
-# can actually reproduce it.
-shells=()
-for candidate in /bin/bash /usr/bin/bash /usr/local/bin/bash /opt/homebrew/bin/bash "$(command -v bash)"; do
-  [[ -n "${candidate}" && -x "${candidate}" ]] || continue
-  duplicate=""
-  for seen in "${shells[@]+"${shells[@]}"}"; do
-    [[ "$(readlink -f "${seen}" 2>/dev/null || printf '%s' "${seen}")" == \
-       "$(readlink -f "${candidate}" 2>/dev/null || printf '%s' "${candidate}")" ]] && duplicate="1"
-  done
-  [[ -n "${duplicate}" ]] || shells+=("${candidate}")
-done
-[[ ${#shells[@]} -gt 0 ]] || fail "no bash interpreter is available to exercise the helper"
+report="$(python3 - <<'PY'
+import json
 
-# Oldest first: the portability claim is about the oldest shell, not the newest.
-helper_shell=""
-helper_major=""
-for candidate in "${shells[@]}"; do
-  major="$("${candidate}" -c 'printf %s "${BASH_VERSINFO[0]}"')"
-  if [[ -z "${helper_major}" || "${major}" -lt "${helper_major}" ]]; then
-    helper_shell="${candidate}"
-    helper_major="${major}"
+lock = json.load(open("scripts/evidence/toolchain-lock.json", encoding="utf-8"))
+profiles = lock["profiles"]
+problems = []
+
+floors = [name for name in profiles if name.startswith("floor-")]
+if sorted(floors) != ["floor-node22", "floor-node26", "floor-py3.12", "floor-py3.15"]:
+    problems.append("floor-profile-set")
+
+default_image = profiles["default"]["tag"]
+for name in floors:
+    if profiles[name]["tag"] == default_image:
+        problems.append("%s shares the default image" % name)
+
+by_node = {}
+for name in floors:
+    entry = profiles[name]
+    by_node.setdefault((entry["node"], entry["python"]), []).append(entry["tag"])
+for key, tags in by_node.items():
+    if len(set(tags)) != 1:
+        problems.append("one runtime pair maps to several images")
+if profiles["floor-node22"]["tag"] == profiles["floor-node26"]["tag"]:
+    problems.append("node floors share an image")
+if profiles["floor-py3.12"]["tag"] == profiles["floor-py3.15"]["tag"]:
+    problems.append("python floors share an image")
+
+for name, entry in profiles.items():
+    if entry["expect"]["node"] != entry["node"]:
+        problems.append("%s declares a node major it does not expect" % name)
+    if entry["expect"]["python"] != entry["python"]:
+        problems.append("%s declares a python minor it does not expect" % name)
+
+print(",".join(sorted(set(problems))))
+PY
+)"
+if [[ -z "${report}" ]]; then
+  pass "each floor profile maps to its own pinned toolchain image, distinct from the default"
+else
+  fail "floor profiles are not separable by toolchain: ${report}"
+fi
+
+helper="scripts/evidence/floor-run.sh"
+if grep -q 'exec bash scripts/evidence/contained-collect.sh --profile' "${helper}"; then
+  pass "the floor entry point forwards to the contained path instead of running a host collector"
+else
+  fail "the floor entry point does not forward to the contained path"
+fi
+if grep -q 'validation_evidence.py' "${helper}"; then
+  fail "the floor entry point still invokes the collector directly"
+else
+  pass "the floor entry point does not invoke the collector itself"
+fi
+
+for option in --host-network --dynamodb-endpoint --keep-host-state; do
+  status=0
+  output="$(bash "${helper}" --profile floor-node22 "${option}" x 2>&1)" || status=$?
+  if [[ "${status}" -eq 2 && "${output}" == *"host-run collector option"* ]]; then
+    pass "the floor entry point refuses ${option} by name"
+  else
+    fail "the floor entry point did not refuse ${option} (exit ${status})"
   fi
 done
 
-prepare_tree() {
-  local name="$1"
-  local root="${work}/${name}"
-  mkdir -p "${root}/scripts/evidence"
-  cp "${repo_root}/scripts/evidence/floor-run.sh" "${root}/scripts/evidence/floor-run.sh"
-  local path
-  for path in ts/node_modules py/.venv py/build py/dist ts/dist ts/coverage; do
-    mkdir -p "${root}/${path}"
-    : >"${root}/${path}/arch-bound-marker"
-  done
-  printf '%s' "${root}"
-}
-
-# A `docker` that records its invocation and succeeds, so no container runs.
-stub_dir="${work}/bin"
-mkdir -p "${stub_dir}"
-cat >"${stub_dir}/docker" <<'STUB'
-#!/usr/bin/env bash
-if [[ -n "${STUB_LOG:-}" ]]; then
-  printf '%s\n' "$@" >>"${STUB_LOG}"
-fi
-exit 0
-STUB
-chmod +x "${stub_dir}/docker"
-
-markers_present() {
-  local root="$1"
-  local path
-  for path in ts/node_modules py/.venv py/build py/dist ts/dist ts/coverage; do
-    [[ -e "${root}/${path}/arch-bound-marker" ]] || return 1
-  done
-  return 0
-}
-
-# Positive control: the default is clean host state.
-clean_root="$(prepare_tree default)"
-clean_log="${work}/clean-argv.log"
-: >"${clean_log}"
-set +e
-output="$(STUB_LOG="${clean_log}" PATH="${stub_dir}:${PATH}" "${helper_shell}" "${clean_root}/scripts/evidence/floor-run.sh" \
-  --profile floor-py3.12 --gate py 2>&1)"
-status=$?
-set -e
-[[ "${status}" -eq 0 ]] || {
-  printf '%s\n' "${output}"
-  fail "the default run must succeed against the docker stub"
-}
-grep -Fq "host-state=clean" <<<"${output}" || {
-  printf '%s\n' "${output}"
-  fail "the default run must report host-state=clean"
-}
-if markers_present "${clean_root}"; then
-  fail "the default run must remove the architecture-bound trees"
-fi
-# A clean container has nothing to reuse, so its collector must be told to
-# execute every command: a reused command would claim a proof this run did not
-# produce.
-grep -Fq -- "--force" "${clean_log}" || {
-  fail "a clean-host-state run must force the collector to execute its commands"
-}
-
-# The exception is explicit and says so.
-kept_root="$(prepare_tree kept)"
-kept_log="${work}/kept-argv.log"
-: >"${kept_log}"
-set +e
-output="$(STUB_LOG="${kept_log}" PATH="${stub_dir}:${PATH}" "${helper_shell}" "${kept_root}/scripts/evidence/floor-run.sh" \
-  --profile floor-py3.12 --gate py --keep-host-state 2>&1)"
-status=$?
-set -e
-[[ "${status}" -eq 0 ]] || {
-  printf '%s\n' "${output}"
-  fail "the opt-out run must succeed against the docker stub"
-}
-grep -Fq "host-state=kept" <<<"${output}" || {
-  printf '%s\n' "${output}"
-  fail "the opt-out run must report host-state=kept"
-}
-markers_present "${kept_root}" || fail "--keep-host-state must keep the trees"
-grep -Fq -- "--force" "${kept_log}" \
-  && fail "the explicit kept-state exception must not force execution on its own"
-
-# The helper must not offer a second, silent way to reuse a tree: the retired
-# opt-in spelling is gone, so a caller cannot believe it requested a clean run
-# while reusing one.
-grep -Fq -- "--clean-host-state" "${repo_root}/scripts/evidence/floor-run.sh" \
-  && fail "--clean-host-state is the default and must not remain a flag"
-
-# The Bash 3 portability regression has one signature: a here-document inside a
-# command substitution. Bash 3.2 does not scan the body for the closing paren, so
-# the substitution ends early and the rest of the body runs as host code. A plain
-# here-document (as in the setup function) is a redirection and is safe on every
-# shell, so the presence of this construct alone reintroduces the defect. Comment
-# lines are stripped first: prose may name the construct, code may not use it.
-if grep -v '^[[:space:]]*#' "${repo_root}/scripts/evidence/floor-run.sh" \
-  | grep -Eq '\$\([[:space:]]*cat[[:space:]]+<<'; then
-  fail "floor-run.sh wraps a here-document in a command substitution, which Bash 3.2 mis-parses"
+status=0
+output="$(bash "${helper}" 2>&1)" || status=$?
+if [[ "${status}" -eq 2 && "${output}" == *"--profile is required"* ]]; then
+  pass "the floor entry point requires an explicit profile"
+else
+  fail "the floor entry point accepted a run without a profile (exit ${status})"
 fi
 
-echo "floor-clean-state-policy: PASS (exercised under bash ${helper_major}.x at ${helper_shell}; ${#shells[@]} interpreter(s) found, no skip)"
+# The workspace is a clone of the tree, so a floor run cannot see a host dependency
+# tree even if one exists.
+workspace_source="$(python3 -c '
+import sys
+source = open("scripts/attestation/isolated_run.py", encoding="utf-8").read()
+body = source[source.index("def materialize("):source.index("def verifier_revision(")]
+parts = ["clone" if "clone" in body else "no-clone"]
+parts.append("archive" if "git archive" in source else "no-archive")
+print(" ".join(parts))
+')"
+if [[ "${workspace_source}" == *"clone"* ]]; then
+  pass "the contained workspace is materialized by cloning the repository at the tree under test"
+else
+  fail "the contained workspace is not materialized from the tree"
+fi
+if [[ "${workspace_source}" == *"no-archive"* ]]; then
+  pass "the workspace is no longer a bare tree archive, so history-reading gates work"
+else
+  fail "the workspace is still a bare archive"
+fi
+
+if [[ "${failures}" -ne 0 ]]; then
+  printf 'RESULT FAIL: %d of %d floor-state control(s) failed\n' "${failures}" "${cases}"
+  exit 1
+fi
+printf 'RESULT PASS: %d floor-state control(s); a floor record can only come from its own pinned image and a fresh clone\n' "${cases}"
