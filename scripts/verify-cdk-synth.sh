@@ -39,6 +39,25 @@ if ! npm --prefix "${app_dir}" ci --ignore-scripts >"${log_file}" 2>&1; then
   exit 1
 fi
 
+# GHSA-3924-r96c-gp9w lives in the minimatch copy the aws-cdk-lib tarball bundles,
+# and npm cannot replace a bundled dependency: an override does not reach it, and
+# `npm audit` reads the lockfile rather than the tree, so a lockfile-only bump
+# reports zero findings over a vulnerable install. Read the installed package,
+# reproduce the advisory against it, and require the reviewed npm-audit exception
+# to agree with what was observed. That makes a lockfile that disagrees with the
+# tree fail here, in whichever direction the disagreement points.
+if ! node scripts/verify-cdk-bundled-minimatch.mjs --self-test >"${log_file}" 2>&1; then
+  cat "${log_file}"
+  echo "cdk-synth: FAIL (bundled minimatch control self-test)"
+  exit 1
+fi
+if ! node scripts/verify-cdk-bundled-minimatch.mjs "${app_dir}" \
+  gov-infra/planning/theorydb-visible-npm-audit-findings.json >"${log_file}" 2>&1; then
+  cat "${log_file}"
+  echo "cdk-synth: FAIL (bundled minimatch advisory control)"
+  exit 1
+fi
+
 if ! npm --prefix "${app_dir}" run synth >"${log_file}" 2>&1; then
   cat "${log_file}"
   echo "cdk-synth: FAIL (cdk synth)"

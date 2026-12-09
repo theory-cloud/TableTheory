@@ -282,6 +282,22 @@ finding set. It is visible, expiring, and reviewed:
   `minimatch >= 11.0.10`. `scripts/test-npm-audit-policy.sh` fails if the
   bundled copy reaches `11.0.10` while the entries are still declared, so the
   removal condition is enforced rather than advised.
+- Rechecked **2026-12-09** for THE-3804 and still upstream-blocked at the copy,
+  not the package: `minimatch@11.0.10`–`11.0.12` are published, but `aws-cdk-lib`
+  `latest` is still `2.278.0` and its tarball still ships
+  `package/node_modules/minimatch` at `11.0.9`. A lockfile bump was measured and
+  rejected: with the entry moved to `11.0.12` and `inBundle` dropped, `npm audit`
+  reported **zero** findings while `npm ls` and `node_modules` still held
+  `11.0.9`, and `npm install` rewrote the entry back. Bumping the lockfile would
+  therefore have greened SEC-2 over a vulnerable tree, so the entries and alert
+  #115 were left exactly as they were.
+- `scripts/verify-cdk-bundled-minimatch.mjs` closes that hole. It reads the
+  installed copy, reproduces the advisory's own `__proto__` cache-poisoning proof
+  against it, and asserts ordinary matching still works. A reproduced defect
+  requires exactly the reviewed, unexpired, visible pair; an absent defect
+  requires no entries at all. A lockfile that disagrees with the tree therefore
+  fails in whichever direction it disagrees, and `scripts/verify-cdk-synth.sh`
+  runs it in the builds gate after `npm ci`.
 - Operator evidence: the Option A R2 decision recorded at
   `factory-receipts/waves/2026-12-06-remediation-wave/m3-tt-operator-decision-r2.md`
   (wave `wave_t2_fa_fw_20261206`, milestone M3-TT, THE-3762).
