@@ -98,5 +98,22 @@ bash ./scripts/test-floor-clean-state-policy.sh
 # refusal for `;`, `&&`, `|`, backticks and quotes, plus a valid endpoint expanding.
 bash ./scripts/test-makefile-endpoint-injection-policy.sh
 
+# Example integration coverage (THE-3822): examples/multi-tenant is its own Go
+# module, so the root module's integration test list can never reach its
+# DynamoDB-backed suites. The lane is what runs them; this check derives, from the
+# tree, every example module that reaches a live DynamoDB and fails when one is
+# neither in the lane list nor exempted with a written reason. The fixtures prove
+# each failure mode fires and that the good tree is accepted, and the check also
+# requires the standard `integration` recipe to invoke the lane.
+bash ./scripts/test-example-integration-lane-policy.sh
+
+# Factory provenance (THE-3825): a pull request that declares a Factory assignment
+# in its front matter must have every commit it adds carry
+# `Refs Factory docs/058 <assignment>.`. The requirement is opt-in, so ordinary
+# maintenance and accepted history are never re-judged; the control proves the
+# pass, the release-process exemptions, and each failure mode - including the
+# accepted #922 history it was filed about, which is reported, never rewritten.
+bash ./scripts/test-factory-provenance-policy.sh
+
 # Preserve legacy success line for scripts that grep for it.
 echo "rubric: PASS"

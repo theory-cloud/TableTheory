@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,13 +14,13 @@ import (
 
 	"os"
 
-	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/theory-cloud/tabletheory/v7"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/handlers"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/internal/testdb"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
 	"github.com/theory-cloud/tabletheory/v7/pkg/session"
@@ -43,8 +42,19 @@ func setupTestDB(t *testing.T) core.ExtendedDB {
 	db, err := tabletheory.New(dbConfig)
 	require.NoError(t, err)
 
-	// Create test tables
-	models := []any{
+	// The tables this package needs are created through the owned helper: the
+	// tables this run creates are deleted when the package finishes, and a table
+	// that already exists is adopted and never deleted.
+	testdb.Provision(t, db, multiTenantExampleTables()...)
+
+	return db
+}
+
+// multiTenantExampleTables is the model set the example's suites provision. It is
+// in one place so the provisioned schema cannot drift between the packages that
+// share these tables.
+func multiTenantExampleTables() []any {
+	return []any{
 		&models.Organization{},
 		&models.User{},
 		&models.Project{},
@@ -57,23 +67,6 @@ func setupTestDB(t *testing.T) core.ExtendedDB {
 		&models.Credential{},
 		&models.RateLimitWindow{},
 	}
-
-	for _, model := range models {
-		// EnsureTable is the create-if-missing form, so a second test function
-		// (or a second run against the same DynamoDB Local) is not an error.
-		err := db.EnsureTable(model)
-		if err == nil {
-			continue
-		}
-		// A concurrent creator can still win the describe/create race.
-		var existsErr *ddbtypes.ResourceInUseException
-		if errors.As(err, &existsErr) {
-			continue
-		}
-		t.Fatalf("Failed to create table for %T: %v", model, err)
-	}
-
-	return db
 }
 
 // fixtureNonce scopes a fixture's identifiers to one run.

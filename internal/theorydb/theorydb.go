@@ -34,6 +34,11 @@ type DB struct {
 	mu                  sync.RWMutex
 }
 
+// Compile-time assertion: the concrete handle tabletheory.New boxes in
+// core.ExtendedDB also reports create ownership, so a caller can assert the
+// additive interface and get an answer instead of inferring one.
+var _ core.TableOwnershipReporter = (*DB)(nil)
+
 // UnmarshalItem unmarshals a DynamoDB AttributeValue map into a Go struct.
 // This is the recommended way to unmarshal DynamoDB stream records or any
 // DynamoDB items when using TableTheory.
@@ -353,6 +358,20 @@ func (db *DB) CreateTable(model any, opts ...schema.TableOption) error {
 // CreateTableWithOptions preserves the v1.x typed-option method name.
 func (db *DB) CreateTableWithOptions(model any, opts ...schema.TableOption) error {
 	return db.CreateTable(model, opts...)
+}
+
+// CreateTableWithOwnership creates the model's table and reports whether this
+// call created it or found it already there. It is the ownership-carrying form
+// of CreateTable, which stays a no-op for an existing table and therefore
+// cannot say which of the two happened.
+func (db *DB) CreateTableWithOwnership(model any, opts ...schema.TableOption) (schema.TableCreation, error) {
+	// Register model first
+	if err := db.registry.Register(model); err != nil {
+		return schema.TableCreation{}, fmt.Errorf("failed to register model %T: %w", model, err)
+	}
+
+	manager := schema.NewManager(db.session, db.registry)
+	return manager.CreateTableWithOwnership(model, opts...)
 }
 
 // EnsureTable checks if a table exists for the model and creates it if not

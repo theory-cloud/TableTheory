@@ -79,6 +79,21 @@ docker compose up -d
 make test
 ```
 
+Each test package names its tables for itself: it declares a namespace in its
+`TestMain` (`testdb.Scope("cmd-local")`), and every table it creates is prefixed
+with it. Two packages therefore create and delete different tables, so the suite
+is safe however the caller schedules it — `go test -p 1`, or a bare
+`go test ./...`. The example's server and Lambda entrypoint declare no namespace,
+so the tables they deploy keep their names.
+
+Cleanup is still owned: each package deletes **the tables it created** when it
+finishes, and a table that already existed — the local server's, another
+package's, or a leftover from an interrupted run — is adopted and never deleted.
+The identity comes from the framework's create call, not from the absence of an
+error. The repository's integration target runs this suite through
+`scripts/verify-example-integration.sh`, so a change here is also covered by
+`make integration`.
+
 4. **Run the server and authenticate**:
 ```bash
 make run                                                   # generates a per-process signing secret

@@ -121,24 +121,58 @@ Or skip integration tests: SKIP_INTEGRATION=true go test ./...`)
 	return testCtx
 }
 
-// CreateTable creates a table and registers it for cleanup
+// CreateTable creates a table and registers it for cleanup.
+//
+// Ownership comes from the framework's create identity, never from the absence
+// of an error: CreateTable returns nil for a table that already existed, so a
+// nil error says "the table is ready", not "this context made it". Only a
+// create the framework reports as its own puts the table in the owned set, and
+// only the owned set may be deleted.
 func (tc *TestContext) CreateTable(t *testing.T, model any) {
 	t.Helper()
 
-	err := tc.DB.CreateTable(model)
-	if err != nil && !isTableExistsError(err) {
-		t.Fatalf("Failed to create table: %v", err)
-	}
-
-	// Get table name for cleanup tracking
 	tableName := getTableName(model)
+	owned := tc.createTableWithKnownOwnership(t, model, tableName)
+
 	tc.TablesCreated = append(tc.TablesCreated, tableName)
-	if !isTableExistsError(err) {
+	if owned {
 		tc.ownedTables[tableName] = true
 	}
 
 	// Wait for table to be ready with timeout
 	tc.WaitForTable(t, tableName)
+}
+
+// createTableWithKnownOwnership makes the model's table exist and reports
+// whether this context created it.
+//
+// The identity is asked for explicitly. A handle that cannot answer - one that
+// does not implement core.TableOwnershipReporter - still gets its table created,
+// but claims nothing: ambiguous ownership fails closed, because the cost of
+// guessing wrong is deleting a table another holder is using.
+func (tc *TestContext) createTableWithKnownOwnership(t *testing.T, model any, tableName string) bool {
+	t.Helper()
+
+	reporter, ok := tc.DB.(core.TableOwnershipReporter)
+	if !ok {
+		t.Logf("Table %s: this handle reports no create ownership, so the table is used and never deleted", tableName)
+		if err := tc.DB.CreateTable(model); err != nil && !isTableExistsError(err) {
+			t.Fatalf("Failed to create table: %v", err)
+		}
+		return false
+	}
+
+	creation, err := reporter.CreateTableWithOwnership(model)
+	if err != nil {
+		t.Fatalf("Failed to create table: %v", err)
+	}
+	if creation.TableName != "" && creation.TableName != tableName {
+		t.Fatalf("Create reported table %q, but model %T resolves to %q", creation.TableName, model, tableName)
+	}
+	if !creation.Created {
+		t.Logf("Table %s already existed: adopting it for this test and never deleting it", tableName)
+	}
+	return creation.Created
 }
 
 // CreateTableIfNotExists makes the model's table ready for this test.
@@ -500,17 +534,35 @@ func (tc *TestContext) DeleteTable(t *testing.T, tableName string) {
 // the bounded cleanup that follows never touches a table that is already gone. It
 // refuses to delete a table this context does not own: a foreign table is not
 // this context's to drop, however convenient it would be for the next test.
+//
+// Ownership is the framework's create identity as recorded by CreateTable, so a
+// table this context merely found already there - a leftover from an interrupted
+// run, a table another package holds, or one a concurrent creator won - never
+// reaches this call as owned. That is the whole guard: the refusal is a fact
+// about the create, not a policy this function applies after the fact.
 func (tc *TestContext) DropOwnedTable(t *testing.T, model any) {
 	t.Helper()
 
+	if err := tc.TryDropOwnedTable(model); err != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+// TryDropOwnedTable is the assertable form of DropOwnedTable: it deletes a table
+// this context created and returns nil, or returns the refusal as an error when
+// the table is not owned. Controls assert the refusal on the error; test bodies
+// use DropOwnedTable, which turns the same refusal into a failure.
+func (tc *TestContext) TryDropOwnedTable(model any) error {
 	tableName := getTableName(model)
 	if !tc.ownedTables[tableName] {
-		t.Fatalf("refusing to drop table %s: this context does not own it", tableName)
+		return fmt.Errorf("refusing to drop table %s: this context does not own it", tableName)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	require.NoError(t, tc.deleteTableAndWait(ctx, tableName))
+	if err := tc.deleteTableAndWait(ctx, tableName); err != nil {
+		return err
+	}
 
 	tracked := make([]string, 0, len(tc.TablesCreated))
 	for _, name := range tc.TablesCreated {
@@ -520,6 +572,7 @@ func (tc *TestContext) DropOwnedTable(t *testing.T, model any) {
 	}
 	tc.TablesCreated = tracked
 	delete(tc.ownedTables, tableName)
+	return nil
 }
 
 // OwnedTables reports the tables this context created itself, in creation order.

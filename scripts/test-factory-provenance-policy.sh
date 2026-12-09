@@ -1,0 +1,587 @@
+#!/usr/bin/env bash
+# Purpose: prove the Factory provenance check holds, fails, and stays out of the
+# way, without rewriting any history.
+#
+# THE-3825: PR #922's seven commits landed without the repository's
+# `Refs Factory docs/058 <assignment>.` trailer. The trailer requirement is bound
+# to a pull request that declares an assignment in its front matter, so the
+# control has to prove three separate things:
+#
+#   * a declared assignment whose commits carry the trailer passes - including the
+#     release-process commits (release-please's release commit, and merges) that
+#     must not need one;
+#   * a declared assignment whose commits do not carry it fails, naming the
+#     commits, and fails closed on a broken declaration and on an empty range;
+#   * a pull request that declares no assignment asks nothing of its commits, so
+#     ordinary maintenance and accepted history are never re-judged.
+#
+# Fixtures are throwaway git repositories made here; nothing is pushed, tagged or
+# rewritten. The last control runs the check against this repository's own accepted
+# history for the assignment THE-3825 was filed about, which is why the check is
+# non-destructive: it reports the missing trailer instead of rewriting the commit.
+#
+# Usage: bash scripts/test-factory-provenance-policy.sh
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${repo_root}"
+
+workdir="$(mktemp -d)"
+cleanup() { rm -rf -- "${workdir}"; }
+trap cleanup EXIT
+
+checker="${repo_root}/scripts/verify-factory-provenance.sh"
+fixture="${workdir}/fixture"
+body="${workdir}/body.md"
+log="${workdir}/out.log"
+
+fail() {
+  echo "factory-provenance-policy: FAIL: $*" >&2
+  exit 1
+}
+
+git_fixture() {
+  git -C "${fixture}" -c user.name="Fixture" -c user.email="fixture@example.test" "$@"
+}
+
+# commit_fixture <message-file>: commit the current tree with an explicit message.
+commit_fixture() {
+  local message_file="$1"
+  echo "${RANDOM}${RANDOM}" >>"${fixture}/file.txt"
+  git -C "${fixture}" add -A
+  git -C "${fixture}" -c user.name="Fixture" -c user.email="fixture@example.test" \
+    commit -q -F "${message_file}"
+}
+
+# commit_fixture_as <name> <email> <message-file>: the same, with an explicit
+# author and committer. The provenance check must never read an exemption out of a
+# name, so these spellings are a spoof fixture rather than a convenience.
+commit_fixture_as() {
+  local name="$1"
+  local email="$2"
+  local message_file="$3"
+  echo "${RANDOM}${RANDOM}" >>"${fixture}/file.txt"
+  git -C "${fixture}" add -A
+  git -C "${fixture}" -c user.name="${name}" -c user.email="${email}" \
+    commit -q -F "${message_file}"
+}
+
+write_body() {
+  cat >"${body}"
+}
+
+# run <base> <head>: run the check and return its status, capturing output.
+run_check() {
+  local base="$1"
+  local head="$2"
+  set +e
+  bash "${checker}" --repo "${fixture}" --pr-body "${body}" --base "${base}" --head "${head}" >"${log}" 2>&1
+  local status=$?
+  set -e
+  return "${status}"
+}
+
+expect_pass() {
+  local label="$1"
+  local base="$2"
+  local head="$3"
+  if ! run_check "${base}" "${head}"; then
+    cat "${log}" >&2 || true
+    fail "${label}: expected a pass, got a failure"
+  fi
+  grep -q "factory-provenance: PASS" "${log}" || {
+    cat "${log}" >&2 || true
+    fail "${label}: the pass did not name the manufactured assignment"
+  }
+  echo "factory-provenance-policy: PASS ${label}"
+}
+
+expect_skip() {
+  local label="$1"
+  local base="$2"
+  local head="$3"
+  if ! run_check "${base}" "${head}"; then
+    cat "${log}" >&2 || true
+    fail "${label}: expected the check not to apply, got a failure"
+  fi
+  grep -q "factory-provenance: SKIP" "${log}" || {
+    cat "${log}" >&2 || true
+    fail "${label}: the check neither passed nor skipped"
+  }
+  echo "factory-provenance-policy: PASS ${label}"
+}
+
+expect_fail() {
+  local label="$1"
+  local base="$2"
+  local head="$3"
+  local expected="$4"
+  if run_check "${base}" "${head}"; then
+    cat "${log}" >&2 || true
+    fail "${label}: the check passed"
+  fi
+  grep -q "${expected}" "${log}" || {
+    cat "${log}" >&2 || true
+    fail "${label}: the failure did not name '${expected}'"
+  }
+  echo "factory-provenance-policy: PASS rejects ${label}"
+}
+
+# --- fixtures -------------------------------------------------------------
+# A base commit, then a linear branch that carries the trailer, a release-please
+# release commit with no trailer, and a merge commit with no trailer.
+git -C "${workdir}" init -q "${fixture}"
+git -C "${fixture}" -c init.defaultBranch=main checkout -q -b main 2>/dev/null || true
+echo "base" >"${fixture}/file.txt"
+git -C "${fixture}" add -A
+git -C "${fixture}" -c user.name="Fixture" -c user.email="fixture@example.test" commit -q -m "chore: base"
+base_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+cat >"${workdir}/msg-carried.md" <<'MSG'
+fix(harness): carry the assignment
+
+Generated by Mistral Vibe.
+Co-Authored-By: Mistral Vibe <vibe@mistral.ai>
+
+Refs Factory docs/058 asgn_fixture_harness.
+MSG
+commit_fixture "${workdir}/msg-carried.md"
+carried_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+cat >"${workdir}/msg-carried-too.md" <<'MSG'
+feat(lane): carry the assignment too
+
+Refs Factory docs/058 asgn_fixture_harness.
+MSG
+commit_fixture "${workdir}/msg-carried-too.md"
+carried_too_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+cat >"${workdir}/msg-release.md" <<'MSG'
+chore(main): release 1.9.3
+MSG
+commit_fixture "${workdir}/msg-release.md"
+
+# A merge commit: a branch merged with --no-ff, no trailer anywhere.
+git -C "${fixture}" checkout -q -b side "${base_sha}"
+echo "side" >"${fixture}/side.txt"
+git -C "${fixture}" add -A
+cat >"${workdir}/msg-side.md" <<'MSG'
+fix(harness): work on the side branch
+
+Refs Factory docs/058 asgn_fixture_harness.
+MSG
+git -C "${fixture}" -c user.name="Fixture" -c user.email="fixture@example.test" \
+  commit -q -F "${workdir}/msg-side.md"
+git -C "${fixture}" checkout -q main
+git -C "${fixture}" -c user.name="Fixture" -c user.email="fixture@example.test" \
+  merge -q --no-ff side -m "Merge branch 'side' into main"
+
+# A branch that adds a commit without the trailer, and one that names another
+# assignment.
+git -C "${fixture}" checkout -q -b missing "${base_sha}"
+cat >"${workdir}/msg-missing.md" <<'MSG'
+fix(harness): forget the trailer
+
+Generated by Mistral Vibe.
+Co-Authored-By: Mistral Vibe <vibe@mistral.ai>
+MSG
+commit_fixture "${workdir}/msg-missing.md"
+missing_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+git -C "${fixture}" checkout -q -b wrong "${base_sha}"
+cat >"${workdir}/msg-wrong.md" <<'MSG'
+fix(harness): name somebody else's assignment
+
+Refs Factory docs/058 asgn_somebody_else.
+MSG
+commit_fixture "${workdir}/msg-wrong.md"
+wrong_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+# Release-exemption spoofs (ADV-TT923-R4-2). Each one used to be exempt and has no
+# trailer: a hand-authored `chore(release):` subject, a commit that only claims the
+# release automation as its author, and a release-shaped subject whose generated
+# changelog names a different version.
+git -C "${fixture}" checkout -q -b spoof-release "${base_sha}"
+cat >"${workdir}/msg-spoof-release.md" <<'MSG'
+chore(release): tidy the release notes
+
+Generated by Mistral Vibe.
+Co-Authored-By: Mistral Vibe <vibe@mistral.ai>
+MSG
+commit_fixture "${workdir}/msg-spoof-release.md"
+spoof_release_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+git -C "${fixture}" checkout -q -b spoof-author "${base_sha}"
+cat >"${workdir}/msg-spoof-author.md" <<'MSG'
+chore: tidy the release notes
+
+Generated by Mistral Vibe.
+Co-Authored-By: Mistral Vibe <vibe@mistral.ai>
+MSG
+commit_fixture_as "release-please[bot]" "release-please@example.test" \
+  "${workdir}/msg-spoof-author.md"
+spoof_author_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+git -C "${fixture}" checkout -q -b mismatched-release "${base_sha}"
+cat >"${workdir}/msg-mismatched-release.md" <<'MSG'
+chore(main): release 9.9.9
+
+## [1.2.3](https://example.test/compare/v1.2.2...v1.2.3) (2026-12-08)
+
+### Bug Fixes
+
+* something that was not this release
+MSG
+commit_fixture "${workdir}/msg-mismatched-release.md"
+mismatched_release_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+# The genuine generated release commits the exemption exists for: the production
+# shapes this repository's release lane has actually produced, authored by the
+# automation. `chore(main): release 1.9.3` (no body) is already on main above; this
+# is the RC shape, whose body repeats the subject.
+git -C "${fixture}" checkout -q -b genuine-rc "${base_sha}"
+cat >"${workdir}/msg-genuine-rc.md" <<'MSG'
+chore(premain): release 1.9.3-rc.1
+
+chore(premain): release 1.9.3-rc.1
+MSG
+commit_fixture_as "github-actions[bot]" "41898282+github-actions[bot]@users.noreply.github.com" \
+  "${workdir}/msg-genuine-rc.md"
+genuine_rc_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+# A generated changelog body is the other production shape release-please emits.
+git -C "${fixture}" checkout -q -b genuine-changelog "${base_sha}"
+cat >"${workdir}/msg-genuine-changelog.md" <<'MSG'
+chore(main): release 1.9.3
+
+## [1.9.3](https://example.test/compare/v1.9.2...v1.9.3) (2026-12-08)
+
+### Bug Fixes
+
+* a released fix
+MSG
+commit_fixture_as "github-actions[bot]" "41898282+github-actions[bot]@users.noreply.github.com" \
+  "${workdir}/msg-genuine-changelog.md"
+genuine_changelog_sha="$(git -C "${fixture}" rev-parse HEAD)"
+
+git -C "${fixture}" checkout -q main
+
+# --- controls -------------------------------------------------------------
+
+# A declared assignment whose commits carry the trailer, with the release commit
+# and the merge in range: they are exempt, so the pass is a pass.
+write_body <<'BODY'
+---
+assignment_id: asgn_fixture_harness
+linear_issue: THE-3825
+training_eligible: true
+---
+
+Fixture body.
+BODY
+expect_pass "a declared assignment whose authored commits carry the trailer" \
+  "${base_sha}" "main"
+grep -q "2 release-process commit(s) exempt" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the pass did not account for the exempt release-process commits"
+}
+
+# A commit without the trailer fails, and the failure names it.
+if run_check "${base_sha}" "${missing_sha}"; then
+  cat "${log}" >&2 || true
+  fail "a declared assignment whose commit has no trailer: the check passed"
+fi
+grep -q "${missing_sha}" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the failure did not name the trailer-less commit"
+}
+echo "factory-provenance-policy: PASS rejects a commit with no trailer"
+
+# A commit that carries another assignment's trailer fails, and says so.
+if run_check "${base_sha}" "${wrong_sha}"; then
+  cat "${log}" >&2 || true
+  fail "a commit carrying another assignment's trailer: the check passed"
+fi
+grep -q "another assignment's trailer" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the failure did not distinguish another assignment's trailer"
+}
+echo "factory-provenance-policy: PASS rejects another assignment's trailer"
+
+# --- release-exemption spoofs (ADV-TT923-R4-2) -----------------------------
+# The exemption exists for the commit release-please generates. Each spoof below
+# was exempt before this control existed and carries no trailer, so each one has to
+# fail now; the genuine production shapes have to keep passing.
+
+expect_fail "a hand-authored chore(release) subject" \
+  "${base_sha}" "${spoof_release_sha}" "has no 'Refs Factory"
+
+expect_fail "a commit that only names the release automation as its author" \
+  "${base_sha}" "${spoof_author_sha}" "has no 'Refs Factory"
+grep -q "names the release automation as its author but does not carry the generated release message" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the spoofed author was not reported as a report-only match"
+}
+echo "factory-provenance-policy: PASS reports a release-automation author without exempting it"
+
+expect_fail "a release-shaped subject over another version's changelog" \
+  "${base_sha}" "${mismatched_release_sha}" "has no 'Refs Factory"
+
+# The genuine generated shapes stay exempt, and the pass accounts for them.
+expect_pass "the generated release-commit RC shape release-please produces" \
+  "${base_sha}" "${genuine_rc_sha}"
+grep -q "1 release-process commit(s) exempt" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the generated RC release commit was not exempt"
+}
+
+expect_pass "the generated changelog release commit release-please produces" \
+  "${base_sha}" "${genuine_changelog_sha}"
+grep -q "1 release-process commit(s) exempt" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the generated changelog release commit was not exempt"
+}
+
+# No front matter: ordinary maintenance asks nothing of its commits.
+write_body <<'BODY'
+## Summary
+
+Ordinary maintenance, with no Factory assignment.
+BODY
+expect_skip "ordinary maintenance with no front matter" "${base_sha}" "${missing_sha}"
+
+# Front matter that names no assignment also asks nothing.
+write_body <<'BODY'
+---
+linear_issue: THE-3825
+---
+
+Body.
+BODY
+expect_skip "front matter without assignment_id" "${base_sha}" "${missing_sha}"
+
+# A declared-but-empty assignment is a broken opt-in, not an exemption.
+write_body <<'BODY'
+---
+assignment_id:
+---
+
+Body.
+BODY
+expect_fail "an assignment_id with no value" "${base_sha}" "${carried_sha}" \
+  "declares assignment_id with no value"
+
+# A malformed assignment id fails closed.
+write_body <<'BODY'
+---
+assignment_id: asgn fixture harness
+---
+
+Body.
+BODY
+expect_fail "a malformed assignment_id" "${base_sha}" "${carried_sha}" \
+  "is not an assignment id"
+
+# An opted-in pull request with no commits cannot show the requirement was met.
+write_body <<'BODY'
+---
+assignment_id: asgn_fixture_harness
+---
+
+Body.
+BODY
+expect_fail "an opted-in range with no commits" "${base_sha}" "${base_sha}" \
+  "declares no commits"
+
+# A head that is not in the repository fails closed rather than passing blind.
+expect_fail "a head that is not present" "${base_sha}" "0000000000000000000000000000000000000000" \
+  "is not present"
+
+# --- the --event path the required workflow actually uses (ADV-TT923-R4-1) ---
+# The required Quality Gates job runs `verify-factory-provenance.sh --event
+# "${GITHUB_EVENT_PATH}"`, and the manual rubric dispatch is that same job with no
+# pull request in the payload. The check printed its intended skip and then exited
+# 1, because `if ! python3 ...; then status=$?` read the negated status and lost the
+# reader's exit 3. These controls run that entry point, not a shortcut around it.
+event_file="${workdir}/event.json"
+
+# run_event [extra args]: run the check through --event and return its status.
+run_event() {
+  set +e
+  bash "${checker}" --event "${event_file}" --repo "${fixture}" "$@" >"${log}" 2>&1
+  local status=$?
+  set -e
+  return "${status}"
+}
+
+# write_event <body-file> <base> <head>: a payload shaped like the pull_request
+# event GitHub delivers, carrying the body the check reads its front matter from.
+write_event() {
+  python3 - "${event_file}" "$1" "$2" "$3" <<'PY'
+import json
+import sys
+
+event_path, body_path, base, head = sys.argv[1:5]
+with open(body_path, encoding="utf-8") as handle:
+    body = handle.read()
+event = {
+    "action": "synchronize",
+    "number": 923,
+    "pull_request": {
+        "number": 923,
+        "body": body,
+        "base": {"ref": "staging", "sha": base},
+        "head": {"ref": "fixture-head", "sha": head},
+    },
+    "repository": {"full_name": "theory-cloud/TableTheory", "private": False},
+}
+with open(event_path, "w", encoding="utf-8") as handle:
+    json.dump(event, handle)
+PY
+}
+
+# A workflow_dispatch run: no pull request, so a skip and a clean exit - and above
+# all no failure line after the skip.
+printf '%s' '{"workflow_dispatch":{}}' >"${event_file}"
+if ! run_event; then
+  cat "${log}" >&2 || true
+  fail "a workflow_dispatch event (no pull request) exited non-zero instead of skipping"
+fi
+grep -q "factory-provenance: SKIP" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "a workflow_dispatch event did not report the skip"
+}
+if grep -q "factory-provenance: FAIL" "${log}"; then
+  cat "${log}" >&2 || true
+  fail "a workflow_dispatch event reported a failure after its skip"
+fi
+echo "factory-provenance-policy: PASS skips a workflow_dispatch event without failing"
+
+# A production-shaped pull_request event whose commits carry the trailer passes.
+write_body <<'BODY'
+---
+assignment_id: asgn_fixture_harness
+linear_issue: THE-3825
+training_eligible: true
+---
+
+Fixture body delivered through the event payload.
+BODY
+write_event "${body}" "${base_sha}" "${carried_sha}"
+if ! run_event; then
+  cat "${log}" >&2 || true
+  fail "a valid pull_request event was rejected"
+fi
+grep -q "factory-provenance: PASS" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "a valid pull_request event did not pass"
+}
+echo "factory-provenance-policy: PASS accepts a valid pull_request event"
+
+# The same path still fails a commit that carries the wrong assignment's trailer.
+write_body <<'BODY'
+---
+assignment_id: asgn_somebody_else
+---
+
+Fixture body declaring an assignment the fixture commit does not name.
+BODY
+write_event "${body}" "${base_sha}" "${carried_sha}"
+if run_event; then
+  cat "${log}" >&2 || true
+  fail "a pull_request event declaring another assignment passed"
+fi
+grep -q "another assignment's trailer" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the event-path failure did not name the wrong assignment's trailer"
+}
+echo "factory-provenance-policy: PASS rejects a wrong assignment through the event path"
+
+# A pull request with a body but no front matter is ordinary maintenance: skip.
+write_body <<'BODY'
+## Summary
+
+Ordinary maintenance delivered through the event payload.
+BODY
+write_event "${body}" "${base_sha}" "${missing_sha}"
+if ! run_event; then
+  cat "${log}" >&2 || true
+  fail "an event payload carrying an ordinary-maintenance body did not skip"
+fi
+grep -q "factory-provenance: SKIP" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "an ordinary-maintenance event payload did not report the skip"
+}
+
+# An unreadable payload is a failure, never a skip.
+printf '%s' '{"pull_request": ' >"${event_file}"
+if run_event; then
+  cat "${log}" >&2 || true
+  fail "an unreadable event payload passed"
+fi
+grep -q "the event payload could not be read" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "an unreadable event payload did not report why it could not be read"
+}
+echo "factory-provenance-policy: PASS fails on an unreadable event payload"
+
+# A payload that is JSON but not an object fails the same way.
+printf '%s' '[]' >"${event_file}"
+if run_event; then
+  cat "${log}" >&2 || true
+  fail "a non-object event payload passed"
+fi
+
+# A missing payload fails closed.
+if bash "${checker}" --event "${workdir}/absent-event.json" --repo "${fixture}" >"${log}" 2>&1; then
+  cat "${log}" >&2 || true
+  fail "a missing event payload passed"
+fi
+grep -q "is missing" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "a missing event payload did not report that it is missing"
+}
+
+# --- the real history this was filed about --------------------------------
+# #922's seven commits are accepted history. The check must name them, and it must
+# do so without touching them: this is the control that separates a forward
+# requirement from a history rewrite.
+accepted_head="82794c492860fd14f8844d86481ceaffe9aa0fae"
+if git rev-parse --verify --quiet "${accepted_head}^{commit}" >/dev/null; then
+  write_body <<'BODY'
+---
+assignment_id: asgn_20261208_tt_dependencies_and_isr_controls_r3
+---
+
+Fixture body naming the assignment #922 was produced for.
+BODY
+  set +e
+  bash "${checker}" --repo "${repo_root}" --pr-body "${body}" \
+    --base "${accepted_head}^1" --head "${accepted_head}^2" >"${log}" 2>&1
+  status=$?
+  set -e
+  if [[ ${status} -eq 0 ]]; then
+    cat "${log}" >&2 || true
+    fail "the accepted #922 history was reported as trailer-complete"
+  fi
+  for sha in cf7403a2 12b5c189 7b97d2d9 1f848da3 e6737038 ed1fa5b1 f7eda3cc; do
+    grep -q "${sha}" "${log}" || {
+      cat "${log}" >&2 || true
+      fail "the check did not name the trailer-less accepted commit ${sha}"
+    }
+  done
+  echo "factory-provenance-policy: PASS names #922's seven trailer-less commits"
+else
+  echo "factory-provenance-policy: SKIP the accepted-history control (${accepted_head} is not reachable here)"
+fi
+
+# --- the check has to be wired in ----------------------------------------
+# A checker nothing runs is not a control.
+if ! grep -q "verify-factory-provenance.sh" .github/workflows/quality-gates.yml; then
+  fail "the required Quality Gates workflow never runs scripts/verify-factory-provenance.sh"
+fi
+if ! grep -q "test-factory-provenance-policy.sh" scripts/verify-rubric.sh; then
+  fail "make rubric never runs this policy test against the checker"
+fi
+
+echo "factory-provenance-policy: PASS"

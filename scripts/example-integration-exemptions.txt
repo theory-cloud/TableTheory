@@ -1,0 +1,9 @@
+# Example modules with DynamoDB-backed tests that the integration target does not
+# run, with the reason each one is excused.
+#
+# Format: one entry per line, `<module directory>|<reason>`. Comments and blank
+# lines are ignored. The reason is mandatory: an exemption without one fails
+# scripts/example_integration_lanes.py, and so does an exemption that names a
+# module which no longer exists.
+#
+# No example module is exempt today.

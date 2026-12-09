@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 
-.PHONY: all build test test-unit unit-cover clean lint fmt fmt-check docker-up docker-down docker-clean integration contract-tests example-local examples-local examples-lint examples-lint-selftest examples-local-selftest examples-local-down generate-contract-models verify-generated-models generate-api-reference verify-api-reference sync-runtime-docs-site verify-runtime-docs-site verify-generative-artifacts benchmark stress test-all verify-coverage verify-go-modules verify-ci-toolchain verify-planning-docs sec rubric rubric-fast stage-theorycloud-tabletheory-subtree verify-theorycloud-tabletheory-subtree sync-theorycloud-tabletheory-subtree trigger-theorycloud-publish
+.PHONY: all build test test-unit unit-cover clean lint fmt fmt-check docker-up docker-down docker-clean integration example-integration contract-tests example-local examples-local examples-lint examples-lint-selftest examples-local-selftest examples-local-down generate-contract-models verify-generated-models generate-api-reference verify-api-reference sync-runtime-docs-site verify-runtime-docs-site verify-generative-artifacts benchmark stress test-all verify-coverage verify-go-modules verify-ci-toolchain verify-planning-docs sec rubric rubric-fast stage-theorycloud-tabletheory-subtree verify-theorycloud-tabletheory-subtree sync-theorycloud-tabletheory-subtree trigger-theorycloud-publish
 
 # Variables
 GOMOD := github.com/theory-cloud/tabletheory/v7
@@ -85,6 +85,16 @@ verify-coverage:
 integration: docker-up
 	@echo "Running integration tests..."
 	@go test -v $(INTEGRATION_PACKAGES)
+	@echo "Running the example integration lane..."
+	@DYNAMODB_ENDPOINT='$(DYNAMODB_ENDPOINT)' bash ./scripts/verify-example-integration.sh
+
+# Run the example modules whose suites need a live DynamoDB. They are separate Go
+# modules, so `go list ./tests/integration/...` cannot reach them: this lane is
+# how `make integration` covers them. scripts/example_integration_lanes.py fails
+# closed when an example module with DynamoDB-backed tests is in no lane, and
+# `make rubric` runs it.
+example-integration:
+	@DYNAMODB_ENDPOINT='$(DYNAMODB_ENDPOINT)' bash ./scripts/verify-example-integration.sh
 
 # Run the shared Go/TypeScript/Python contract suite (requires DynamoDB Local)
 contract-tests: docker-up
