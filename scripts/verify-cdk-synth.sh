@@ -24,7 +24,17 @@ command -v uv >/dev/null 2>&1 || {
   exit 1
 }
 
-if ! uv lock --directory "${python_app_dir}" --check >"/dev/null" 2>&1; then
+# The question this check answers is whether uv.lock matches pyproject.toml.
+# `uv lock --check` re-resolves against whatever index the environment names, so
+# an install-time index override - a package mirror in a hermetic run, or a
+# corporate proxy - makes a fresh lock look stale even when it would resolve
+# identically. The lock records the registry it was resolved from, so the check
+# is asked against that registry rather than against the run's install index; the
+# call is the same everywhere, so a host and a contained run agree, and a stale
+# lock still fails closed (with no route to the registry, uv cannot fall back to
+# resolving something else).
+if ! env -u UV_INDEX_URL -u UV_DEFAULT_INDEX -u UV_EXTRA_INDEX_URL \
+  uv lock --directory "${python_app_dir}" --check >"/dev/null" 2>&1; then
   echo "cdk-synth: FAIL (Python Lambda uv.lock is stale)"
   exit 1
 fi
