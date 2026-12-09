@@ -1123,7 +1123,11 @@ def prepare(harness: Harness, install: bool = True) -> None:
         # the phase that may resolve names, and are handed to the execution phase
         # as a synced project and a wheelhouse.
         print("  ... syncing the Python project (uv sync)")
-        harness.run(["uv", "--directory", "py", "sync"], timeout=1800)
+        # `--all-extras` is what the `py` gate's own sync asks for, and the dev
+        # extra is what carries `ruff` and `pytest`. Syncing the library alone
+        # would leave a workspace whose environment the lint and format gates
+        # then refuse to re-sync, because a `.venv` already exists.
+        harness.run(["uv", "--directory", "py", "sync", "--all-extras"], timeout=1800)
         wheelhouse = pip_wheelhouse()
         if wheelhouse is not None:
             for project, dependencies in python_handler_projects():

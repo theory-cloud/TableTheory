@@ -69,7 +69,9 @@ verify_python_formatting() {
     if [[ ! -d "py/.venv" ]]; then
       bash scripts/verify-python-deps.sh
     fi
-    uv --directory py run ruff format --check .
+    # `ruff` is a dev extra; the formatter asks for it explicitly for the same
+    # reason the lint gate does.
+    uv --directory py run --all-extras ruff format --check .
   fi
 }
 
