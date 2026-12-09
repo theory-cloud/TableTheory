@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-integration-tests.sh"
       ],
-      "durationSeconds": 95.93,
+      "durationSeconds": 80.439,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-08T23:37:47Z",
+      "finishedAt": "2026-12-09T00:47:47Z",
       "id": "integration",
-      "inputsDigest": "sha256:6da24c56246e73c9ab07b8559df064babaf0b461a7a0381cca348bbeab784454",
-      "logDigest": "sha256:8809ac88fbd5d647a5eaf0b5ebc63ea9f49d0b449e65d3e7647cc60b9cf8e6bb",
-      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261208T233611Z-2425.log",
+      "inputsDigest": "sha256:553145f3045f9343bd7b1bb45c1a46ecadd2e6a58dc0974e979c71762fa0cb3b",
+      "logDigest": "sha256:fb208cdb9ed9c0cd3fe951488d79e5022ba7bfa583e6325a532ddb4be36d4524",
+      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261209T004627Z-13436.log",
       "reused": false,
-      "startedAt": "2026-12-08T23:36:11Z"
+      "startedAt": "2026-12-09T00:46:27Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-08T23:37:47Z",
+  "recordedAt": "2026-12-09T00:47:47Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:29b2b0a9b72d31060f669169c4173ff4ae3aa7d03c787b6ea427f97e2bea99fb",
-    "fileCount": 996,
+    "digest": "sha256:cdbc260f4c4e7eda2f1543b16181a57943bae7c688bfaf9d1e995daf9e9b5774",
+    "fileCount": 1111,
     "paths": [
       "*.go",
       "go.mod",
@@ -59,9 +59,16 @@
       "ts/",
       "py/",
       "contract-tests/",
+      "examples/",
       "docker-compose.yml",
       "Makefile",
       "scripts/verify-integration-tests.sh",
+      "scripts/verify-example-integration.sh",
+      "scripts/example-integration-lanes.txt",
+      "scripts/example-integration-exemptions.txt",
+      "scripts/example_integration_lanes.py",
+      "scripts/test-example-integration-lane-policy.sh",
+      "scripts/fixtures/example-integration-lanes/",
       "scripts/verify-typescript-integration.sh",
       "scripts/verify-python-integration.sh",
       "scripts/verify-contract-tests.sh",
@@ -73,8 +80,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:5217a1820863d332b1e8ea3142f7000a6f45d29ebd22546b1f08eead148c35ad",
-    "fileCount": 1476
+    "digest": "sha256:e932b576d09b2f39af514c06a47c57ab8d2326e98afd7a863f75fbf829a0ad95",
+    "fileCount": 1477
   },
   "verdict": "PASS"
 }
