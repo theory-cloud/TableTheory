@@ -123,6 +123,7 @@ jobs:
           }
           JSON
             printf 'eligibility=review-only\n' >>"${GITHUB_OUTPUT}"
+            printf 'bootstrap=true\n' >>"${GITHUB_OUTPUT}"
             exit 0
           fi
 
@@ -142,7 +143,12 @@ jobs:
           esac
 
       - name: Apply the consumer, which fails closed on anything but eligibility
-        if: steps.produce.outputs.eligibility != ''
+        # The consumer is the protected verifier, so it exists exactly when the
+        # producer had one. In the bootstrap state there is no protected verifier to
+        # apply and nothing to consume: the document already says review-only, and
+        # running the candidate copy of the consumer would be the candidate judging
+        # itself.
+        if: steps.produce.outputs.eligibility != '' && steps.produce.outputs.bootstrap != 'true'''
         env:
           ELIGIBILITY: ${{ steps.produce.outputs.eligibility }}
         run: |
