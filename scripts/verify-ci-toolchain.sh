@@ -44,14 +44,14 @@ trigger_branches() {
       in_sub = 0
       in_branches = 0
     }
-    in_on && /^[[:space:]]{2}[^[:space:]]/ {
-      in_sub = ($0 ~ "^[[:space:]]{2}" key ":[[:space:]]*($|#)")
+    in_on && /^[[:space:]][[:space:]][^[:space:]]/ {
+      in_sub = ($0 ~ "^[[:space:]][[:space:]]" key ":[[:space:]]*($|#)")
       in_branches = 0
       next
     }
-    in_on && in_sub && /^[[:space:]]{4}branches:[[:space:]]*/ {
+    in_on && in_sub && /^[[:space:]][[:space:]][[:space:]][[:space:]]branches:[[:space:]]*/ {
       rest = $0
-      sub(/^[[:space:]]{4}branches:[[:space:]]*/, "", rest)
+      sub(/^[[:space:]][[:space:]][[:space:]][[:space:]]branches:[[:space:]]*/, "", rest)
       if (rest ~ /^($|#)/) {
         in_branches = 1
       } else {
@@ -60,9 +60,9 @@ trigger_branches() {
       }
       next
     }
-    in_on && in_sub && in_branches && /^[[:space:]]{6}-/ {
+    in_on && in_sub && in_branches && /^[[:space:]][[:space:]][[:space:]][[:space:]][[:space:]][[:space:]]-/ {
       rest = $0
-      sub(/^[[:space:]]{6}-[[:space:]]*/, "", rest)
+      sub(/^[[:space:]][[:space:]][[:space:]][[:space:]][[:space:]][[:space:]]-[[:space:]]*/, "", rest)
       print rest
       next
     }
@@ -78,7 +78,7 @@ trigger_declared() {
   local key="$1" wf="$2"
   awk -v key="${key}" '
     /^[^[:space:]]/ { in_on = ($0 ~ /^on:[[:space:]]*($|#)/) }
-    in_on && $0 ~ "^[[:space:]]{2}" key ":[[:space:]]*($|#|\\{|\\[)" { found = 1 }
+    in_on && $0 ~ "^[[:space:]][[:space:]]" key ":[[:space:]]*($|#|\\{|\\[)" { found = 1 }
     END { exit found ? 0 : 1 }
   ' "${wf}"
 }
