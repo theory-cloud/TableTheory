@@ -12,6 +12,12 @@ permissions:
 
 jobs:
   release-please:
+    # THE-3780 row 05. Every step below is individually guarded, but the job is
+    # not: a workflow_dispatch from any ref creates a run that already holds this
+    # workflow's write permissions. release-pr.yml and prerelease.yml guard the
+    # job; this one did not, so the guard is stated here once instead of relying
+    # on each step remembering it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created || 'false' }}
