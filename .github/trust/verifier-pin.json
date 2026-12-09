@@ -12,18 +12,19 @@
     ".github/trust/isolation.json",
     ".github/trust/verifier-pin.json",
     ".github/workflows/protected-evidence-attestation.yml",
+    ".github/workflows/quality-gates.yml",
+    ".github/workflows/release-hygiene.yml",
     "gov-infra/contracts/gov-evidence/execution-attestation/v0.1/schema.json",
     "scripts/attestation/attest.py",
     "scripts/attestation/attest.sh",
-    "scripts/attestation/isolated_run.py",
+    "scripts/attestation/attestation_gate.py",
+    "scripts/attestation/check-release-hygiene-wiring.py",
+    "scripts/attestation/check-release-wiring.py",
     "scripts/attestation/isolated-run.sh",
+    "scripts/attestation/isolated_run.py",
+    "scripts/attestation/release-evidence.sh",
     "scripts/test-evidence-attestation-policy.sh",
     "scripts/test-evidence-isolation-policy.sh",
-    "scripts/validate-execution-attestation-v0_1-fixtures.py",
-    ".github/workflows/quality-gates.yml",
-    ".github/workflows/release-hygiene.yml",
-    "scripts/attestation/attestation_gate.py",
-    "scripts/attestation/release-evidence.sh",
-    "scripts/attestation/check-release-wiring.py"
+    "scripts/validate-execution-attestation-v0_1-fixtures.py"
   ]
 }
