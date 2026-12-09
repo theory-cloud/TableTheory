@@ -576,44 +576,37 @@ PY
   expect_fixture_failure "a job that renames its context fails" \
     "sets a name:" "${fixture}"
 
-  # THE-3780 row 11. The old guard decided by searching the workflow text, so a
-  # workflow that mentions every gate but executes none of them passed. These
-  # cases are the bypasses, and each one is paired with the previous guard when
-  # this checkout can still reach it, so "old accepts / new refuses" is observed
-  # rather than asserted.
-  old_guard=""
-  previous_guard() {
-    [[ -n "${old_guard}" ]] && printf '%s\n' "${old_guard}"
+  # THE-3780 row 11. The previous guard decided by searching the workflow text,
+  # so a workflow that mentions every gate but executes none of them passed.
+  #
+  # The bypasses are pinned below. Each is paired with a stable reproduction of
+  # that lexical rule - "does the file contain these strings?" - so "the lexical
+  # rule accepts it and this guard refuses it" is observed rather than asserted.
+  # A reproduction is used instead of an older commit because a later commit
+  # would silently turn the control into a comparison with itself.
+  lexical_rule() {
+    local workflow="$1"
+    local needle
+    for needle in \
+      "scripts/resolve-release-pr-head.sh" \
+      "steps.context.outputs.head_sha" \
+      "git rev-parse HEAD" \
+      "release_pr_number" \
+      "pull_request_review" \
+      "workflow_dispatch"; do
+      grep -Fq -- "${needle}" "${workflow}" || return 1
+    done
+    return 0
   }
-  old_guard_source="$(mktemp "${self_test_scratch}/old-guard.XXXXXX")"
-  if git -C "${root}" show "HEAD~1:scripts/verify-release-pr-check-lane.sh" \
-    >"${old_guard_source}" 2>/dev/null && [[ -s "${old_guard_source}" ]]; then
-    old_guard="${old_guard_source}"
-  fi
 
-  # Whether the previous guard accepted the fixture. When history is unreachable
-  # (a shallow checkout) the control is reported as not exercised, never as a
-  # pass: an unobserved old behaviour is not evidence about the old behaviour.
-  expect_previous_guard_acceptance() {
+  expect_lexical_rule_acceptance() {
     local label="$1"
     local fixture="$2"
-    local previous
-    previous="$(previous_guard)"
-    if [[ -z "${previous}" ]]; then
-      echo "release-pr-check-lane self-test: NOT EXERCISED (${label}; the previous guard is unreachable in this checkout)"
-      return 0
-    fi
-    local dir
-    dir="${self_test_scratch}/previous-$(basename "${fixture}")"
-    rm -rf "${dir}"
-    cp -R "${fixture}" "${dir}"
-    cp "${previous}" "${dir}/scripts/verify-release-pr-check-lane.sh"
-    if bash "${dir}/scripts/verify-release-pr-check-lane.sh" --root "${dir}" >/dev/null 2>&1; then
-      echo "release-pr-check-lane self-test: PASS ${label}: the previous guard accepted it and this guard refuses it"
+    local workflow="${fixture}/.github/workflows/release-hygiene.yml"
+    if lexical_rule "${workflow}"; then
+      echo "release-pr-check-lane self-test: PASS ${label}: the lexical rule accepts it and this guard refuses it"
     else
-      # The fixture mutates only shapes the previous guard inspected, so a
-      # refusal here means the control no longer isolates the old behaviour.
-      echo "release-pr-check-lane self-test: FAIL (${label}; the previous guard already refused this fixture, so it does not isolate the lexical weakness)" >&2
+      echo "release-pr-check-lane self-test: FAIL (${label}; the lexical rule already refused this fixture, so it does not isolate the weakness)" >&2
       exit 1
     fi
   }
@@ -648,7 +641,7 @@ path.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
   expect_fixture_failure "a verifying job replaced by an echo of the gate names fails" \
     "does not bind a dispatched run to the pull request head" "${fixture}"
-  expect_previous_guard_acceptance "a verifying job replaced by an echo of the gate names" "${fixture}"
+  expect_lexical_rule_acceptance "a verifying job replaced by an echo of the gate names" "${fixture}"
 
   # 12b. Every gate invocation neutralized behind `true # ...`, leaving the file's
   #      text intact. This is the no-op release gate the row names.
@@ -673,7 +666,7 @@ path.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
   expect_fixture_failure "a verifying job whose gate invocations are all neutralized fails" \
     "does not bind a dispatched run to the pull request head" "${fixture}"
-  expect_previous_guard_acceptance "a verifying job whose gate invocations are all neutralized" "${fixture}"
+  expect_lexical_rule_acceptance "a verifying job whose gate invocations are all neutralized" "${fixture}"
 
   # 12c. The head-binding step present but disabled by continue-on-error, which
   #      leaves the words in place and the check unrun.
