@@ -223,6 +223,21 @@ set that installs packages and reads advisory data can execute with no egress:
   closed set of six declared origins (`scripts/evidence/mirror/upstreams.json`) and
   rewrites absolute artifact URLs onto itself, so a client that follows a wheel or
   tarball link stays on the host it can reach.
+* **absolute URLs a lock file pins** — `py/uv.lock` names its artifacts by full
+  URL (`https://files.pythonhosted.org/...`), and `uv sync --frozen` follows the
+  lock rather than the index, so rewriting the served pages is not enough: the
+  request arrives with the bare artifact path and names its origin only in its
+  `Host` header. The authority maps that host onto the declared origin it serves
+  (`serves` in the upstream declaration), keys the request by that canonical
+  spelling so both ways of addressing one artifact are one closure entry, and the
+  runner pins every served host at the authority's address in both phases. The
+  name therefore resolves to the process that holds the closure, never to a public
+  answer, and the isolation probe asserts exactly that. Because the scheme decides
+  the port, the authority also answers https on the port the declaration names
+  (`tlsPort`), with a certificate it mints into the run's own closure on first use
+  — no key material is committed, every run gets its own — and the client is told
+  to trust that one host by name (`UV_INSECURE_HOST`). A host the declaration does
+  not name is refused by name in both phases.
 * **advisory traffic** — `npm audit`, `pip-audit` and `govulncheck` read the same
   authority (`npm_config_registry`, `PIP_AUDIT_OSV_URL`, `GOVULNDB`), so their
   data is captured in the provisioning phase and replayed, byte-identically, from
