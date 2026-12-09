@@ -5,16 +5,16 @@
         "make",
         "examples-local"
       ],
-      "durationSeconds": 93.486,
+      "durationSeconds": 555.913,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T00:46:27Z",
+      "finishedAt": "2026-12-09T12:26:38Z",
       "id": "examples-harness",
-      "inputsDigest": "sha256:1c425de1d6eb55fcd27177af83c9fa76d92f823cdbc873af3a943c794df85b82",
-      "logDigest": "sha256:93a0c49e900594c39b1a1e2db5d3298d7cfed752b508f7bedc012a9610c43216",
-      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261209T004453Z-13436.log",
+      "inputsDigest": "sha256:8d9c49a4fbdffc89cdb1c7339a97118823ae9529d291d3d0a6370639cb446dcc",
+      "logDigest": "sha256:00840774f4c4c63c0b7b421a7cd6ecaedbaf6ef36317571ce290652951b4e6be",
+      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261209T121722Z-70975.log",
       "reused": false,
-      "startedAt": "2026-12-09T00:44:53Z"
+      "startedAt": "2026-12-09T12:17:22Z"
     }
   ],
   "consumed": [],
@@ -36,7 +36,7 @@
   },
   "profile": "default",
   "reason": "",
-  "recordedAt": "2026-12-09T00:46:27Z",
+  "recordedAt": "2026-12-09T12:26:38Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -46,8 +46,8 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:a31322786ce66fe1e25f597dfde95c66c1cdc54db874d64fdce8c2951e9812d8",
-    "fileCount": 1009,
+    "digest": "sha256:d3694e558fe0b78423bb7a04669151381b9eb1c5f0e7f842fcd7054e2da22e1d",
+    "fileCount": 1015,
     "paths": [
       "examples/",
       "scripts/local/",
@@ -65,8 +65,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:e932b576d09b2f39af514c06a47c57ab8d2326e98afd7a863f75fbf829a0ad95",
-    "fileCount": 1477
+    "digest": "sha256:13abafb16c9a97b9a769d05534be09d3345e3f6a43139401297b22e87754bfb3",
+    "fileCount": 1522
   },
   "verdict": "PASS"
 }
