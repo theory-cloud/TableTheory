@@ -203,9 +203,23 @@ with tarfile.open(root / f"theory-cloud-tabletheory-ts-{version}.tgz", "w:gz") a
     archive.addfile(info, io.BytesIO(npm_package))
 
 metadata = f"Metadata-Version: 2.1\nName: tabletheory-py\nVersion: {pep440}\n".encode("utf-8")
+
+
+def write_entry(archive, name, payload):
+    # Python 3.14.11's ZipInfo no longer initialises CRC, so ZipFile.writestr(name,
+    # data) raises in FileHeader before the writer can fill it in. An explicit
+    # ZipInfo with the fields the header packs set is the same archive by the same
+    # writer, and it is what makes this fixture buildable on the pinned Python.
+    info = zipfile.ZipInfo(name)
+    info.CRC = 0
+    info.compress_size = 0
+    info.file_size = 0
+    archive.writestr(info, payload)
+
+
 with zipfile.ZipFile(root / f"tabletheory_py-{pep440}-py3-none-any.whl", "w") as archive:
-    archive.writestr(f"tabletheory_py-{pep440}.dist-info/METADATA", metadata)
-    archive.writestr("tabletheory_py/version.json", version_json)
+    write_entry(archive, f"tabletheory_py-{pep440}.dist-info/METADATA", metadata)
+    write_entry(archive, "tabletheory_py/version.json", version_json)
 
 with tarfile.open(root / f"tabletheory_py-{pep440}.tar.gz", "w:gz") as archive:
     for name, payload in (
