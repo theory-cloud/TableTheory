@@ -18,6 +18,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/theory-cloud/tabletheory/v7/scripts/local/internal/localendpoint"
 	"io"
 	"os"
 	"strconv"
@@ -346,11 +347,8 @@ func assertLocalEnvironment() error {
 		if index := strings.IndexAny(host, ":/"); index >= 0 {
 			host = host[:index]
 		}
-		switch strings.ToLower(host) {
-		// Loopback, plus the gateway of the container this process runs in.
-		case "127.0.0.1", "::1", "localhost", "host.docker.internal", "gateway.docker.internal":
-		default:
-			return fmt.Errorf("%s host %q is not loopback; refusing to run", name, host)
+		if !localendpoint.Host(host) {
+			return fmt.Errorf("%s host %q does not name the local topology; refusing to run", name, host)
 		}
 	}
 	return nil

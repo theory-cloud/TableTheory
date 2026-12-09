@@ -12,6 +12,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/theory-cloud/tabletheory/v7/scripts/local/internal/localendpoint"
 	"net/url"
 	"os"
 	"strings"
@@ -175,19 +176,17 @@ func assertLocalEndpoint(name, resolved, expected string) error {
 	if err != nil {
 		return fmt.Errorf("parse %s endpoint: %w", name, err)
 	}
-	// Loopback is local. So is the gateway of the container this process runs in:
-	// it resolves to the machine that runs the container and to nothing else, which
-	// is the same statement the examples' own endpoint guard makes. No other host
-	// is accepted, so a stray override can never point a row at a hosted endpoint.
-	switch strings.ToLower(parsed.Hostname()) {
-	case "127.0.0.1", "::1", "localhost", "host.docker.internal", "gateway.docker.internal":
-		return nil
-	default:
+	// The host must name the local topology: loopback, the gateway of the container
+	// this process runs in, or a single-label service name this run declared. A
+	// stray override that names a hosted endpoint is refused here, so no row can be
+	// pointed at real AWS by the environment it inherits.
+	if !localendpoint.Host(parsed.Hostname()) {
 		return fmt.Errorf(
-			"%s endpoint host %q is neither loopback nor the container gateway; refusing to run",
+			"%s endpoint host %q does not name the local topology; refusing to run",
 			name, parsed.Hostname(),
 		)
 	}
+	return nil
 }
 
 func normalizeEndpoint(raw string) (string, error) {
