@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "description": "Pinned evidence-trust verifier set. These paths decide whether a candidate's evidence is merge-eligible, so a candidate PR that changes any of them cannot obtain that decision for itself: the decision must come from a protected ref whose content predates the PR (contract invariant 6). TableTheory-local adoption of contracts/gov-evidence/execution-attestation/v0.1.",
+  "protectedRefs": ["refs/heads/staging", "refs/heads/premain", "refs/heads/main"],
+  "attestationWorkflow": ".github/workflows/protected-evidence-attestation.yml",
+  "pinnedPaths": [
+    ".github/trust/isolation.json",
+    ".github/trust/verifier-pin.json",
+    ".github/workflows/protected-evidence-attestation.yml",
+    "contracts/gov-evidence/execution-attestation/v0.1/schema.json",
+    "scripts/validate-execution-attestation-v0_1-fixtures.py",
+    "scripts/evidence/attest.py",
+    "scripts/evidence/attest.sh",
+    "scripts/evidence/attestation-gate.py",
+    "scripts/evidence/attestation-gate.sh",
+    "scripts/evidence/isolated_run.py",
+    "scripts/evidence/isolated-run.sh",
+    "scripts/test-evidence-attestation-policy.sh",
+    "scripts/test-evidence-isolation-policy.sh"
+  ]
+}

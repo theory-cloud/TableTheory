@@ -1,0 +1,182 @@
+# Purpose: produce a protected execution attestation for a candidate pull request.
+#
+# This is the only path that can make a candidate merge-eligible under
+# contracts/gov-evidence/execution-attestation/v0.1.
+#
+# The trust split is the whole point of this workflow:
+#
+#   candidate/  the pull request head, checked out by exact SHA. Untrusted. It is
+#               read, never executed, and it can never supply the verifier.
+#   verifier/   the base branch (a protected ref), checked out by exact SHA. The
+#               attestation is produced by this copy of scripts/evidence/attest.py,
+#               so a candidate that changes the verifier, the schema, the pin or
+#               the workflow cannot obtain a decision from its own changes.
+#
+# The verifier reads the run id, attempt, head, tree and artifact manifest back
+# from the GitHub API and requires them to equal the candidate exactly. If any of
+# that is unprovable - including the bootstrap case where the base ref does not
+# carry the trust layer yet - the result is review-only and says so; it never
+# becomes a green eligibility claim.
+name: Protected Evidence Attestation
+
+on:
+  pull_request:
+    branches: [staging]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: protected-evidence-attestation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  attest:
+    name: attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read the protected verifier from the base ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: verifier
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Read the candidate by exact head sha
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Give the protected checkout the origin refs it must prove ancestry against
+        run: |
+          set -euo pipefail
+          git -C verifier fetch --no-tags --depth=1 origin \
+            "+refs/heads/${{ github.event.pull_request.base.ref }}:refs/remotes/origin/${{ github.event.pull_request.base.ref }}"
+          git -C verifier rev-parse --verify "origin/${{ github.event.pull_request.base.ref }}"
+
+      - name: Prove the two checkouts are the exact commits this run names
+        run: |
+          set -euo pipefail
+          verifier_head="$(git -C verifier rev-parse HEAD)"
+          candidate_head="$(git -C candidate rev-parse HEAD)"
+          if [ "${verifier_head}" != "${{ github.event.pull_request.base.sha }}" ]; then
+            echo "::error::verifier checkout ${verifier_head} is not the base sha"
+            exit 1
+          fi
+          if [ "${candidate_head}" != "${{ github.event.pull_request.head.sha }}" ]; then
+            echo "::error::candidate checkout ${candidate_head} is not the pull request head sha"
+            exit 1
+          fi
+          if [ "${verifier_head}" = "${candidate_head}" ]; then
+            echo "::error::the verifier checkout equals the candidate head"
+            exit 1
+          fi
+          printf 'verified checkouts: verifier=%s candidate=%s\n' "${verifier_head}" "${candidate_head}"
+
+      - name: Produce the attestation from the protected verifier
+        id: produce
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_JOB: attest
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/execution-attestation.json"
+          if [ ! -f verifier/scripts/evidence/attest.sh ]; then
+            # Bootstrap: the protected ref predates the trust layer, so there is
+            # no protected verifier to trust. Record the state explicitly and do
+            # not manufacture an attestation from candidate-controlled code.
+            echo "::notice::bootstrap: refs/heads/${GITHUB_BASE_REF} does not carry the trust layer yet; this candidate is review-only"
+            cat >"${out}" <<JSON
+          {
+            "generator": "protected-evidence-attestation.yml",
+            "bootstrap": true,
+            "candidate_head_sha": "${CANDIDATE_HEAD_SHA}",
+            "base_ref": "refs/heads/${GITHUB_BASE_REF}",
+            "acceptance": {
+              "merge_eligible": false,
+              "reason": "bootstrap: the protected ref does not carry the trust layer yet; a protected-ref re-run is required after the trust layer merges"
+            },
+            "does_not_prove": [
+              "deployment",
+              "customer_workload",
+              "live_github_enforcement",
+              "cloud_configuration",
+              "red_team_result"
+            ]
+          }
+          JSON
+            printf 'eligibility=review-only\n' >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          status=0
+          bash verifier/scripts/evidence/attest.sh produce \
+            --candidate-root "${GITHUB_WORKSPACE}/candidate" \
+            --verifier-root "${GITHUB_WORKSPACE}/verifier" \
+            --out "${out}" \
+            --protected-ref "refs/heads/${GITHUB_BASE_REF}" || status=$?
+          case "${status}" in
+            0) printf 'eligibility=merge-eligible\n' >>"${GITHUB_OUTPUT}" ;;
+            3) printf 'eligibility=review-only\n' >>"${GITHUB_OUTPUT}" ;;
+            *)
+              echo "::error::the protected verifier refused to produce an attestation (exit ${status})"
+              exit 1
+              ;;
+          esac
+
+      - name: Apply the consumer, which fails closed on anything but eligibility
+        if: steps.produce.outputs.eligibility != ''
+        env:
+          ELIGIBILITY: ${{ steps.produce.outputs.eligibility }}
+        run: |
+          set -euo pipefail
+          head="${{ github.event.pull_request.head.sha }}"
+          tree="$(git -C candidate rev-parse HEAD^{tree})"
+          status=0
+          bash verifier/scripts/evidence/attest.sh consume \
+            --attestation "${RUNNER_TEMP}/execution-attestation.json" \
+            --repo-slug "${{ github.repository }}" \
+            --candidate-head "${head}" \
+            --candidate-tree "${tree}" || status=$?
+          case "${status}" in
+            0)
+              if [ "${ELIGIBILITY}" != "merge-eligible" ]; then
+                echo "::error::consumer and producer disagree about eligibility"
+                exit 1
+              fi
+              echo "attestation: merge-eligible for ${head}"
+              ;;
+            3)
+              echo "::notice::attestation is review-only; it cannot authorize a merge"
+              ;;
+            *)
+              echo "::error::attestation refused"
+              exit 1
+              ;;
+          esac
+
+      - name: Publish the attestation for independent readback
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: execution-attestation-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/execution-attestation.json
+          if-no-files-found: error
+          retention-days: 30

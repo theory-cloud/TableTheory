@@ -48,6 +48,7 @@ bash ./scripts/test-consumer-dependency-policy.sh
 # candidate-owned and legacy evidence and accept only an ordinary valid
 # execution. The isolation policy must keep ambient home, socket, credential and
 # egress surfaces absent and refuse an unprovable restriction.
+bash ./scripts/test-evidence-attestation-policy.sh
 bash ./scripts/test-evidence-isolation-policy.sh
 
 # TTSEC2-M3-T2 Pages publication trust boundary: no workflow may deploy GitHub
