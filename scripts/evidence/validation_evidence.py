@@ -165,7 +165,14 @@ COMMAND_KEYS = {
     "inputsDigest",
     "executed",
     "reused",
+    "contained",
 }
+
+# A record states which runner executed each command. The declaration is data
+# rather than prose, so a record cannot describe an isolated execution without
+# naming the image, toolchain lock, phase, and service topology that performed
+# it, and cannot claim a containment level the runner does not implement.
+CONTAINED_RUNNERS = {"host", "isolated"}
 
 
 class EvidenceError(Exception):
@@ -1314,11 +1321,16 @@ class ContainedRunner:
         phase: str = "execute",
         state_root: Path | None = None,
         closure: Path | None = None,
+        runner: Path | None = None,
     ) -> None:
         self.root = root
         self.registry = registry
         self.phase = phase
-        self.runner = root / "scripts" / "attestation" / "isolated_run.py"
+        # The runner is a separate program with a small CLI, and the collector is
+        # its client. Naming it here (rather than inlining a container call) is what
+        # lets the collector's own policy tests exercise this client hermetically,
+        # with a test double, on a machine that has no container runtime.
+        self.runner = Path(runner) if runner else root / "scripts" / "attestation" / "isolated_run.py"
         if not self.runner.is_file():
             raise EvidenceError("contained runner is missing: " + str(self.runner))
         if state_root is None:
@@ -2146,6 +2158,7 @@ def collect(args: argparse.Namespace) -> int:
         phase=phase,
         state_root=getattr(args, "state_dir", None),
         closure=getattr(args, "closure", None),
+        runner=getattr(args, "runner", None),
     )
     # The environment bound to a record is the probe of the container that ran the
     # command, so it is taken per producing profile rather than once per host.
@@ -2321,6 +2334,50 @@ def collect(args: argparse.Namespace) -> int:
     return code
 
 
+def validate_contained_declaration(declaration: Any, command_id: str, profile_id: str) -> None:
+    """Fail closed on a containment claim the producing run cannot back."""
+    label = f"recorded command {command_id!r} containment"
+    if not isinstance(declaration, dict):
+        raise EvidenceError(f"{label} declaration is missing")
+    extra = set(declaration) - {
+        "runner",
+        "profile",
+        "image",
+        "imageId",
+        "toolchainLock",
+        "phase",
+        "services",
+        "isolationProbeLogSha256",
+    }
+    if extra:
+        raise EvidenceError(f"{label} declaration has unknown keys: {', '.join(sorted(extra))}")
+    runner = declaration.get("runner")
+    if runner not in CONTAINED_RUNNERS:
+        raise EvidenceError(f"{label} names unknown runner {runner!r}")
+    if declaration.get("profile") != profile_id:
+        raise EvidenceError(
+            f"{label} profile {declaration.get('profile')!r} does not match proof profile {profile_id!r}"
+        )
+    if runner == "host":
+        return
+    # An isolated claim is only credible with the image, lock, phase, service
+    # topology, and isolation-probe log that produced the command.
+    for key in ("image", "imageId", "toolchainLock", "phase", "isolationProbeLogSha256"):
+        if not isinstance(declaration.get(key), str) or not declaration.get(key):
+            raise EvidenceError(f"{label} is missing {key} for an isolated run")
+    if not declaration["imageId"].startswith("sha256:"):
+        raise EvidenceError(f"{label} image id is not a digest")
+    if not DIGEST_RE.fullmatch(declaration["toolchainLock"]):
+        raise EvidenceError(f"{label} toolchain lock digest is malformed")
+    if not DIGEST_RE.fullmatch(declaration["isolationProbeLogSha256"]):
+        raise EvidenceError(f"{label} isolation probe log digest is malformed")
+    if declaration["phase"] not in {"capture", "execute"}:
+        raise EvidenceError(f"{label} names unknown phase {declaration['phase']!r}")
+    services = declaration.get("services")
+    if not isinstance(services, list) or not all(isinstance(item, str) and item for item in services):
+        raise EvidenceError(f"{label} service topology is malformed")
+
+
 def validate_record_shape(
     registry: Registry,
     gate_id: str,
@@ -2405,6 +2462,7 @@ def validate_record_shape(
             raise EvidenceError(f"recorded command {expected['id']!r} log digest is malformed")
         if not DIGEST_RE.fullmatch(str(recorded.get("inputsDigest", ""))):
             raise EvidenceError(f"recorded command {expected['id']!r} inputs digest is malformed")
+        validate_contained_declaration(recorded.get("contained"), expected["id"], profile_id)
         started = parse_timestamp(recorded.get("startedAt"), f"command {expected['id']} startedAt")
         finished = parse_timestamp(recorded.get("finishedAt"), f"command {expected['id']} finishedAt")
         if finished < started:
@@ -2657,6 +2715,7 @@ def run_gate(args: argparse.Namespace) -> int:
         registry,
         state_root=getattr(args, "state_dir", None),
         closure=getattr(args, "closure", None),
+        runner=getattr(args, "runner", None),
     )
     environment = executor.environment(requested_profile)
 
@@ -2770,6 +2829,7 @@ def probe(args: argparse.Namespace) -> int:
         root,
         registry,
         state_root=getattr(args, "state_dir", None),
+        runner=getattr(args, "runner", None),
     )
     observed = executor.environment(profile_id)
     print(
@@ -2867,6 +2927,11 @@ def build_parser() -> argparse.ArgumentParser:
             "capture populates the replay closure through the authority and writes no record"
         ),
     )
+    collect_parser.add_argument(
+        "--runner",
+        type=Path,
+        help="contained runner program (default: scripts/attestation/isolated_run.py; a test double is allowed here)",
+    )
     collect_parser.add_argument("--state-dir", help="contained run state directory (default: a fresh one)")
     collect_parser.add_argument("--closure", help="replay closure directory (default: <state-dir>/closure)")
     collect_parser.set_defaults(handler=collect)
@@ -2888,6 +2953,7 @@ def build_parser() -> argparse.ArgumentParser:
     probe_parser.add_argument("--root", type=Path)
     probe_parser.add_argument("--profile", default="default")
     probe_parser.add_argument("--state-dir")
+    probe_parser.add_argument("--runner", type=Path)
     probe_parser.set_defaults(handler=probe)
 
     run_parser = subparsers.add_parser(
@@ -2899,6 +2965,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--profile", help="tracked proof profile to record (requests a fallback when the host cannot produce it)")
     run_parser.add_argument("--forced", action="store_true", help="required: execute every command and refuse nested composition")
     run_parser.add_argument("--state-dir", help="contained run state directory (default: a fresh one)")
+    run_parser.add_argument("--runner", type=Path)
     run_parser.add_argument("--closure", help="replay closure directory (default: <state-dir>/closure)")
     run_parser.set_defaults(handler=run_gate)
 

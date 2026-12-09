@@ -49,6 +49,16 @@ cat >"${registry}" <<'JSON'
     "exact": [],
     "patterns": []
   },
+  "proofProfiles": {
+    "default": {
+      "environment": {
+        "go": "go1.27.4",
+        "node": "24",
+        "python": "3.14",
+        "platform": {"os": "linux", "arch": "arm64"}
+      }
+    }
+  },
   "gates": {
     "unit": {
       "kind": "source",
@@ -62,30 +72,106 @@ cat >"${registry}" <<'JSON'
 }
 JSON
 
-# The tracked proof profile is declared from this host's real probe, so the
-# fixture can collect the default profile anywhere.
-live_environment_json="$("${python_bin}" "${evidence_py}" probe)"
-"${python_bin}" - "${registry}" "${live_environment_json}" <<'PY'
+# The collector is a client of the contained runner, so this self-test supplies a
+# recorded double of that CLI instead of a container: the subject here is the
+# collector's record semantics (scope digests, applicability, release-history
+# projection), and it must be exercisable on a machine with no container runtime -
+# including inside a contained gate, where `make rubric` runs this file.
+stub_runner="${tmp}/stub-runner.py"
+cat >"${stub_runner}" <<'STUB'
+#!/usr/bin/env python3
+"""Recorded double of scripts/attestation/isolated_run.py for the collector self-test."""
+import hashlib
 import json
+import os
+import subprocess
 import sys
 
-path, live_raw = sys.argv[1], sys.argv[2]
-probe = json.loads(live_raw)
-data = json.loads(open(path, encoding="utf-8").read())
-data["proofProfiles"] = {
-    "default": {
-        "environment": {
-            "go": probe["go"],
-            "node": str(probe["node"]).lstrip("v").split(".")[0],
-            "python": ".".join(str(probe["python"]).split(".")[:2]),
-            "platform": probe["platform"],
-        }
-    }
+ENVIRONMENT = {
+    "go": "go1.27.4",
+    "node": "v24.11.0",
+    "python": "3.14.1",
+    "platform": {"os": "linux", "arch": "arm64"},
 }
-with open(path, "w", encoding="utf-8") as handle:
-    json.dump(data, handle, indent=2)
-    handle.write("\n")
-PY
+
+
+def flag(name):
+    if name in sys.argv:
+        return sys.argv[sys.argv.index(name) + 1]
+    return ""
+
+
+command = sys.argv[1] if len(sys.argv) > 1 else ""
+if command == "prepare":
+    state_dir = flag("--state")
+    os.makedirs(state_dir, exist_ok=True)
+    workspace = os.path.join(state_dir, "workspace")
+    os.makedirs(workspace, exist_ok=True)
+    state = {
+        "id": "stub",
+        "profile": flag("--profile"),
+        "workspace": workspace,
+        "closure": flag("--closure") or os.path.join(state_dir, "closure"),
+        "head": "0" * 40,
+        "tree": "0" * 40,
+        "image": {
+            "ref": "tabletheory-evidence:stub",
+            "id": "sha256:" + "0" * 64,
+            "digest": "tabletheory-evidence:stub@sha256:" + "0" * 64,
+            "lockDigest": "sha256:" + "0" * 64,
+            "profile": "stub",
+        },
+        "phase": flag("--phase"),
+    }
+    os.makedirs(state["closure"], exist_ok=True)
+    with open(os.path.join(state_dir, "state.json"), "w", encoding="utf-8") as handle:
+        json.dump(state, handle)
+    print(json.dumps(state))
+elif command == "probe":
+    print(json.dumps({"environment": ENVIRONMENT, "image": {"ref": "stub"}, "profile": flag("--profile")}))
+elif command == "finalize-closure":
+    print(json.dumps({"entries": 0, "digest": "sha256:" + "1" * 64}))
+elif command == "exec":
+    argv = json.loads(flag("--argv"))
+    log_path = flag("--log")
+    environment = dict(os.environ)
+    index = [i for i, item in enumerate(sys.argv) if item == "--env"]
+    for position in index:
+        key, _, value = sys.argv[position + 1].partition("=")
+        environment[key] = value
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    with open(log_path, "wb") as handle:
+        completed = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT, env=environment, check=False)
+    digest = hashlib.sha256(open(log_path, "rb").read()).hexdigest()
+    print(
+        json.dumps(
+            {
+                "gate": flag("--gate"),
+                "phase": flag("--phase"),
+                "exitCode": completed.returncode,
+                "logPath": log_path,
+                "logSha256": "sha256:" + digest,
+                "consumeLog": None,
+                "environment": ENVIRONMENT,
+                "services": [],
+                "image": {"ref": "tabletheory-evidence:stub", "id": "sha256:" + "0" * 64, "lockDigest": "sha256:" + "0" * 64},
+                "probe": {"logPath": log_path, "logSha256": "sha256:" + digest, "passed": True},
+                "networks": {"gate": ["internal"], "mirror": ["internal"]},
+                "closureDigest": "sha256:" + "1" * 64,
+            }
+        )
+    )
+else:
+    print("stub-runner: unknown command %s" % command, file=sys.stderr)
+    raise SystemExit(2)
+STUB
+chmod +x "${stub_runner}"
+
+# The fixture's proof profile and the double describe the same container, and the
+# collector refuses a record when they disagree. Both live in this file, so this
+# is a check on the collector's binding rather than a second source of truth.
+"${python_bin}" "${evidence_py}" --registry "${registry}" probe --profile default \
+  --runner "${stub_runner}" --state-dir "${tmp}/probe-state" >"${tmp}/probe.log"
 
 init_repo() {
   (
@@ -114,7 +200,8 @@ commit_all() {
 }
 
 collect() {
-  "${python_bin}" "${evidence_py}" --registry "${registry}" collect --root "${scratch}" "$@"
+  "${python_bin}" "${evidence_py}" --registry "${registry}" collect --root "${scratch}" \
+    --runner "${stub_runner}" --state-dir "${tmp}/state" --closure "${tmp}/closure" "$@"
 }
 
 verify() {
