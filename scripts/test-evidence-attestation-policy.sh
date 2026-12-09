@@ -585,6 +585,9 @@ fi
 # caller base at all: the derived base still sees the change, so the suppression
 # cannot be reintroduced by the caller.
 pinned_doc="${sandbox}/attestation-pinned.json"
+readback "${sandbox}/readback-pinned.json" \
+  "$(git -C "${candidate_pinned}" rev-parse HEAD)" \
+  "$(git -C "${candidate_pinned}" rev-parse 'HEAD^{tree}')" 1
 status=0
 env -u GH_TOKEN -u CANDIDATE_BASE_SHA \
   GITHUB_REPOSITORY=theory-cloud/TableTheory \
@@ -599,7 +602,7 @@ env -u GH_TOKEN -u CANDIDATE_BASE_SHA \
   PR_NUMBER=777 \
   bash "${verifier_open}/scripts/attestation/attest.sh" produce \
   --candidate-root "${candidate_pinned}" --verifier-root "${verifier_open}" \
-  --readback "${sandbox}/readback-ok.json" --offline-test \
+  --readback "${sandbox}/readback-pinned.json" --offline-test \
   --out "${pinned_doc}" --protected-ref refs/heads/staging >/dev/null 2>&1 || status=$?
 pinned_claim="$(producer_field "${pinned_doc}" "(doc['acceptance']['merge_eligible'], doc['acceptance']['reason'])" 2>/dev/null || echo missing)"
 if [[ "${status}" -eq 3 && "${pinned_claim}" == *"candidate-controlled verifier change"* ]]; then
@@ -607,6 +610,17 @@ if [[ "${status}" -eq 3 && "${pinned_claim}" == *"candidate-controlled verifier 
 else
   fail "the derived base did not detect the pinned change (exit ${status}: ${pinned_claim})"
 fi
+
+# A review-only document for such a candidate must still be a truthful, valid
+# document: the refusal is the verdict, not a malformed artifact.
+expect_exit 0 "the review-only document for a pinned-path candidate satisfies the contract" \
+  bash "${attest}" validate "${pinned_doc}"
+expect_refusal "a pinned-path candidate's document is review-only and authenticatable, never eligible" \
+  "ineligible" \
+  python3 scripts/attestation/attestation_gate.py consume --attestation "${pinned_doc}" \
+  --candidate-head "$(git -C "${candidate_pinned}" rev-parse HEAD)" \
+  --candidate-tree "$(git -C "${candidate_pinned}" rev-parse 'HEAD^{tree}')" \
+  --api-fixture "${sandbox}/readback-pinned.json" --offline-test --require-merge-eligible
 
 # The producer's readback stand-in is an offline-test affordance: an ordinary
 # invocation cannot hand the producer the identity it is meant to verify.

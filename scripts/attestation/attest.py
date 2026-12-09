@@ -906,6 +906,16 @@ def produce(
     if readback.get("event") not in (None, event_name):
         problems.append("readback event %s != %s" % (readback.get("event"), event_name))
 
+    # `source_bound` states the narrow fact `proof` is allowed to assert: the run's
+    # readback named exactly the source this document describes. It does not mean
+    # the run was accepted - that is `verification.verified` - so a document that the
+    # verifier refused is still a truthful, contract-valid record of a bound run.
+    source_bound = bool(
+        readback_head == candidate_head_sha
+        and readback_tree == candidate_tree_sha
+        and str(readback_attempt) == str(run_attempt)
+    )
+
     now = utc_now()
     # `verified` is what this run observed. `merge_eligible` is a separate,
     # policy-gated conclusion: the phase policy is read from the verifier's own
@@ -1020,7 +1030,7 @@ def produce(
         },
         "proof": {
             "execution_observed": True,
-            "source_bound": bool(verified),
+            "source_bound": source_bound,
             "does_not_prove": list(NONCLAIMS),
         },
     }
