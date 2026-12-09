@@ -19,6 +19,13 @@
 # operator-set environment variable.
 set -euo pipefail
 
+# These are offline controls, and they have to be able to exercise the offline
+# stand-ins even when the suite runs inside GitHub Actions: the stand-ins are how
+# the readback logic is proven without network or credentials. The production guard
+# is unaffected - it is proven by the control below that sets GITHUB_ACTIONS=true
+# explicitly and requires the refusal.
+unset GITHUB_ACTIONS
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 

@@ -180,6 +180,16 @@ jobs:
             echo "::error::the consumer has no attestation to authenticate"
             exit 1
           fi
+          if [[ ! -f verifier/scripts/attestation/attestation_gate.py ]]; then
+            # Bootstrap: the protected ref predates the consumer, so there is no
+            # protected consumer to make a decision with. The producer's own state
+            # above still records exactly what it observed, and nothing here
+            # becomes an eligibility claim; the next pull request runs the consumer
+            # from the protected ref that carries it.
+            echo "::notice::bootstrap: refs/heads/${GITHUB_BASE_REF} does not carry the attestation consumer yet; this candidate's evidence is review-only"
+            echo "attestation-consume: not-run (bootstrap: no protected consumer)"
+            exit 0
+          fi
           candidate_head="$(git -C candidate rev-parse HEAD)"
           candidate_tree="$(git -C candidate rev-parse 'HEAD^{tree}')"
           if [[ "${candidate_head}" != "${CANDIDATE_HEAD_SHA}" ]]; then
