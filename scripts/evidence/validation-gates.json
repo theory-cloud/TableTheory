@@ -89,6 +89,7 @@
   },
   "nonProductPaths": [
     "docs/",
+    "contracts/",
     "gov-infra/",
     ".github/",
     "scripts/",
