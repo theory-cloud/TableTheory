@@ -260,12 +260,17 @@ def egress_probe(network_mode: str, policy: Dict[str, Any]) -> List[str]:
 def require_internal_network(policy: Dict[str, Any]) -> None:
     """A `restricted` gate may only use a network docker itself reports as internal."""
     name = policy["network"]["restrictedNetworkName"]
-    completed = subprocess.run(
-        ["docker", "network", "inspect", name, "--format", "{{.Internal}}"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        completed = subprocess.run(
+            ["docker", "network", "inspect", name, "--format", "{{.Internal}}"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as error:
+        # A container runtime that is absent cannot prove the restriction, so the
+        # run is refused rather than attempted without one.
+        raise Refusal("container-runtime-unavailable", str(error))
     if completed.returncode != 0:
         raise Refusal("restricted-network-missing", (completed.stderr or "").strip())
     if completed.stdout.strip().lower() != "true":
@@ -277,12 +282,15 @@ def require_internal_network(policy: Dict[str, Any]) -> None:
 
 def image_digest(ref: str) -> str:
     """Resolve an image reference to a repo digest, refusing unpinned images."""
-    completed = subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        completed = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as error:
+        raise Refusal("container-runtime-unavailable", str(error))
     if completed.returncode != 0:
         raise Refusal("image-unavailable", (completed.stderr or "").strip())
     try:
@@ -423,9 +431,16 @@ def run(args: argparse.Namespace) -> int:
 
         probe_log = log_dir / ("%s-%s-probe.log" % (gate_name, profile))
         with probe_log.open("wb") as handle:
-            probe_run = subprocess.run(
-                probe_command, stdout=handle, stderr=subprocess.STDOUT, env=sandbox_env, check=False
-            )
+            try:
+                probe_run = subprocess.run(
+                    probe_command,
+                    stdout=handle,
+                    stderr=subprocess.STDOUT,
+                    env=sandbox_env,
+                    check=False,
+                )
+            except OSError as error:
+                raise Refusal("container-runtime-unavailable", str(error))
         if probe_run.returncode != 0:
             print("isolated-run: REFUSED (isolation probe failed for %s)" % gate_name)
             print(probe_log.read_text(encoding="utf-8", errors="replace"))
@@ -433,9 +448,16 @@ def run(args: argparse.Namespace) -> int:
 
         gate_log = log_dir / ("%s-%s.log" % (gate_name, profile))
         with gate_log.open("wb") as handle:
-            gate_run = subprocess.run(
-                gate_command, stdout=handle, stderr=subprocess.STDOUT, env=sandbox_env, check=False
-            )
+            try:
+                gate_run = subprocess.run(
+                    gate_command,
+                    stdout=handle,
+                    stderr=subprocess.STDOUT,
+                    env=sandbox_env,
+                    check=False,
+                )
+            except OSError as error:
+                raise Refusal("container-runtime-unavailable", str(error))
         log_sha = _sha256(gate_log)
         commands.append(
             {
