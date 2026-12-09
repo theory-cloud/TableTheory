@@ -148,7 +148,7 @@ jobs:
         # apply and nothing to consume: the document already says review-only, and
         # running the candidate copy of the consumer would be the candidate judging
         # itself.
-        if: steps.produce.outputs.eligibility != '' && steps.produce.outputs.bootstrap != 'true'''
+        if: steps.produce.outputs.eligibility != '' && steps.produce.outputs.bootstrap != 'true'
         env:
           ELIGIBILITY: ${{ steps.produce.outputs.eligibility }}
         run: |
