@@ -9,6 +9,9 @@ permissions:
   contents: write
   issues: write
   pull-requests: write
+  # The release-evidence binding downloads the protected attestation artifact of
+  # the pull request that produced this commit, so it can read the run itself.
+  actions: read
 
 jobs:
   release-please:
@@ -188,6 +191,19 @@ jobs:
             fi
             gh release upload "${TAG_NAME}" "${asset_path}"
           done
+
+      # THE-3780 row 12. A release cites evidence, so the evidence has to describe
+      # the content being released. This step binds the protected attestation of
+      # the pull request that produced this commit to the commit's own tree, with
+      # an independent run/attempt/head/tree/ancestry readback, before any release
+      # note is applied or any asset is published. A legacy record, a missing
+      # artifact, a failed or unverified run, or an attestation for other content
+      # refuses the release with its own reason instead of being reused.
+      - name: Bind release evidence to the released tree
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/attestation/release-evidence.sh --release-commit "${GITHUB_SHA}"
 
       - name: Apply curated release notes
         if: steps.release.outputs.release_created == 'true'

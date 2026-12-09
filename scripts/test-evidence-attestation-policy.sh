@@ -812,6 +812,70 @@ expect_exit 1 "a candidate that changes the consumer is refused by the pin" \
 expect_exit 0 "a candidate that touches no trust path is allowed" \
   bash scripts/verify-protected-verifier-pin.sh --changed-file docs/development/execution-attestation.md
 
+# ---------------------------------------------------------------------------
+# 8. Release evidence is bound to the released content (row 12).
+#
+# A release note cites evidence, and a committed record describes a tree only by
+# label. The binding therefore requires the protected attestation to name the
+# released commit's own tree and to still read back, and it refuses a legacy
+# record, an unverified run and other content - each with its own reason.
+# ---------------------------------------------------------------------------
+expect_exit 0 "verified evidence bound to the released tree is accepted" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" --released-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
+
+expect_refusal "evidence describing other content cannot be released" \
+  "released-tree-mismatch" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" \
+  --released-tree "$(printf '5%.0s' {1..40})" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
+
+expect_refusal "a legacy record cannot describe a release" \
+  "legacy-evidence-not-an-attestation" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation gov-infra/evidence/validation/unit/default.json \
+  --released-head "${head}" --released-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
+
+expect_refusal "release evidence must be authenticated, not read" \
+  "release-evidence-unauthenticated" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" --released-tree "${tree}"
+
+expect_refusal "a run that cannot be read back cannot describe a release" \
+  "run-readback-unavailable" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" --released-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-missing-run.json" --offline-test
+
+# The lane wrapper refuses unusable input rather than guessing, and it refuses to
+# run offline without the attestation it is supposed to bind.
+expect_refusal "the release lane refuses an unknown commit" "release-commit-unknown" \
+  bash scripts/attestation/release-evidence.sh --release-commit "$(printf '0%.0s' {1..40})"
+
+expect_refusal "the release lane refuses an offline run with no attestation" \
+  "offline-test-needs-attestation" \
+  bash scripts/attestation/release-evidence.sh --release-commit "$(git rev-parse HEAD)" --offline-test
+
+expect_refusal "the release lane refuses a legacy record supplied as release evidence" \
+  "legacy-evidence-not-an-attestation" \
+  bash scripts/attestation/release-evidence.sh --release-commit "$(git rev-parse HEAD)" \
+  --attestation gov-infra/evidence/validation/unit/default.json \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
+
+# Both release workflows must actually call the lane, and only for a release they
+# created; the wiring is asserted here and the lane's own controls above prove
+# what it does when it runs.
+release_binding_wiring="$(python3 scripts/attestation/check-release-wiring.py)"
+if [[ -z "${release_binding_wiring}" ]]; then
+  pass "both release workflows bind release evidence to the released commit, before any release note is applied"
+else
+  fail "release-evidence wiring problems: ${release_binding_wiring}"
+fi
+
+
 if [[ "${failures}" -ne 0 ]]; then
   printf 'RESULT FAIL: %d of %d evidence-attestation control(s) failed\n' "${failures}" "${cases}"
   exit 1

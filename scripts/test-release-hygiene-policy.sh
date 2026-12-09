@@ -1050,8 +1050,14 @@ touch \
   "${pending_major_fixture}/scripts/watch-release-cycle.sh" \
   "${pending_major_fixture}/scripts/verify-go-semantic-import-version.sh"
 
-expect_failure_contains \
-  "pending v3 semantic import transition is not allowed on push ref release-please--branches--premain" \
+# THE-3780 row 39. Release Hygiene dispatches this verification against the
+# generated release branch and binds it to that pull request before any check
+# runs. Classified by the dispatched ref alone, a pending-major transition read as
+# a push to an unlisted ref and failed, so the generated RC pull request could
+# never carry the context it needs; the resolved, verified base is now used, and
+# the same dispatched sha passes exactly as it does as a pull_request.
+expect_success_contains \
+  "go-semantic-import: PASS (pending-major-transition=2->3, manifest=2.0.6, module=github.com/theory-cloud/tabletheory/v3, target=premain, event=pr" \
   env \
     -u GITHUB_BASE_REF \
     -u GITHUB_HEAD_REF \
@@ -1060,6 +1066,22 @@ expect_failure_contains \
     GITHUB_REF_NAME=release-please--branches--premain \
     RELEASE_CYCLE_PR_BASE_REF=premain \
     RELEASE_CYCLE_PR_HEAD_REF=release-please--branches--premain \
+    RELEASE_CYCLE_REPO_ROOT="${pending_major_fixture}" \
+    bash "${repo_root}/scripts/verify-release-cycle-state.sh"
+
+# The dispatched ref by itself is still not authorization: without a resolved,
+# verified pull request base the push rules apply unchanged and the pending-major
+# transition is refused.
+expect_failure_contains \
+  "pending v3 semantic import transition is not allowed on push ref release-please--branches--premain" \
+  env \
+    -u GITHUB_BASE_REF \
+    -u GITHUB_HEAD_REF \
+    -u GITHUB_EVENT_PATH \
+    -u RELEASE_CYCLE_PR_BASE_REF \
+    -u RELEASE_CYCLE_PR_HEAD_REF \
+    GITHUB_EVENT_NAME=workflow_dispatch \
+    GITHUB_REF_NAME=release-please--branches--premain \
     RELEASE_CYCLE_REPO_ROOT="${pending_major_fixture}" \
     bash "${repo_root}/scripts/verify-release-cycle-state.sh"
 
@@ -2224,5 +2246,18 @@ grep -Fq 'PUBLISHED_BASELINE: ${{ steps.published.outputs.baseline }}' \
   echo "release-hygiene-policy-test: release hygiene must feed the resolved released baseline to the promotion driver"
   exit 1
 }
+
+# THE-3780 row 13. The release-lane checks run from the pull request's tree, so the
+# trust decision has to come from somewhere the pull request cannot edit. The lane
+# refuses a pull request that changes the evidence-trust verifier before it runs
+# any check, comparing the pull request base with its head; the guard's own
+# controls prove each pinned path individually.
+lane_guard_problems="$(python3 "${repo_root}/scripts/attestation/check-release-hygiene-wiring.py")"
+if [[ -z "${lane_guard_problems}" ]]; then
+  echo "release-hygiene-policy-test: PASS release-lane verifier pin wiring"
+else
+  echo "release-hygiene-policy-test: FAIL release-lane verifier pin wiring (${lane_guard_problems})"
+  exit 1
+fi
 
 echo "release-hygiene-policy-test: PASS"

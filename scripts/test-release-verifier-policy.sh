@@ -636,17 +636,35 @@ run_go_semantic_import_review_fixture \
   1 \
   "is not a branch; pending v7 classification must use the pull request base"
 
-# Dispatch keeps its existing push rules even when a resolved PR base is
-# present, so a generated release branch stays rejected.
+# THE-3780 row 39. A dispatched run that the release lane bound to a generated
+# release pull request is classified from that verified base, so a pending-major
+# transition no longer blocks the RC pull request it is meant to release.
 run_go_semantic_import_review_fixture \
   "premain" \
+  "workflow_dispatch" \
+  "release-please--branches--premain" \
+  0 \
+  "target=premain, event=pr"
+
+run_go_semantic_import_review_fixture \
+  "premain" \
+  "workflow_dispatch" \
+  "premain" \
+  0 \
+  "target=premain, event=pr"
+
+# The dispatch ref alone is still never authorization: without a resolved,
+# verified pull request base the run falls back to the push rules, which refuse
+# an arbitrary dispatched ref exactly as before.
+run_go_semantic_import_review_fixture \
+  "" \
   "workflow_dispatch" \
   "release-please--branches--premain" \
   1 \
   "pending v7 semantic import transition is not allowed on push ref release-please--branches--premain"
 
 run_go_semantic_import_review_fixture \
-  "premain" \
+  "" \
   "workflow_dispatch" \
   "premain" \
   1 \

@@ -22,6 +22,8 @@
     "scripts/validate-execution-attestation-v0_1-fixtures.py",
     ".github/workflows/quality-gates.yml",
     ".github/workflows/release-hygiene.yml",
-    "scripts/attestation/attestation_gate.py"
+    "scripts/attestation/attestation_gate.py",
+    "scripts/attestation/release-evidence.sh",
+    "scripts/attestation/check-release-wiring.py"
   ]
 }

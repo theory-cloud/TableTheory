@@ -93,13 +93,48 @@ changes the pinned verifier set.
 workflow that is the protected base checkout — so a candidate can never enable its
 own eligibility, and a candidate-side copy of the policy is simply never read.
 
-- **R3-3a (this phase)** declares `consumerEnabled: false`. The workflow still runs
-  the whole protected verification and records exactly what it observed
-  (`verification.verified`, run/attempt/head/tree/manifest readback, verifier
-  ancestry), but the result is review-only and says which phase it belongs to.
-- **R3-3b** flips the policy and adds the consumer step, in a change judged by this
-  verifier. That is the only way to obtain an eligible attestation, and it is a
-  reviewed one-line policy change rather than an inference.
+- **R3-3a** declared `consumerEnabled: false`: the workflow ran the whole protected
+  verification and recorded exactly what it observed, but the result was review-only.
+- **R3-3b (this phase)** flips the policy and lands the consumer, in a change judged
+  by the verifier R3-3a established.
+
+Both phases are ordinary reviewed changes. Neither is a code path that infers its
+own authority, and a candidate-side copy of the policy is never read.
+
+## The consumer decides eligibility, and it authenticates rather than reads
+
+`attestation.verification.verified` and `acceptance.merge_eligible` are **claims**.
+A claim is only as good as the readback behind it, so the consumer re-derives
+everything it needs from outside the document:
+
+| what the consumer re-reads | from | refused reason on disagreement |
+| --- | --- | --- |
+| run head, tree, attempt, event, conclusion | `GET /repos/{repo}/actions/runs/{id}` | `authenticated-*-mismatch` |
+| the workflow that ran | `run.path` plus the workflow content at `refs/pull/<n>/merge` | `authenticated-workflow-mismatch`, `authenticated-workflow-content-mismatch` |
+| the artifact manifest | the candidate checkout's own tracked files, re-digested | `candidate-manifest-mismatch` |
+| verifier ancestry in the protected ref | `GET /repos/{repo}/compare/{verifier}...{protected}` | `authenticated-ancestry-mismatch` |
+| that the candidate checkout is the attested content | `git rev-parse HEAD` / `^{tree}` in the candidate checkout | `candidate-checkout-mismatch` |
+
+A document that claims eligibility and cannot be authenticated is **refused**, not
+downgraded: `unauthenticated-eligible-claim`. That is the difference between the
+pre-adoption consumer, which accepted a fully forged but contract-valid document,
+and this one.
+
+The offline stand-in (`--api-fixture`) exists for the controls only. It requires
+`--offline-test` and is refused when `GITHUB_ACTIONS=true`, exactly like the
+producer's `--readback`. A hosted run must read the run back from the API.
+
+## The producer derives its own diff base
+
+The producer needs one answer: *does this candidate change the verifier that is
+judging it?* Answering it with a caller-supplied base makes the answer controllable
+— passing the candidate head as its own base empties the diff, so every
+verifier-changing pull request would look unchanged. The base is therefore derived
+from the candidate checkout's own view of the protected branch (`git merge-base`
+against `origin/<base>`), and a caller-supplied base that equals the candidate head
+is refused by name (`self-referential-base`). The candidate's copy of the pinned
+workflow must also equal the protected copy, so the pipeline that produces the
+verdict cannot be rewritten by the pull request it judges.
 
 ### Bootstrap
 
@@ -120,10 +155,11 @@ judges it, so:
   decision;
 - `scripts/verify-protected-verifier-pin.sh` reports a pull request that changes any
   pinned path and names the two-step path (land the verifier change under the
-  current verifier, then let the next pull request run under the new one). In this
-  phase the guard ships with its self-test only; making it a lane is the adopting
-  phase's change, because a pull request that lands the guard necessarily touches
-  pinned paths and would otherwise refuse the bootstrap it protects;
+  current verifier, then let the next pull request run under the new one). It is a
+  lane in `release-hygiene.yml` (before the lane's own verdicts, comparing the pull
+  request base with its head) and its `--self-test` also refuses the enforcement
+  surfaces — `quality-gates.yml`, `release-hygiene.yml` and the consumer — so a
+  candidate cannot remove the check that judges it;
 - `isolated_run.py` records the pinned verifier *revision* in force rather than its
   own tree, because a candidate cannot verify itself.
 
@@ -144,12 +180,32 @@ python3 scripts/validate-execution-attestation-v0_1-fixtures.py
 bash scripts/attestation/attest.sh validate <attestation.json>
 
 # decide a candidate: exit 0 eligible, 3 review-only, 1 refused
-bash scripts/attestation/attest.sh consume --attestation <doc> \
-  --candidate-head <sha> --candidate-tree <sha> --require-merge-eligible
+# (`--api` authenticates against GitHub; without it an eligibility claim is refused)
+bash scripts/attestation/attestation_gate.py consume --attestation <doc> \
+  --candidate-head <sha> --candidate-tree <sha> --candidate-root <dir> \
+  --api --require-merge-eligible
 
 # report a candidate that changes the verifier judging it
 bash scripts/verify-protected-verifier-pin.sh --base <sha> --head <sha>
+
+# sweep the committed evidence tree for the migration boundary
+python3 scripts/attestation/attestation_gate.py legacy --evidence-root gov-infra/evidence
+
+# bind release evidence to the content being released (rows 12/13)
+bash scripts/attestation/release-evidence.sh --release-commit <sha>
 ```
+
+## Release evidence is bound to the released content
+
+A release note cites evidence, and a pre-attestation record describes a tree only by
+label. `release.yml` and `prerelease.yml` therefore bind the release to the
+protected attestation of the pull request that produced the released commit, and
+require that attestation to name the released commit's **tree** and to still read
+back (run, attempt, head, tree, manifest, ancestry). Merge eligibility is not the
+question there — a promotion head legitimately carries the verifier it is
+promoting, and demanding eligibility would deadlock every promotion. A legacy
+record, a missing artifact, a failed or unverified run, or evidence for other
+content refuses the release with its own reason.
 
 Policy tests: `scripts/test-evidence-attestation-policy.sh`,
 `scripts/test-evidence-isolation-policy.sh`, and
