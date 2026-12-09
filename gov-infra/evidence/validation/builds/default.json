@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-builds.sh"
       ],
-      "durationSeconds": 27.998,
+      "durationSeconds": 28.304,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T00:44:21Z",
+      "finishedAt": "2026-12-09T14:08:39Z",
       "id": "builds",
-      "inputsDigest": "sha256:26c9877d3ca274d405171454c9851683887bf00e94315402ed2bf684ca472dc5",
-      "logDigest": "sha256:23239cb157c41d9ea0bd80802195fa24cfaf8d3781fcad148ba52929112d6ba0",
-      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261209T004353Z-13436.log",
+      "inputsDigest": "sha256:dab91d7459807de6e994f9abdc6772f0f5ec83a0d117a65df953769e4fecfa63",
+      "logDigest": "sha256:b0d1cba6d1b284f006f910cbb470ab93a1119659813fdf5efb5f24065fa42f2e",
+      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261209T140811Z-67551.log",
       "reused": false,
-      "startedAt": "2026-12-09T00:43:53Z"
+      "startedAt": "2026-12-09T14:08:11Z"
     }
   ],
   "consumed": [],
@@ -35,8 +35,8 @@
     "tool": "scripts/evidence/validation_evidence.py"
   },
   "profile": "default",
-  "reason": "",
-  "recordedAt": "2026-12-09T00:44:21Z",
+  "reason": "relevant inputs changed during the run; the record is not reusable",
+  "recordedAt": "2026-12-09T14:08:39Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -46,7 +46,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:274bafbb84070880d4aeeb1c71d974316d1db374b4a5611d4667016df1ae228e",
+    "digest": "sha256:7149c0f22bea9dc51de4e6e00876bd21bbd72effb6a679a0ba9369f93bd6191b",
     "fileCount": 934,
     "paths": [
       "*.go",
@@ -72,8 +72,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:e932b576d09b2f39af514c06a47c57ab8d2326e98afd7a863f75fbf829a0ad95",
-    "fileCount": 1477
+    "digest": "sha256:dbbc8ed5d1ca2ca9661e33ecbc6482db72a3188ff12f62990d0ec6f60ff7afa6",
+    "fileCount": 1532
   },
-  "verdict": "PASS"
+  "verdict": "FAIL"
 }

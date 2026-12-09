@@ -5,16 +5,16 @@
         "bash",
         "scripts/verify-integration-tests.sh"
       ],
-      "durationSeconds": 80.439,
+      "durationSeconds": 95.604,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T00:47:47Z",
+      "finishedAt": "2026-12-09T14:11:56Z",
       "id": "integration",
-      "inputsDigest": "sha256:553145f3045f9343bd7b1bb45c1a46ecadd2e6a58dc0974e979c71762fa0cb3b",
-      "logDigest": "sha256:fb208cdb9ed9c0cd3fe951488d79e5022ba7bfa583e6325a532ddb4be36d4524",
-      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261209T004627Z-13436.log",
+      "inputsDigest": "sha256:b36838e44957ec32e02243772f9aea5c5d57a8efb5b780a6168fe370d65ace43",
+      "logDigest": "sha256:f0dbd9e354547c264339dedbd87c3bff741e04c1161dfdf2e2120c6790cbccdd",
+      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261209T141021Z-67551.log",
       "reused": false,
-      "startedAt": "2026-12-09T00:46:27Z"
+      "startedAt": "2026-12-09T14:10:21Z"
     }
   ],
   "consumed": [],
@@ -35,8 +35,8 @@
     "tool": "scripts/evidence/validation_evidence.py"
   },
   "profile": "default",
-  "reason": "",
-  "recordedAt": "2026-12-09T00:47:47Z",
+  "reason": "relevant inputs changed during the run; the record is not reusable",
+  "recordedAt": "2026-12-09T14:11:56Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -46,7 +46,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:cdbc260f4c4e7eda2f1543b16181a57943bae7c688bfaf9d1e995daf9e9b5774",
+    "digest": "sha256:a15494ecf5f46b852877dbc4e2c0ddd4228554cc578b594aa9f811446ca0b9f0",
     "fileCount": 1111,
     "paths": [
       "*.go",
@@ -80,8 +80,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:e932b576d09b2f39af514c06a47c57ab8d2326e98afd7a863f75fbf829a0ad95",
-    "fileCount": 1477
+    "digest": "sha256:dbbc8ed5d1ca2ca9661e33ecbc6482db72a3188ff12f62990d0ec6f60ff7afa6",
+    "fileCount": 1532
   },
-  "verdict": "PASS"
+  "verdict": "FAIL"
 }
