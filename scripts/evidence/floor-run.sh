@@ -112,7 +112,17 @@ fi
 # every Python floor carries the same Go pin the repository tracks. The pin is
 # read from go.mod at run time instead of restated here, and both Python floors
 # share the one setup so a new interpreter line cannot drift from the other.
-python_floor_setup="$(cat <<'FLOOR_SETUP'
+#
+# This is a function, not a `$(cat <<'FLOOR_SETUP' ... )` assignment. macOS
+# /bin/bash 3.2 does not honour a here-document delimiter inside a command
+# substitution: it scans the body for a balancing paren instead, ends the
+# substitution at the `aarch64)` line, and then runs the rest of the body as host
+# code. That failed as `go_pin: unbound variable` before any container started, so
+# floor collection depended on which bash PATH happened to resolve. A
+# here-document inside a function body is a plain redirection and parses
+# identically under 3.2 and 5.x, so the recorded setup is the same text either way.
+python_floor_setup() {
+  cat <<'FLOOR_SETUP'
 if [ ! -x /usr/local/go/bin/go ]; then
   go_pin="$(awk '/^toolchain /{print $2}' go.mod)"
   go_arch="$(uname -m)"
@@ -126,7 +136,7 @@ fi
 export PATH="/usr/local/go/bin:${PATH}"
 python3 -m pip install --no-cache-dir 'uv==0.9.26'
 FLOOR_SETUP
-)"
+}
 
 # Digests resolved from Docker Hub on 2026-11-15 for the linux/arm64 manifests
 # this host runs. A moved tag cannot change what a record proves.
@@ -141,11 +151,11 @@ case "${profile}" in
     ;;
   floor-py3.12)
     image="python:3.12-bookworm@sha256:3dc01f342e31ad8de39338d14ab12de0090c9102b34f75ca9774ff1f4f5e904e"
-    setup="${python_floor_setup}"
+    setup="$(python_floor_setup)"
     ;;
   floor-py3.15)
     image="python:3.15-bookworm@sha256:2bf848386eab766326ae3fc2f061788ae858d7945aefce74967d4a861ebdad12"
-    setup="${python_floor_setup}"
+    setup="$(python_floor_setup)"
     ;;
   linux-arm64)
     image="golang:1.27-bookworm@sha256:8d18482ddade3123e2288535ea760ac7027541b54b3e655802327607306f5da9"
@@ -255,11 +265,17 @@ post_cleanup() {
   fi
 }
 trap post_cleanup EXIT
+# Optional argument groups are splices, so an unset group must expand to nothing.
+# `"${group[@]}"` on an empty array is an unbound variable under `set -u` on Bash
+# 3.2 (the macOS default) even though it is fine from 4.4 on, which used to abort
+# the run after the container command was assembled. The `${group[@]+...}` idiom
+# guards every group that can legitimately be empty; docker_env is always
+# populated by docker_env=(...).
 docker run --rm \
   --platform linux/arm64 \
-  "${network_args[@]}" \
-  "${mount_args[@]}" \
-  "${cache_args[@]}" \
+  ${network_args[@]+"${network_args[@]}"} \
+  ${mount_args[@]+"${mount_args[@]}"} \
+  ${cache_args[@]+"${cache_args[@]}"} \
   --workdir "${repo_root}" \
   "${docker_env[@]}" \
   --entrypoint bash \

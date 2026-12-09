@@ -85,6 +85,83 @@ APPROVED_RELEASE_NOTES = {
     ".release-please-manifest.json",
 }
 
+# Inputs of the integration gate's real command chain that its declared scope used
+# to miss. `make integration` runs the example lane, and the lane's own omission
+# guard decides which modules that lane covers. Editing any of these changed what
+# the integration record was supposed to prove without staling it: `scripts/` is a
+# declared non-product path, so nothing flagged the file as an unknown input and
+# the record kept verifying a tree it had never seen (THE-3778).
+#
+# The list is the lane machinery, not every `scripts/` file: a review that renames
+# or adds a lane input must widen the delivered scope in the same change, which is
+# exactly the drift this check exists to catch. The lane *modules* are derived from
+# the lane file below rather than listed here, so a new module cannot arrive
+# uncovered.
+INTEGRATION_LANE_MACHINERY = (
+    "scripts/verify-example-integration.sh",
+    "scripts/example-integration-lanes.txt",
+    "scripts/example-integration-exemptions.txt",
+    "scripts/example_integration_lanes.py",
+    "scripts/test-example-integration-lane-policy.sh",
+    "scripts/fixtures/example-integration-lanes/",
+)
+INTEGRATION_LANE_FILE = "scripts/example-integration-lanes.txt"
+
+
+def lane_modules(root: Path) -> list[str]:
+    """Example modules the integration lane runs, read from the tracked lane file.
+
+    The same parsing `scripts/verify-example-integration.sh` performs: comments and
+    blank lines are skipped and surrounding whitespace is removed, so this check and
+    the lane agree about what the lane covers.
+    """
+    path = root / INTEGRATION_LANE_FILE
+    if not path.is_file():
+        fail(f"the integration lane file {INTEGRATION_LANE_FILE} is missing")
+    modules: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = line.split("#", 1)[0].strip()
+        if entry:
+            modules.append(entry)
+    return modules
+
+
+def declares_path(relative: str, patterns: list[str]) -> bool:
+    """Whether a gate's declared scope matches a path, using the collector's rules.
+
+    Duplicating the two-line rule here is deliberate: importing the collector would
+    make the policy check depend on the code it is checking.
+    """
+    for pattern in patterns:
+        if pattern == "**":
+            return True
+        if pattern.endswith("/"):
+            if relative.startswith(pattern):
+                return True
+            continue
+        if fnmatch.fnmatchcase(relative, pattern):
+            return True
+    return False
+
+
+def check_integration_lane_scope(gate: dict, root: Path) -> None:
+    """Fail closed when the integration gate does not declare the lane it runs."""
+    declared = [str(item) for item in gate.get("paths") or []]
+    if not declared:
+        fail("gate 'integration' must declare its input scope")
+    probes: list[str] = []
+    for item in INTEGRATION_LANE_MACHINERY:
+        # A trailing slash declares a directory: probe a file inside it, so the
+        # check talks about the file that actually changes rather than the name.
+        probes.append(f"{item}__probe__" if item.endswith("/") else item)
+    probes.extend(f"{module}/go.mod" for module in lane_modules(root))
+    uncovered = [probe for probe in probes if not declares_path(probe, declared)]
+    if uncovered:
+        fail(
+            "the integration gate must declare every input its command chain reads; "
+            f"undeclared: {', '.join(sorted(set(uncovered)))}"
+        )
+
 
 def fail(message: str) -> None:
     print(f"validation-policy: FAIL ({message})", file=sys.stderr)
@@ -342,6 +419,12 @@ def main() -> int:
     catch_all = [gate_id for gate_id, gate in gates.items() if "**" in (gate.get("paths") or [])]
     if catch_all != ["rubric"]:
         fail(f"exactly the rubric gate must carry the catch-all ** scope, found {sorted(catch_all)}")
+
+    # The integration gate must declare the lane its command chain actually runs.
+    # Without this, `make integration` could change what it proves while the record
+    # kept verifying: every lane input lives under a non-product `scripts/` path, so
+    # nothing raised it as an unknown input (THE-3778).
+    check_integration_lane_scope(gates["integration"], ROOT)
 
     rubric_reuse: list[str] = []
     for command in gates["rubric"].get("commands", []):

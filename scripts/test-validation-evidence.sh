@@ -271,4 +271,97 @@ policy_case "a prefixed release-notes class fails the policy" \
 expect_ok "the real registry satisfies the release-notes policy" \
   "${python_bin}" "${policy_py}"
 
+# The integration gate's declared scope must actually bind the lane it runs. A
+# declared path only proves something if changing that file changes the gate's
+# scope digest, so this case mutates each lane input in memory against the real
+# registry and the real snapshot: the collector's own scope_digest decides, nothing
+# is stubbed. Before the scope was widened, every file here lived under the
+# non-product `scripts/` path, so mutating it left the digest identical and a
+# recorded integration proof kept verifying a tree the lane had changed under it
+# (THE-3778). A docs file that the gate does not claim is the negative control: it
+# must leave the digest alone, or the check would pass on any file and prove
+# nothing.
+if ! "${python_bin}" - "${evidence_py}" "${registry_real}" "${repo_root}" >"${tmp}/scope.log" 2>&1 <<'PY'
+import importlib.util
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+module_path, registry_path, root = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+spec = importlib.util.spec_from_file_location("validation_evidence", module_path)
+module = importlib.util.module_from_spec(spec)
+# Register before executing: the collector's dataclasses resolve their string
+# annotations through sys.modules, and an unregistered module makes that lookup
+# fail before any control runs.
+sys.modules["validation_evidence"] = module
+spec.loader.exec_module(module)
+
+registry = module.load_registry(registry_path)
+snapshot = module.load_snapshot(root, registry)
+gate = registry.gates["integration"]
+paths = gate["paths"]
+
+# The independent expectation: the lane machinery plus every module the lane file
+# names. Kept here rather than imported from the policy checker so this control can
+# disagree with it.
+lane_machinery = [
+    "scripts/verify-example-integration.sh",
+    "scripts/example-integration-lanes.txt",
+    "scripts/example-integration-exemptions.txt",
+    "scripts/example_integration_lanes.py",
+    "scripts/test-example-integration-lane-policy.sh",
+    "scripts/fixtures/example-integration-lanes/good/exemptions.txt",
+]
+modules = [
+    line.split("#", 1)[0].strip()
+    for line in (root / "scripts/example-integration-lanes.txt").read_text(encoding="utf-8").splitlines()
+    if line.split("#", 1)[0].strip()
+]
+targets = lane_machinery + [f"{name}/go.mod" for name in modules]
+
+failures = []
+baseline, baseline_count = module.scope_digest(snapshot, paths)
+if baseline_count < 1:
+    failures.append("the integration gate scope matched no file at all")
+
+
+def mutate(relative):
+    entry = snapshot.files.get(relative)
+    if entry is None:
+        failures.append(f"{relative}: not present in the snapshot")
+        return None
+    files = dict(snapshot.files)
+    files[relative] = replace(entry, data=entry.data + b"\n# scoped-input mutation\n")
+    return replace(snapshot, files=files)
+
+
+for target in targets:
+    mutated = mutate(target)
+    if mutated is None:
+        continue
+    digest, _ = module.scope_digest(mutated, paths)
+    if digest == baseline:
+        failures.append(f"{target}: changing it does not stale the integration record")
+
+negative = "docs/development/validation-evidence.md"
+mutated = mutate(negative)
+if mutated is not None:
+    digest, _ = module.scope_digest(mutated, paths)
+    if digest != baseline:
+        failures.append(f"{negative}: a file the gate does not claim must not stale it")
+
+if failures:
+    for failure in failures:
+        print(f"scope-binding: {failure}")
+    raise SystemExit(1)
+print(f"scope-binding: PASS ({len(targets)} lane input(s) stale the integration record)")
+PY
+then
+  echo "test-validation-evidence: FAIL (the integration scope does not bind the lane it runs)" >&2
+  cat "${tmp}/scope.log" >&2
+  exit 1
+fi
+pass_count=$((pass_count + 1))
+echo "test-validation-evidence: PASS the integration scope binds every input its lane runs"
+
 echo "test-validation-evidence: PASS (${pass_count} checks)"

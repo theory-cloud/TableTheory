@@ -191,6 +191,16 @@ scripts/evidence/floor-run.sh --profile linux-arm64 --gate go-integration \
 scripts/evidence/verify-gate.sh --gate rubric --profile default
 ```
 
+`floor-run.sh` is written for Bash 3.2, the `/bin/bash` macOS ships, because the
+producing host is that machine and the shell `PATH` resolves must not decide
+whether a floor proof can be collected. Two constructs are therefore banned in it,
+and `scripts/test-floor-clean-state-policy.sh` fails on the first and exercises the
+rest under the oldest bash on the host: a here-document inside a command
+substitution (Bash 3.2 does not scan the body for the closing paren, so the
+substitution ends early and the tail runs as host code), and a bare `"${arr[@]}"`
+on an array that may be empty (`set -u` calls that unbound before 4.4). Optional
+argument groups use `${arr[@]+"${arr[@]}"}`.
+
 Collection is incremental. `collect.sh --all` enumerates the required coverage
 and schedules only missing, failed, stale or affected gates; a second run over
 unchanged inputs executes **zero commands**. `--force` is the explicit
@@ -201,6 +211,31 @@ Each gate declares its input scope, its dependencies and its **resource group**
 (`cpu`, `repo-write`, `docker`, `network`), so independent gates overlap while
 conflicting build, filesystem and container work serializes. Bounded workers are
 the scheduler's default; `--jobs` overrides it within a tracked bound.
+
+### A gate's scope must cover the inputs its command chain reads
+
+A declared path is only worth something if changing that file changes the gate's
+scope digest. When it does not, the record keeps verifying while the command it
+proves has changed underneath it. `scripts/` is a declared non-product path, so a
+verifier file that no gate claims is not even an *unknown input*: nothing flags
+it, and the gap is silent.
+
+The integration gate was the case in point. `make integration` runs the example
+lane (`scripts/verify-example-integration.sh`) for every module
+`scripts/example-integration-lanes.txt` names, and the lane's omission guard
+(`scripts/example_integration_lanes.py`, its policy suite and its fixtures)
+decides what belongs in that list — none of which the gate declared. Its scope now
+names those inputs plus `examples/`, where the lane's modules live.
+
+Two controls keep it that way:
+
+- `scripts/evidence/check-policy.py` fails when the integration gate does not
+  declare one of those inputs. It derives the module list from the lane file, so a
+  newly listed module cannot arrive uncovered.
+- `scripts/test-validation-evidence.sh` mutates each lane input against the real
+  registry and the real snapshot and requires the gate's scope digest to change.
+  A file the gate does not claim is the negative control, so the check cannot pass
+  by matching everything.
 
 A `--profile` names the proof profile to verify. The gate's first declared
 profile is the default; a **fallback profile** is tried in declaration order only
@@ -247,6 +282,22 @@ finding set. It is visible, expiring, and reviewed:
   `minimatch >= 11.0.10`. `scripts/test-npm-audit-policy.sh` fails if the
   bundled copy reaches `11.0.10` while the entries are still declared, so the
   removal condition is enforced rather than advised.
+- Rechecked **2026-12-09** for THE-3804 and still upstream-blocked at the copy,
+  not the package: `minimatch@11.0.10`–`11.0.12` are published, but `aws-cdk-lib`
+  `latest` is still `2.278.0` and its tarball still ships
+  `package/node_modules/minimatch` at `11.0.9`. A lockfile bump was measured and
+  rejected: with the entry moved to `11.0.12` and `inBundle` dropped, `npm audit`
+  reported **zero** findings while `npm ls` and `node_modules` still held
+  `11.0.9`, and `npm install` rewrote the entry back. Bumping the lockfile would
+  therefore have greened SEC-2 over a vulnerable tree, so the entries and alert
+  #115 were left exactly as they were.
+- `scripts/verify-cdk-bundled-minimatch.mjs` closes that hole. It reads the
+  installed copy, reproduces the advisory's own `__proto__` cache-poisoning proof
+  against it, and asserts ordinary matching still works. A reproduced defect
+  requires exactly the reviewed, unexpired, visible pair; an absent defect
+  requires no entries at all. A lockfile that disagrees with the tree therefore
+  fails in whichever direction it disagrees, and `scripts/verify-cdk-synth.sh`
+  runs it in the builds gate after `npm ci`.
 - Operator evidence: the Option A R2 decision recorded at
   `factory-receipts/waves/2026-12-06-remediation-wave/m3-tt-operator-decision-r2.md`
   (wave `wave_t2_fa_fw_20261206`, milestone M3-TT, THE-3762).
