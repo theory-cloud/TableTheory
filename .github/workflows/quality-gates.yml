@@ -71,6 +71,12 @@ jobs:
           bash scripts/test-evidence-attestation-policy.sh
           bash scripts/test-evidence-isolation-policy.sh
 
+      # The migration boundary, enforced against the tree rather than described:
+      # a committed record keeps being verified by its own gate, and can never
+      # present itself as an execution attestation.
+      - name: Sweep the committed evidence tree for the migration boundary
+        run: python3 scripts/attestation/attestation_gate.py legacy --evidence-root gov-infra/evidence
+
       - name: Verify the recorded rubric
         run: bash scripts/evidence/verify-gate.sh --gate rubric --profile default
 

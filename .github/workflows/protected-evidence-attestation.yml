@@ -1,12 +1,14 @@
 # Purpose: produce a protected execution attestation for a candidate pull request.
 #
-# Phase: R3-3a verifier bootstrap. This workflow establishes the protected
-# capability and emits truthful *review-only* evidence. It is not yet a merge
-# authority: the encoded phase policy it reads from the protected checkout
-# (`.github/trust/attestation-phase.json`, `consumerEnabled: false`) forbids the
-# producer from setting `acceptance.merge_eligible`, and no lane consumes the
-# result to decide a merge. The adopting phase (R3-3b) flips that policy and adds
-# the consumer step.
+# Phase: R3-3b attested adoption. The producer runs from the protected base, and
+# a consumer step then authenticates the produced document against the run
+# itself: it re-reads run/attempt/head/tree/conclusion, the workflow content that
+# ran, the artifact manifest of the candidate checkout, and the verifier's
+# protected-ref ancestry from the GitHub API, and it never reads
+# `acceptance.merge_eligible` as authority. A pull request that changes the
+# pinned verifier set - this workflow, the verifier, the pin, the phase policy,
+# the schema or the gates that execute the trust tests - is judged by the
+# verifier it is changing, so its evidence is review-only and says so.
 #
 # The trust split is the whole point of this workflow:
 #
@@ -26,8 +28,11 @@
 name: Protected Evidence Attestation
 
 on:
+  # Every protected base the release lane moves through is attested, so a
+  # promotion or release pull request carries the same exact-head binding a
+  # staging pull request does. The consumer decision stays identical.
   pull_request:
-    branches: [staging]
+    branches: [staging, premain, main]
 
 permissions:
   contents: read
@@ -60,12 +65,18 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Give the protected checkout the origin refs it must prove ancestry against
+      - name: Give each checkout the origin refs it must prove itself against
         run: |
           set -euo pipefail
-          git -C verifier fetch --no-tags --depth=1 origin \
-            "+refs/heads/${{ github.event.pull_request.base.ref }}:refs/remotes/origin/${{ github.event.pull_request.base.ref }}"
-          git -C verifier rev-parse --verify "origin/${{ github.event.pull_request.base.ref }}"
+          # The verifier proves its ancestry against the protected ref, and the
+          # producer derives the diff base from the candidate's own view of that
+          # ref. Both need the branch locally; neither reads a caller-supplied base
+          # as authority (see `produce` in scripts/attestation/attest.py).
+          for checkout in verifier candidate; do
+            git -C "${checkout}" fetch --no-tags --depth=1 origin \
+              "+refs/heads/${{ github.event.pull_request.base.ref }}:refs/remotes/origin/${{ github.event.pull_request.base.ref }}"
+            git -C "${checkout}" rev-parse --verify "origin/${{ github.event.pull_request.base.ref }}"
+          done
 
       - name: Prove the two checkouts are the exact commits this run names
         run: |
@@ -146,6 +157,52 @@ jobs:
             3) printf 'eligibility=review-only\n' >>"${GITHUB_OUTPUT}" ; printf 'bootstrap=false\n' >>"${GITHUB_OUTPUT}" ;;
             *)
               echo "::error::the protected verifier refused to produce an attestation (exit ${status})"
+              exit 1
+              ;;
+          esac
+
+      - name: Authenticate the produced document against the run itself
+        # The consumer is a separate decision from the producer, and it is the one
+        # that carries authority: it re-reads the run, its attempt, head, tree and
+        # conclusion, the workflow content that ran, the candidate checkout's own
+        # manifest and the verifier's protected-ref ancestry from the GitHub API,
+        # then requires them to agree with the document. A document that claims
+        # eligibility without a matching readback is refused rather than
+        # downgraded, so no self-declared field can authorize a merge.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ELIGIBILITY: ${{ steps.produce.outputs.eligibility }}
+          CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          document="${RUNNER_TEMP}/execution-attestation.json"
+          if [[ ! -f "${document}" ]]; then
+            echo "::error::the consumer has no attestation to authenticate"
+            exit 1
+          fi
+          candidate_head="$(git -C candidate rev-parse HEAD)"
+          candidate_tree="$(git -C candidate rev-parse 'HEAD^{tree}')"
+          if [[ "${candidate_head}" != "${CANDIDATE_HEAD_SHA}" ]]; then
+            echo "::error::the candidate checkout moved: ${candidate_head} is not the pull request head"
+            exit 1
+          fi
+          require=()
+          if [[ "${ELIGIBILITY}" == "eligible" ]]; then
+            require=(--require-merge-eligible)
+          fi
+          status=0
+          python3 verifier/scripts/attestation/attestation_gate.py consume \
+            --attestation "${document}" \
+            --repo-slug "${GITHUB_REPOSITORY}" \
+            --candidate-head "${candidate_head}" \
+            --candidate-tree "${candidate_tree}" \
+            --candidate-root candidate \
+            --api "${require[@]}" || status=$?
+          case "${ELIGIBILITY}:${status}" in
+            eligible:0) echo "attestation-consume: merge-eligible and authenticated" ;;
+            review-only:3) echo "attestation-consume: review-only and authenticated" ;;
+            *)
+              echo "::error::the consumer refused this run's evidence (eligibility=${ELIGIBILITY}, exit ${status})"
               exit 1
               ;;
           esac
