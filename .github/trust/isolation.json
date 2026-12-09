@@ -14,7 +14,9 @@
     "default": "none",
     "restrictedNetworkName": "tabletheory-evidence-internal",
     "egressNetworkName": "tabletheory-evidence-egress",
-    "note": "A gate runs only on restrictedNetworkName, which the runner creates and then requires docker to report as internal (no route off the host). egressNetworkName is attached to the replay authority container and only during the capture phase, so the execute phase has no container with a route off the host."
+    "note": "A gate runs only on restrictedNetworkName, which the runner creates and then requires docker to report as internal (no route off the host). egressNetworkName is attached to the replay authority container and only during the capture phase, so the execute phase has no container with a route off the host. dns is a closed address: the declared services are reached through the hosts entries the runner pins for them, so a name the run did not declare - including a real AWS endpoint - does not resolve at all.",
+    "dns": "127.0.0.2",
+    "hostnameProbe": "dynamodb.us-east-1.amazonaws.com"
   },
   "workspace": {
     "containerPath": "/work",
@@ -78,6 +80,65 @@
         ]
       },
       "note": "The pinned local backend the suites already use, started as a service on the internal network instead of by a docker call from inside the gate. It has no route off the host in either phase."
+    },
+    "moto": {
+      "host": "examples-moto",
+      "image": "motoserver/moto@sha256:59a1965d845249b04def37a0e2565f9cc6c44543cb89b68e90f28f344b3b0d1a",
+      "argv": [],
+      "port": 5000,
+      "networks": {
+        "capture": [
+          "internal"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "gates": [
+        "examples-local"
+      ],
+      "note": "KMS and STS for the examples gate. The examples harness routes both services to this one container, which is how the checked-in compose profile behaves on a host."
+    },
+    "s3proxy": {
+      "host": "examples-s3proxy",
+      "image": "andrewgaul/s3proxy@sha256:1f8915c2b4a8af22bf1fc191500f242974a458c457391b5788f9107544273dc3",
+      "argv": [],
+      "port": 80,
+      "environment": {
+        "S3PROXY_AUTHORIZATION": "aws-v2-or-v4",
+        "S3PROXY_IDENTITY": "dummy",
+        "S3PROXY_CREDENTIAL": "dummy"
+      },
+      "networks": {
+        "capture": [
+          "internal"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "gates": [
+        "examples-local"
+      ],
+      "note": "S3 for the examples gate. It enforces the same SigV4 the SDK sends, against the dummy identity the policy's serviceEnvironment declares."
+    },
+    "elasticmq": {
+      "host": "examples-elasticmq",
+      "image": "softwaremill/elasticmq-native@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c",
+      "argv": [],
+      "port": 9324,
+      "networks": {
+        "capture": [
+          "internal"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "gates": [
+        "examples-local"
+      ],
+      "note": "SQS for the examples gate."
     }
   },
   "environment": {
@@ -151,7 +212,9 @@
     "serviceEnvironment": "The pinned local backend's documented dummy credentials. They are declared here so the probe can prove that an ambient credential of the same name cannot ride along: a credential-shaped variable present with any other value fails the probe.",
     "phases": "The two phases run the same command set in the same topology; the only difference is that the capture phase may reach a declared origin and the execute phase may not. Neither phase is offline-by-flag: a tool is directed at the replay authority by the declared environment, so a request the closure does not hold fails closed instead of being answered from a tool-local cache the record never bound.",
     "containedMarker": "The marker a gate can read to know it is running inside this sandbox. It grants nothing by itself: the only place it is consulted is the locality rule for the DynamoDB endpoint, where it turns 'loopback or container gateway' into 'loopback, container gateway, or a single-label service name on this run's internal network'.",
-    "gobin": "GOBIN points at the image's own binary directory so the lint gate's version guard finds the pinned linter instead of installing one at run time. The root filesystem is read-only, so a version mismatch fails closed rather than silently installing a different linter."
+    "gobin": "GOBIN points at the image's own binary directory so the lint gate's version guard finds the pinned linter instead of installing one at run time. The root filesystem is read-only, so a version mismatch fails closed rather than silently installing a different linter.",
+    "gateEnvironment": "Per-gate declared environment. A gate that runs the examples harness is handed the five AWS-standard endpoint overrides the harness reads its topology from, plus the legacy per-service names those examples still accept. The backend hosts are the declared service names, so a run reaches exactly the services its own topology declares.",
+    "gateServices": "A service may name the gates it belongs to. A service without a gates list is started for every gate; a service with one is started only for the gate that declares it, so a gate never pays for, or can reach, a backend it did not declare."
   },
   "phases": {
     "capture": {
@@ -188,5 +251,20 @@
       "wheelhouse"
     ],
     "note": "Run-scoped package caches, materialized by the capture phase inside the closure and reused by the execute phase. They are scratch state created by this run, not a host cache: nothing under the host's home is mounted, and the directory is recreated for every collection."
+  },
+  "gateEnvironment": {
+    "examples-local": {
+      "AWS_ENDPOINT_URL_DYNAMODB": "http://{dynamodb}:8000",
+      "AWS_ENDPOINT_URL_KMS": "http://{moto}:5000",
+      "AWS_ENDPOINT_URL_STS": "http://{moto}:5000",
+      "AWS_ENDPOINT_URL_S3": "http://{s3proxy}:80",
+      "AWS_ENDPOINT_URL_SQS": "http://{elasticmq}:9324",
+      "DYNAMODB_ENDPOINT": "http://{dynamodb}:8000",
+      "KMS_ENDPOINT": "http://{moto}:5000",
+      "STS_ENDPOINT": "http://{moto}:5000",
+      "S3_ENDPOINT": "http://{s3proxy}:80",
+      "SQS_ENDPOINT": "http://{elasticmq}:9324",
+      "TABLETHEORY_LAMBDA_RUNTIMES": "/opt/lambda"
+    }
   }
 }

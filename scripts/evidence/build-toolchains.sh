@@ -67,6 +67,99 @@ command -v docker >/dev/null 2>&1 || {
 
 lock_digest="sha256:$(shasum -a 256 "${lock}" | cut -d' ' -f1)"
 
+# The build context carries one input the lock names but no base image provides:
+# the AWS Lambda emulator and runtime clients the examples harness executes
+# handlers with. They are extracted from the same digest-pinned images the vendor
+# publishes and verified against the lock's own sha256, then copied into the
+# image, so a contained examples run needs no container runtime of its own.
+context="$(pwd)/build/toolchain-context"
+lambda_runtime_rows() {
+  python3 - "${lock}" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+lambda_block = document["lambda"]
+print(lambda_block["rieSha256"])
+for runtime, spec in lambda_block["runtimes"].items():
+    paths = ";".join("%s->%s" % (source, name) for source, name in spec["paths"])
+    print("%s\t%s\t%s\t%s" % (runtime, spec["image"], paths, spec.get("runtimeReleaseSha256", "")))
+PY
+}
+
+prepare_lambda_runtimes() {
+  local rie_sha
+  rie_sha="$(lambda_runtime_rows | head -n1)"
+  rm -rf "${context}"
+  mkdir -p "${context}/lambda"
+  local runtime image paths release_key
+  while IFS=$'\t' read -r runtime image paths release_key; do
+    [[ -n "${runtime}" ]] || continue
+    local target="${context}/lambda/${runtime}"
+    mkdir -p "${target}"
+    local container
+    container="$(docker create --platform linux/arm64 "${image}")"
+    local pair source name
+    local IFS_SAVE="${IFS}"
+    IFS=';' read -r -a pairs <<< "${paths}"
+    IFS="${IFS_SAVE}"
+    for pair in "${pairs[@]}"; do
+      [[ -n "${pair}" ]] || continue
+      source="${pair%%->*}"
+      name="${pair##*->}"
+      docker cp "${container}:${source}" "${target}/${name}" >/dev/null
+    done
+    docker rm -f "${container}" >/dev/null
+    local actual_rie
+    actual_rie="$(shasum -a 256 "${target}/rie" | cut -d' ' -f1)"
+    if [[ "${actual_rie}" != "${rie_sha}" ]]; then
+      echo "build-toolchains: FAIL (${runtime}: emulator is ${actual_rie}, lock pins ${rie_sha})" >&2
+      return 1
+    fi
+    if [[ -n "${release_key}" ]]; then
+      local actual_release
+      actual_release="$(shasum -a 256 "${target}/runtime/runtime-release" 2>/dev/null | cut -d' ' -f1)"
+      if [[ "${actual_release}" != "${release_key}" ]]; then
+        echo "build-toolchains: FAIL (${runtime}: runtime release is ${actual_release}, lock pins ${release_key})" >&2
+        return 1
+      fi
+    fi
+    python3 - "${target}/identity.json" "${runtime}" "${image}" "${actual_rie}" "${release_key}" <<'PY'
+import json
+import sys
+
+path, runtime, image, rie, release = sys.argv[1:6]
+entry = {"image": image, "rie": "sha256:" + rie}
+if release.strip():
+    entry["runtimeReleaseSha256"] = release.strip()
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump({"runtimes": {runtime: entry}}, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PY
+    echo "build-toolchains: extracted ${runtime} lambda runtime from ${image%%@*}" >&2
+  done < <(lambda_runtime_rows | tail -n +2)
+  python3 - "${context}/lambda" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+merged = {}
+for directory in sorted(root.iterdir()):
+    identity = directory / "identity.json"
+    if identity.is_file():
+        merged.update(json.loads(identity.read_text(encoding="utf-8"))["runtimes"])
+        identity.unlink()
+(root / "identity.json").write_text(
+    json.dumps({"runtimes": merged}, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+)
+PY
+}
+
+if [[ "${mode}" != "check" ]]; then
+  prepare_lambda_runtimes || exit 1
+fi
+
 read_lock() { # read_lock <python-expression over the loaded document>
   python3 - "${lock}" "$1" <<'PY'
 import json
@@ -163,7 +256,7 @@ build_profile() {
     --build-arg "JQ_SHA256=${jq_sha}" \
     --build-arg "LOCK_DIGEST=${lock_digest}" \
     --build-arg "PROFILE=${profile}" \
-    "$(dirname "${dockerfile}")" >&2
+    "${context}" >&2
 
   # The versions the profile declares are asserted against the built image, so a
   # base image that silently moved a major fails here rather than in a record.

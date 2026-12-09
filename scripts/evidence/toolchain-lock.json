@@ -120,5 +120,58 @@
         "python": "3.15"
       }
     }
+  },
+  "lambda": {
+    "description": "The AWS Lambda Runtime Interface Emulator and runtime clients the examples harness executes handlers with. They are taken from the same digest-pinned images the vendor publishes, and the extracted emulator is verified by sha256 (the binary is identical in all three images, so a moved image would show up as a changed digest here).",
+    "rieSha256": "beaeaccc001c9e9c6422f5aa78d6d2b591da000453221fa8920f099a313248bb",
+    "runtimes": {
+      "go": {
+        "image": "public.ecr.aws/lambda/provided:al2023@sha256:2dc0f1f26731018b369932201d1dac295edd1730d1280f194486ae093ac39798",
+        "paths": [
+          [
+            "/usr/local/bin/aws-lambda-rie",
+            "rie"
+          ],
+          [
+            "/var/runtime",
+            "runtime"
+          ]
+        ],
+        "runtimeReleaseSha256": ""
+      },
+      "node": {
+        "image": "public.ecr.aws/lambda/nodejs:24@sha256:8466f17dcfbec19afcfefff53964fac7bc3f7975fa132d5fd74dce53004827d0",
+        "paths": [
+          [
+            "/usr/local/bin/aws-lambda-rie",
+            "rie"
+          ],
+          [
+            "/var/runtime",
+            "runtime"
+          ]
+        ],
+        "runtimeReleaseSha256": "230341eb38f67361852774626f532b2ee7164cd060b9c19de2213133b83b757c"
+      },
+      "python": {
+        "image": "public.ecr.aws/lambda/python:3.14@sha256:51985f11b2fb1949619bda27d121f38ef7d4db64423ca6189ab1d7e632527d27",
+        "paths": [
+          [
+            "/usr/local/bin/aws-lambda-rie",
+            "rie"
+          ],
+          [
+            "/var/runtime",
+            "runtime"
+          ],
+          [
+            "/var/lang/lib",
+            "lang-lib"
+          ]
+        ],
+        "runtimeReleaseSha256": "37557d9eef25525709e3250195165edb2220d94b0bf4339cef0fcc340aeb0c8f"
+      }
+    },
+    "releaseNote": "runtimeReleaseSha256 is the sha256 of the image's own /var/runtime/runtime-release, so the runtime client that was extracted is identified by content rather than by a version string a repackaged layer could restate."
   }
 }

@@ -278,12 +278,35 @@ def host_user() -> str:
     return "%d:%d" % (os.getuid(), os.getgid())
 
 
-def declared_environment(policy: Dict[str, Any], phase: str, profile: str) -> Dict[str, str]:
-    """The complete container environment, built from declarations only."""
-    services = policy.get("services") or {}
-    mirror = str(services.get(MIRROR_SERVICE, {}).get("host", "mirror"))
+def gate_services(policy: Dict[str, Any], gate: str) -> Dict[str, Any]:
+    """The services this gate declares.
+
+    A service without a ``gates`` list belongs to every gate; a service with one
+    belongs only to the gates it names. Scoping is data, so a gate cannot widen
+    its own topology and the runner never starts a backend nothing declared.
+    """
+    selected: Dict[str, Any] = {}
+    for name, service in (policy.get("services") or {}).items():
+        declared = service.get("gates")
+        if declared is None or gate in [str(item) for item in declared]:
+            selected[name] = service
+    return selected
+
+
+def declared_environment(
+    policy: Dict[str, Any], phase: str, profile: str, gate: str = ""
+) -> Dict[str, str]:
+    """The complete container environment, built from declarations only.
+
+    Three layers, applied in order: the policy-wide environment, the phase
+    overlay, and the gate overlay. Every layer is encoded data, so the result is
+    a function of the declaration in force rather than of the surrounding host.
+    """
+    services = gate_services(policy, gate) if gate else (policy.get("services") or {})
+    all_services = policy.get("services") or {}
+    mirror = str(all_services.get(MIRROR_SERVICE, {}).get("host", "mirror"))
     substitutions = {"{mirror}": mirror, "{phase}": phase, "{profile}": profile}
-    for name, service in services.items():
+    for name, service in all_services.items():
         substitutions["{%s}" % name] = str(service.get("host", name))
     environment: Dict[str, str] = {}
     overlay = ((policy.get("phases") or {}).get(phase) or {}).get("environment") or {}
@@ -305,6 +328,14 @@ def declared_environment(policy: Dict[str, Any], phase: str, profile: str) -> Di
         for token, replacement in substitutions.items():
             rendered = rendered.replace(token, replacement)
         environment[str(key)] = rendered
+    gate_overlay = (policy.get("gateEnvironment") or {}).get(gate) or {}
+    for key, value in gate_overlay.items():
+        if str(key).startswith("_") or value is None:
+            continue
+        rendered = str(value)
+        for token, replacement in substitutions.items():
+            rendered = rendered.replace(token, replacement)
+        environment[str(key)] = rendered
     for group in ("serviceEnvironment",):
         for key, value in (policy.get(group) or {}).items():
             if str(key).startswith("_"):
@@ -316,7 +347,7 @@ def declared_environment(policy: Dict[str, Any], phase: str, profile: str) -> Di
     return environment
 
 
-def declared_values(policy: Dict[str, Any]) -> Dict[str, str]:
+def declared_values(policy: Dict[str, Any], gate: str = "") -> Dict[str, str]:
     """The exact value every declared variable must carry inside the run.
 
     Rendered through the same builder the container environment uses, so the probe
@@ -325,7 +356,7 @@ def declared_values(policy: Dict[str, Any]) -> Dict[str, str]:
     """
     return {
         key.upper(): value
-        for key, value in declared_environment(policy, "execute", "default").items()
+        for key, value in declared_environment(policy, "execute", "default", gate).items()
     }
 
 
@@ -333,7 +364,12 @@ def _shell_quote(value: str) -> str:
     return "'" + value.replace("'", "'\\''") + "'"
 
 
-def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
+def probe_script(
+    policy: Dict[str, Any],
+    network_mode: str,
+    gate: str = "",
+    expect_resolution: bool = False,
+) -> str:
     """A sentinel probe that must pass before a gate result is believed.
 
     Beyond the absent home, socket and credential surfaces, the probe now also
@@ -365,7 +401,7 @@ def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
             "fi",
             "python3 - %s %s %s <<'PROBE'"
             % (
-                _shell_quote(json.dumps(declared_values(policy), sort_keys=True)),
+                _shell_quote(json.dumps(declared_values(policy, gate), sort_keys=True)),
                 _shell_quote(json.dumps(list(prefixes))),
                 _shell_quote(json.dumps(sorted(names))),
             ),
@@ -399,7 +435,62 @@ def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
             'ok "no container socket"',
         ]
         + egress_probe(network_mode, policy)
+        + resolver_probe(policy, gate, expect_resolution)
     )
+
+
+def resolver_probe(
+    policy: Dict[str, Any], gate: str, expect_resolution: bool
+) -> List[str]:
+    """Prove the resolver answers for the declared services and nothing else.
+
+    The container is given a closed resolver and one hosts entry per declared
+    service, so this is the positive and the negative half of the same claim: the
+    backends this run declared are reachable by name, and a real AWS endpoint name
+    does not resolve at all. A gate whose DNS leaked would pass every other
+    control here and still reach the internet by name.
+    """
+    if not expect_resolution:
+        # The plan path starts no services, so there is nothing to resolve by
+        # name; the negative half is still asserted by the egress control.
+        return []
+    hosts: Dict[str, int] = {
+        str(service.get("host", name)): int(service.get("port", 0) or 0)
+        for name, service in gate_services(policy, gate).items()
+    }
+    if not hosts:
+        return []
+    return [
+        "python3 - %s %s <<'RESOLVER'"
+        % (
+            _shell_quote(json.dumps(hosts, sort_keys=True)),
+            _shell_quote(json.dumps(str((policy.get("network") or {}).get("hostnameProbe", "dynamodb.us-east-1.amazonaws.com")))),
+        ),
+        "import json",
+        "import socket",
+        "import sys",
+        "",
+        "declared = json.loads(sys.argv[1])",
+        "external = json.loads(sys.argv[2])",
+        "problems = []",
+        "for host, port in sorted(declared.items()):",
+        "    try:",
+        "        socket.getaddrinfo(host, port or None)",
+        "    except OSError as error:",
+        "        problems.append('%s does not resolve (%s)' % (host, error))",
+        "if problems:",
+        "    print('isolation-probe: FAIL (declared service names: %s)' % '; '.join(problems))",
+        "    raise SystemExit(1)",
+        "print('isolation-probe: PASS (every declared service name resolves)')",
+        "try:",
+        "    addresses = socket.getaddrinfo(external, 443)",
+        "except OSError:",
+        "    print('isolation-probe: PASS (a real AWS endpoint name does not resolve)')",
+        "else:",
+        "    print('isolation-probe: FAIL (%s resolves to %s)' % (external, sorted({item[4][0] for item in addresses})))",
+        "    raise SystemExit(1)",
+        "RESOLVER",
+    ]
 
 
 def egress_probe(network_mode: str, policy: Dict[str, Any]) -> List[str]:
@@ -731,11 +822,12 @@ def start_services(
     state: Dict[str, Any],
     phase: str,
     networks: Dict[str, str],
+    gate: str = "",
 ) -> List[Dict[str, Any]]:
     """Start the declared services for this phase and return what was started."""
     started: List[Dict[str, Any]] = []
     try:
-        return _start_services(policy, state, phase, networks, started)
+        return _start_services(policy, state, phase, networks, started, gate)
     except Refusal:
         for entry in started:
             docker_cli(["docker", "rm", "-f", str(entry["container"])])
@@ -748,8 +840,9 @@ def _start_services(
     phase: str,
     networks: Dict[str, str],
     started: List[Dict[str, Any]],
+    gate: str = "",
 ) -> List[Dict[str, Any]]:
-    for name, service in (policy.get("services") or {}).items():
+    for name, service in gate_services(policy, gate).items():
         container = _service_names(state["id"], name)
         docker_cli(["docker", "rm", "-f", container])
         image_profile = str(service.get("imageProfile") or state["profile"])
@@ -836,6 +929,56 @@ def _start_services(
     return started
 
 
+def service_addresses(services: List[Dict[str, Any]], network: str) -> Dict[str, str]:
+    """Read back each started service's address on the internal network.
+
+    The gate and the probe reach a service by name, and the name must resolve to
+    an address on the network this run created and verified as internal. Reading
+    it back from the runtime keeps that a fact about the run rather than an
+    assumption about how the runtime names things.
+    """
+    addresses: Dict[str, str] = {}
+    for entry in services:
+        inspected = docker_cli(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % network,
+                str(entry["container"]),
+            ]
+        )
+        if inspected.returncode != 0:
+            raise Refusal(
+                "service-address-unreadable",
+                "%s: %s"
+                % (entry["container"], (inspected.stderr or inspected.stdout or "").strip()),
+            )
+        address = (inspected.stdout or "").strip()
+        if not address:
+            raise Refusal(
+                "service-address-missing",
+                "%s has no address on %s" % (entry["container"], network),
+            )
+        addresses[str(entry["host"])] = address
+    return addresses
+
+
+def resolution_argv(policy: Dict[str, Any], addresses: Dict[str, str]) -> List[str]:
+    """A closed resolver plus one hosts entry per declared service.
+
+    Nothing else resolves: not a name the run did not declare, and not a real AWS
+    endpoint. The resolver control in the probe proves both halves.
+    """
+    argv: List[str] = []
+    dns = (policy.get("network") or {}).get("dns")
+    if dns:
+        argv += ["--dns", str(dns)]
+    for host, address in sorted(addresses.items()):
+        argv += ["--add-host", "%s:%s" % (host, address)]
+    return argv
+
+
 def stop_services(state: Dict[str, Any]) -> None:
     for name in (state.get("services") or []):
         docker_cli(["docker", "rm", "-f", str(name)])
@@ -873,16 +1016,26 @@ print(json.dumps({
 
 
 def run_probe_inside(
-    policy: Dict[str, Any], state: Dict[str, Any], networks: Dict[str, str], log_path: Path
+    policy: Dict[str, Any],
+    state: Dict[str, Any],
+    networks: Dict[str, str],
+    log_path: Path,
+    gate: str = "",
+    environment: Optional[Dict[str, str]] = None,
+    addresses: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     profile = str(state["profile"])
     image = profile_image(policy, profile)
-    environment = declared_environment(policy, str(state.get("phase", "execute")), profile)
+    if environment is None:
+        environment = declared_environment(
+            policy, str(state.get("phase", "execute")), profile, gate
+        )
     container = _service_names(state["id"], "probe")
     docker_cli(["docker", "rm", "-f", container])
     argv = _container_common_argv(policy, container, host_user())
     argv += ["--network", networks["internal"]]
     argv += workspace_mounts(policy, Path(state["workspace"]))
+    argv += resolution_argv(policy, addresses or {})
     argv += ["--workdir", policy["workspace"]["containerPath"]]
     for key, value in sorted(environment.items()):
         argv += ["--env", "%s=%s" % (key, value)]
@@ -916,6 +1069,51 @@ def run_probe_inside(
             "environment-probe-unreadable",
             log_path.read_text(encoding="utf-8", errors="replace").strip()[:400],
         )
+
+
+def run_isolation_probe(
+    policy: Dict[str, Any],
+    state: Dict[str, Any],
+    networks: Dict[str, str],
+    gate: str,
+    environment: Dict[str, str],
+    addresses: Dict[str, str],
+    log_path: Path,
+) -> str:
+    """Run the sentinel, credential, egress and resolver controls for this gate.
+
+    It runs in the topology the gate itself will run in — the same image, the same
+    declared environment, the same networks, the same hosts entries — so what it
+    proves is a property of this execution rather than of a fixture. The script is
+    the one the plan path already uses, which is why a control cannot hold in one
+    place and quietly not hold in the other.
+    """
+    phase = str(state.get("phase", "execute"))
+    container = _service_names(state["id"], "isolation-probe")
+    docker_cli(["docker", "rm", "-f", container])
+    argv = _container_common_argv(policy, container, host_user())
+    for network in gate_networks(policy, phase, networks):
+        argv += ["--network", network]
+    argv += workspace_mounts(policy, Path(state["workspace"]))
+    argv += resolution_argv(policy, addresses)
+    argv += ["--workdir", policy["workspace"]["containerPath"]]
+    for key, value in sorted(environment.items()):
+        argv += ["--env", "%s=%s" % (key, value)]
+    argv += ["--tmpfs", "%s:rw,size=64m,mode=1777" % policy["workspace"]["homePath"]]
+    argv += ["--env", "HOME=%s" % policy["workspace"]["homePath"]]
+    argv += [
+        profile_image(policy, str(state["profile"])),
+        "bash",
+        "-c",
+        probe_script(policy, "restricted", gate, True),
+    ]
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as handle:
+        completed = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT, check=False)
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    if completed.returncode != 0:
+        raise Refusal("isolation-probe-failed", text.strip()[:600])
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -1044,17 +1242,40 @@ def exec_mode(args: argparse.Namespace) -> int:
     else:
         state["closureDigest"] = ""
     networks = ensure_networks(policy)
-    services = start_services(policy, state, phase, networks)
+    services = start_services(policy, state, phase, networks, args.gate)
     state["services"] = [service["container"] for service in services]
+    addresses = service_addresses(services, networks["internal"])
     (state_dir / "state.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     try:
         log_path = Path(args.log) if args.log else state_dir / "logs" / ("%s.log" % args.gate)
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        declared = declared_environment(policy, phase, str(state["profile"]), args.gate)
+        for pair in getattr(args, "env", None) or []:
+            key, _, value = str(pair).partition("=")
+            if not key or not value:
+                raise Refusal("argv-invalid", "--env must be KEY=VALUE")
+            declared[key] = value
         environment = run_probe_inside(
-            policy, state, networks, state_dir / "logs" / ("%s-probe.log" % args.gate)
+            policy,
+            state,
+            networks,
+            state_dir / "logs" / ("%s-probe.log" % args.gate),
+            args.gate,
+            declared,
+            addresses,
         )
-        probe_text = (state_dir / "logs" / ("%s-probe.log" % args.gate)).read_text(
-            encoding="utf-8", errors="replace"
+        # The isolation controls run in the gate's own topology: same image, same
+        # declared environment, same networks, same hosts entries. A run whose
+        # sandbox leaked a credential, a socket, egress or a name it did not
+        # declare fails here, before any approved command executes.
+        probe_text = run_isolation_probe(
+            policy,
+            state,
+            networks,
+            args.gate,
+            declared,
+            addresses,
+            state_dir / "logs" / ("%s-isolation-probe.log" % args.gate),
         )
         container = _service_names(state["id"], "gate")
         docker_cli(["docker", "rm", "-f", container])
@@ -1063,13 +1284,8 @@ def exec_mode(args: argparse.Namespace) -> int:
             container_argv += ["--network", network]
         container_argv += workspace_mounts(policy, Path(state["workspace"]))
         container_argv += cache_mounts(policy, state)
+        container_argv += resolution_argv(policy, addresses)
         container_argv += ["--workdir", policy["workspace"]["containerPath"]]
-        declared = declared_environment(policy, phase, str(state["profile"]))
-        for pair in getattr(args, "env", None) or []:
-            key, _, value = str(pair).partition("=")
-            if not key or not value:
-                raise Refusal("argv-invalid", "--env must be KEY=VALUE")
-            declared[key] = value
         for key, value in sorted(declared.items()):
             container_argv += ["--env", "%s=%s" % (key, value)]
         container_argv += ["--tmpfs", "%s:rw,size=64m,mode=1777" % policy["workspace"]["homePath"]]
@@ -1129,10 +1345,12 @@ def exec_mode(args: argparse.Namespace) -> int:
             },
             "closureDigest": state.get("closureDigest", ""),
             "probe": {
-                "logPath": str(state_dir / "logs" / ("%s-probe.log" % args.gate)),
+                "logPath": str(state_dir / "logs" / ("%s-isolation-probe.log" % args.gate)),
                 "logSha256": "sha256:"
                 + hashlib.sha256(probe_text.encode("utf-8")).hexdigest(),
                 "passed": "isolation-probe: FAIL" not in probe_text,
+                "environmentLogPath": str(state_dir / "logs" / ("%s-probe.log" % args.gate)),
+                "services": sorted(addresses),
             },
             "startedAt": datetime.fromtimestamp(started, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "finishedAt": datetime.fromtimestamp(finished, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

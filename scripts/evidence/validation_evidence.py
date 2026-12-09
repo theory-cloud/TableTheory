@@ -172,7 +172,7 @@ COMMAND_KEYS = {
 # rather than prose, so a record cannot describe an isolated execution without
 # naming the image, toolchain lock, phase, and service topology that performed
 # it, and cannot claim a containment level the runner does not implement.
-CONTAINED_RUNNERS = {"host", "isolated"}
+CONTAINED_RUNNERS = {"isolated"}
 
 
 class EvidenceError(Exception):
@@ -1477,7 +1477,6 @@ def execute_command(
     extra_env: dict[str, str] | None = None,
     executor: ContainedRunner | None = None,
     profile_id: str = "default",
-    host_runner: bool = False,
 ) -> dict[str, Any]:
     """Execute one approved command in the contained runner.
 
@@ -1487,7 +1486,7 @@ def execute_command(
     (if it asked) a container socket. Passing ``executor`` is therefore required,
     and a caller that has none is refused rather than downgraded.
     """
-    if executor is None and not host_runner:
+    if executor is None:
         raise EvidenceError(
             f"gate {gate_id} command {command['id']} has no contained runner; "
             "evidence is never produced by executing an approved command on the host"
@@ -1506,67 +1505,6 @@ def execute_command(
     if command.get("consumeLog"):
         consume_relative = f".tt-cache/consumed-{gate_id}-{command['id']}.log"
         env["TABLE_THEORY_EVIDENCE_CONSUME_LOG"] = "/work/" + consume_relative
-    if host_runner:
-        # One gate declares host execution, and the declaration is data: the
-        # registry entry carries the reason and the command paths that force it.
-        # The record says so in its own field rather than looking contained.
-        print(
-            f"validation-evidence: running gate={gate_id} command={command['id']} "
-            f"profile={profile_id} (declared host runner)",
-            file=sys.stderr,
-        )
-        env = os.environ.copy()
-        env.update(command_environment({}, command))
-        if extra_env:
-            env.update(extra_env)
-        consume_host: Path | None = None
-        if command.get("consumeLog"):
-            handle_fd, consume_name = tempfile.mkstemp(
-                prefix=f".consumed-{gate_id}-", suffix=".log", dir=log_directory
-            )
-            os.close(handle_fd)
-            consume_host = Path(consume_name)
-            env["TABLE_THEORY_EVIDENCE_CONSUME_LOG"] = str(consume_host)
-        with log_path.open("wb") as handle:
-            process = subprocess.Popen(
-                command["argv"],
-                cwd=root,
-                stdout=handle,
-                stderr=subprocess.STDOUT,
-                shell=False,
-                start_new_session=True,
-                env=env,
-            )
-            processes.add(process)
-            try:
-                exit_code = process.wait()
-            finally:
-                processes.remove(process)
-        finished = utc_now()
-        entry = {
-            "id": command["id"],
-            "argv": command["argv"],
-            "exitCode": exit_code,
-            "startedAt": format_timestamp(started),
-            "finishedAt": format_timestamp(finished),
-            "durationSeconds": round((finished - started).total_seconds(), 3),
-            "logDigest": sha256_bytes(log_path.read_bytes()),
-            "logRef": str(log_path.relative_to(root)),
-            "executed": True,
-            "reused": False,
-            "contained": {"runner": "host", "profile": profile_id},
-        }
-        if consume_host is not None:
-            entry["_consumed"] = parse_consumed_log(consume_host)
-            try:
-                consume_host.unlink()
-            except FileNotFoundError:
-                pass
-        print(
-            f"validation-evidence: gate={gate_id} command={command['id']} exit={exit_code}",
-            file=sys.stderr,
-        )
-        return entry
     result = executor.run(
         gate_id=gate_id,
         profile_id=profile_id,
@@ -1759,7 +1697,6 @@ def execute_gate_commands(
             extra_env=extra_env,
             executor=executor,
             profile_id=plan.profile_id,
-            host_runner=str(plan.gate.get("runner", "isolated")) == "host",
         )
         consumed.extend(entry.pop("_consumed", []))
         entry["inputsDigest"] = command_plan.inputs_digest
@@ -2165,19 +2102,14 @@ def collect(args: argparse.Namespace) -> int:
     environments: dict[str, dict[str, Any]] = {}
     for gate_id in gate_ids:
         gate = registry.gates[gate_id]
-        if str(gate.get("runner", "isolated")) == "host":
-            declaration = gate.get("hostRunner") or {}
-            if not declaration.get("reason") or not declaration.get("commandPaths"):
-                raise EvidenceError(
-                    f"gate {gate_id} declares host execution without a reason and the command "
-                    "paths that force it; a host runner must be reviewed, not assumed"
-                )
-            print(
-                f"validation-evidence: gate={gate_id} runner=host reason={declaration['reason']}",
-                file=sys.stderr,
+        if str(gate.get("runner", "isolated")) != "isolated":
+            # There is one approved runner. A gate that names another one is
+            # refused by name rather than executed here, because "which runner"
+            # is the whole of the isolation claim a record makes.
+            raise EvidenceError(
+                f"gate {gate_id} declares runner {gate.get('runner')!r}; the only approved "
+                "runner is 'isolated'"
             )
-            environments[gate_id] = probe_environment()
-            continue
         environments[gate_id] = executor.environment(profile_ids[gate_id])
     require_live_environment(registry, gate_ids, profile_ids, environments)
     before = load_snapshot(root, registry)
@@ -2358,8 +2290,6 @@ def validate_contained_declaration(declaration: Any, command_id: str, profile_id
         raise EvidenceError(
             f"{label} profile {declaration.get('profile')!r} does not match proof profile {profile_id!r}"
         )
-    if runner == "host":
-        return
     # An isolated claim is only credible with the image, lock, phase, service
     # topology, and isolation-probe log that produced the command.
     for key in ("image", "imageId", "toolchainLock", "phase", "isolationProbeLogSha256"):

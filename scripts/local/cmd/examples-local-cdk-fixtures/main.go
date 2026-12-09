@@ -347,7 +347,8 @@ func assertLocalEnvironment() error {
 			host = host[:index]
 		}
 		switch strings.ToLower(host) {
-		case "127.0.0.1", "::1", "localhost":
+		// Loopback, plus the gateway of the container this process runs in.
+		case "127.0.0.1", "::1", "localhost", "host.docker.internal", "gateway.docker.internal":
 		default:
 			return fmt.Errorf("%s host %q is not loopback; refusing to run", name, host)
 		}

@@ -133,7 +133,9 @@ func assertLocalEndpoint(raw string) error {
 		return fmt.Errorf("KMS endpoint %q is not HTTP; refusing to provision", raw)
 	}
 	switch strings.ToLower(parsed.Hostname()) {
-	case "127.0.0.1", "::1", "localhost":
+	// Loopback, plus the gateway of the container this process runs in: it resolves
+	// to the machine that runs the container and nowhere else.
+	case "127.0.0.1", "::1", "localhost", "host.docker.internal", "gateway.docker.internal":
 		return nil
 	default:
 		return fmt.Errorf("KMS endpoint host %q is not loopback; refusing to provision", parsed.Hostname())

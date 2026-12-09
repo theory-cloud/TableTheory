@@ -175,11 +175,18 @@ func assertLocalEndpoint(name, resolved, expected string) error {
 	if err != nil {
 		return fmt.Errorf("parse %s endpoint: %w", name, err)
 	}
+	// Loopback is local. So is the gateway of the container this process runs in:
+	// it resolves to the machine that runs the container and to nothing else, which
+	// is the same statement the examples' own endpoint guard makes. No other host
+	// is accepted, so a stray override can never point a row at a hosted endpoint.
 	switch strings.ToLower(parsed.Hostname()) {
-	case "127.0.0.1", "::1", "localhost":
+	case "127.0.0.1", "::1", "localhost", "host.docker.internal", "gateway.docker.internal":
 		return nil
 	default:
-		return fmt.Errorf("%s endpoint host %q is not loopback; refusing to run", name, parsed.Hostname())
+		return fmt.Errorf(
+			"%s endpoint host %q is neither loopback nor the container gateway; refusing to run",
+			name, parsed.Hostname(),
+		)
 	}
 }
 

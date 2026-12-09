@@ -548,8 +548,14 @@ def main() -> int:
         if token not in docs:
             fail(f"docs must document the operator surface: missing {token!r}")
 
+    rubric_profile = (gates["rubric"].get("profiles") or ["default"])[0]
     result = subprocess.run(
-        ["git", "check-ignore", "-q", "gov-infra/evidence/validation/rubric/default.json"],
+        [
+            "git",
+            "check-ignore",
+            "-q",
+            "gov-infra/evidence/validation/rubric/%s.json" % rubric_profile,
+        ],
         cwd=ROOT,
         check=False,
     )

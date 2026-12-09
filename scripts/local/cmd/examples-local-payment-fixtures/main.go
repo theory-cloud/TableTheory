@@ -672,7 +672,8 @@ func assertLoopbackEndpoint(name, value string) error {
 		return fmt.Errorf("%s is not a URL: %w", name, err)
 	}
 	switch strings.ToLower(parsed.Hostname()) {
-	case "127.0.0.1", "::1", "localhost":
+	// Loopback, plus the gateway of the container this process runs in.
+	case "127.0.0.1", "::1", "localhost", "host.docker.internal", "gateway.docker.internal":
 		return nil
 	default:
 		return fmt.Errorf("%s host %q is not loopback; refusing to run", name, parsed.Hostname())

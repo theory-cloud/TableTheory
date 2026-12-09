@@ -87,11 +87,9 @@ jobs:
       # declared gate profile has neither path, which is what keeps a
       # produced-but-unverified record out of the tree.
       #
-      # The profile names are the producing path, not a label of convenience: the
-      # product gates are produced inside the contained Linux arm64 toolchain, and
-      # examples-local is the one gate that declares host execution (its own command
-      # set starts a container runtime), so it keeps the host profile it is produced
-      # under.
+      # The profile names are the producing path, not a label of convenience: every
+      # gate is produced inside the contained Linux arm64 toolchain image, so every
+      # step names the profile that image produces. No gate runs on the host.
       - name: Verify the recorded TypeScript suite
         run: bash scripts/evidence/verify-gate.sh --gate ts --profile linux-arm64
 
@@ -99,7 +97,7 @@ jobs:
         run: bash scripts/evidence/verify-gate.sh --gate py --profile linux-arm64
 
       - name: Verify the recorded examples harness
-        run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile linux-arm64
 
       # Floor records prove the supported runtimes: each is produced in the floor
       # profile's own digest-pinned toolchain image through the contained path

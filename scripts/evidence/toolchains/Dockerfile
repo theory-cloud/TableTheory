@@ -112,6 +112,12 @@ RUN set -eu; \
     gcc --version | head -n1; \
     make --version | head -n1
 
+# The AWS Lambda emulator and runtime clients, extracted from their digest-pinned
+# images by scripts/evidence/build-toolchains.sh. A contained examples run executes
+# handlers under this emulator with no container runtime of its own; the harness
+# verifies the tree against its identity document before it runs anything.
+COPY lambda /opt/lambda
+
 LABEL tt.toolchain.lock="${LOCK_DIGEST}" \
       tt.toolchain.profile="${PROFILE}" \
       tt.toolchain.go="${GO_VERSION}" \

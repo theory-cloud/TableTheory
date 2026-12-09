@@ -14,18 +14,6 @@
     }
   },
   "proofProfiles": {
-    "default": {
-      "description": "Host producing profile, retained for the one gate whose own command set starts a container runtime (the local examples harness launches per-example Lambda runtime containers). Every other gate is produced in a contained toolchain image; see runner in each gate entry.",
-      "environment": {
-        "go": "go1.27.4",
-        "node": "24",
-        "python": "3.14",
-        "platform": {
-          "os": "darwin",
-          "arch": "arm64"
-        }
-      }
-    },
     "floor-node22": {
       "description": "Node 22 runtime-floor proof for the TypeScript package and its integration suite, produced in a digest-pinned Linux arm64 container",
       "environment": {
@@ -704,11 +692,10 @@
         "platform"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
-      "description": "Local examples harness: every classified example runs against the checked-in, digest-pinned local profile and asserts its real outcome",
+      "description": "Local examples harness: every classified example against the digest-pinned local backend topology, with Lambda handlers executed under the runtime interface emulator inside the contained toolchain image",
       "resources": [
-        "docker",
         "repo-write",
         "network"
       ],
@@ -735,14 +722,7 @@
           ]
         }
       ],
-      "runner": "host",
-      "hostRunner": {
-        "reason": "the examples harness starts a container runtime of its own: scripts/local/run_examples_local.py:900-914 brings up a private compose stack and scripts/local/lambda_runtime.py:370-418 launches one Lambda RIE container per example, so its commands need a container socket that the isolation invariant forbids. Containing it requires re-modelling the harness onto runner-started services, which is not this change.",
-        "commandPaths": [
-          "scripts/local/run_examples_local.py",
-          "scripts/local/lambda_runtime.py"
-        ]
-      }
+      "runner": "isolated"
     }
   }
 }
