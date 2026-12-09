@@ -369,6 +369,7 @@ def probe_script(
     network_mode: str,
     gate: str = "",
     expect_resolution: bool = False,
+    expect_egress: bool = False,
 ) -> str:
     """A sentinel probe that must pass before a gate result is believed.
 
@@ -434,7 +435,7 @@ def probe_script(
             'if [ -e /var/run/docker.sock ]; then fail "a container socket is present"; fi',
             'ok "no container socket"',
         ]
-        + egress_probe(network_mode, policy)
+        + egress_probe(network_mode, policy, expect_egress)
         + resolver_probe(policy, gate, expect_resolution)
     )
 
@@ -493,14 +494,38 @@ def resolver_probe(
     ]
 
 
-def egress_probe(network_mode: str, policy: Dict[str, Any]) -> List[str]:
-    """Both modes must observe that the internet is unreachable from the container.
+def egress_probe(
+    network_mode: str, policy: Dict[str, Any], expect_egress: bool = False
+) -> List[str]:
+    """Assert what this phase is declared to be able to reach, and nothing more.
 
-    ``restricted`` is not a promise that something was allowed; it is an internal
-    docker network, which the runner checks host-side and which by construction
-    has no route off the host. Claiming an allowlist that was never probed would
-    be a claim without proof, so the same negative probe runs in both modes.
+    The execute phase runs on an internal docker network, which the runner checks
+    host-side and which by construction has no route off the host, so its probe
+    must observe that the internet is unreachable. The capture phase is the one
+    phase that is *declared* to reach a declared origin; there the same control
+    runs the other way round, because a capture phase that silently could not
+    reach anything would record an empty closure and look like a successful
+    provisioning run. Neither phase is trusted to assert its own privilege: the
+    question the probe answers is "is this run what the phase says it is?".
     """
+    if expect_egress:
+        return [
+            "if command -v bash >/dev/null 2>&1; then",
+            "  if timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' >/dev/null 2>&1; then",
+            "    ok 'egress reachable in the declared capture phase'",
+            "  else",
+            "    fail 'the capture phase cannot reach an origin, so it would pin nothing'",
+            "  fi",
+            "elif command -v python3 >/dev/null 2>&1; then",
+            "  if python3 -c 'import socket; socket.create_connection((\"1.1.1.1\", 443), timeout=5).close()' >/dev/null 2>&1; then",
+            "    ok 'egress reachable in the declared capture phase'",
+            "  else",
+            "    fail 'the capture phase cannot reach an origin, so it would pin nothing'",
+            "  fi",
+            "else",
+            "  fail 'no client is available to prove the capture phase can reach an origin'",
+            "fi",
+        ]
     label = "no egress (network none)" if network_mode == "none" else (
         "no egress (internal network %s)" % policy["network"]["restrictedNetworkName"]
     )
@@ -1105,7 +1130,13 @@ def run_isolation_probe(
         profile_image(policy, str(state["profile"])),
         "bash",
         "-c",
-        probe_script(policy, "restricted", gate, True),
+        probe_script(
+            policy,
+            "restricted",
+            gate,
+            True,
+            "egress" in (((policy.get("phases") or {}).get(phase) or {}).get("gateNetworks") or []),
+        ),
     ]
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("wb") as handle:
