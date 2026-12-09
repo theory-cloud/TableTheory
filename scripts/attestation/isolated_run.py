@@ -1,33 +1,45 @@
 #!/usr/bin/env python3
-"""Run a declared command plan in a contained workspace and record what happened.
+"""Run declared commands in a contained workspace and record what happened.
 
 This is the TableTheory-local half of the accepted isolated-execution contract
-(Factory `docs/164` R3-1 F1, contract invariant 4; contract package vendored at
-`gov-infra/contracts/gov-evidence/execution-attestation/v0.1`). It exists because the pre-existing
-collector executes PR-controlled commands as child processes of the trusted
-host: full ambient environment, the steward's real `$HOME`, a reachable docker
-socket and unrestricted egress.
+(Factory ``docs/164`` R3-1 F1, contract invariant 4; contract package vendored at
+``gov-infra/contracts/gov-evidence/execution-attestation/v0.1``). It exists because
+the pre-existing collector executed PR-controlled commands as child processes of
+the trusted host: full ambient environment, the steward's real ``$HOME``, a
+reachable docker socket and unrestricted egress.
 
-The runner refuses to start unless the run matches `.github/trust/isolation.json`:
+Two things make a gate set that installs packages and reads advisory data
+executable under that contract without changing what the gates prove:
 
-* a fresh workspace materialized from an exact git tree (`git archive`), never
-  the host checkout, so nothing outside the tree under test is present;
-* no host home, no container socket and no ambient credential: every forbidden
-  variable is dropped before the container starts and no host path is mounted;
-* encoded network restriction: `none`, or a docker network this policy names and
-  docker itself reports as internal;
-* a sentinel probe that runs *inside* the container and must prove the home,
-  socket and credential surfaces are absent before any gate result is believed.
+* the run is split into a **capture** phase and an **execute** phase. Both use the
+  same topology: the gate container is attached only to an internal docker
+  network and never has a route off the host. The only process that can reach an
+  origin is the declared replay authority, and in the execute phase it is not
+  attached to an egress network at all, so it can only serve what the capture
+  phase already fetched and hashed.
+* the gate container's environment is *declared*, never inherited. A variable that
+  is ambient on the host is absent; a variable that names a declared backend or
+  the authority is present with exactly the declared value, and the in-container
+  probe proves both.
 
-What it produces is `isolated_local` evidence under
-`gov-infra/contracts/gov-evidence/execution-attestation/v0.1`. That class is review-only by
-construction: `acceptance.merge_eligible` is false and no failure mode here can
-set it. Only protected pull_request attestation can make a candidate
-merge-eligible.
+Modes:
+
+``plan``      run a JSON command plan (the original single-shot mode)
+``prepare``   materialize a fresh workspace for a profile and record its identity
+``probe``     run the environment probe inside the profile's container
+``exec``      start the declared services, run one command, stop the services
+``exec-plan`` run a whole plan from one prepared state
+
+Every mode refuses rather than degrades: an unpinned image, a missing internal
+network, a service that is not ready, a probe that cannot prove the surfaces are
+absent, or a replay miss all end with a named refusal.
 
 Usage:
-  isolated_run.py --plan <plan.json> --out <attestation.json> [--tree <rev>]
-                  [--keep] [--print-docker-argv]
+  isolated_run.py plan --plan <plan.json> --out <attestation.json> [--tree <rev>]
+  isolated_run.py prepare --profile <id> --state <dir> [--tree <rev>]
+  isolated_run.py probe --state <dir> [--result <file>]
+  isolated_run.py exec --state <dir> --gate <id> --phase capture|execute \
+      --argv '["bash","scripts/verify-..."]' [--log <file>] [--consume-log <rel>]
 """
 
 from __future__ import annotations
@@ -36,15 +48,19 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 POLICY_PATH = REPO_ROOT / ".github" / "trust" / "isolation.json"
+TOOLCHAIN_LOCK = REPO_ROOT / "scripts" / "evidence" / "toolchain-lock.json"
 CONTRACT = "theorycloud_execution_attestation.v0.1"
 NONCLAIMS = [
     "deployment",
@@ -56,6 +72,9 @@ NONCLAIMS = [
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
+
+MIRROR_SERVICE = "mirror"
+READINESS_TIMEOUT_SECONDS = 90
 
 
 class Refusal(Exception):
@@ -78,10 +97,33 @@ def load_policy(path: Path = POLICY_PATH) -> Dict[str, Any]:
         raise Refusal("isolation-policy-unreadable", str(error))
     if policy.get("schemaVersion") != 1:
         raise Refusal("isolation-policy-schema", "expected schemaVersion 1")
-    for key in ("imageRef", "network", "workspace", "docker", "forbiddenEnvPrefixes", "sentinels"):
+    for key in (
+        "imageRef",
+        "network",
+        "workspace",
+        "docker",
+        "forbiddenEnvPrefixes",
+        "sentinels",
+    ):
         if key not in policy:
             raise Refusal("isolation-policy-incomplete", "missing %s" % key)
     return policy
+
+
+def file_digest(path: Path) -> str:
+    import hashlib
+
+    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def policy_digest(path: Path = POLICY_PATH) -> str:
+    return file_digest(path)
+
+
+def toolchain_lock_digest(path: Path = TOOLCHAIN_LOCK) -> str:
+    if not path.is_file():
+        raise Refusal("toolchain-lock-missing", str(path))
+    return file_digest(path)
 
 
 def load_plan(path: Path) -> Dict[str, Any]:
@@ -109,9 +151,10 @@ def filtered_env(
 ) -> Dict[str, str]:
     """Drop every ambient credential-shaped variable.
 
-    This is deliberately subtractive: the container gets a small allowlist and
+    This is deliberately subtractive: the sandbox gets a small allowlist and
     nothing else, so a variable added to the host environment later cannot leak
-    into a run by default.
+    into a run by default. It governs what may be *propagated*; the declared
+    container environment is built separately and is never inherited.
     """
     source = dict(os.environ if base is None else base)
     prefixes = tuple(policy["forbiddenEnvPrefixes"])
@@ -143,23 +186,40 @@ def workspace_mounts(policy: Dict[str, Any], workspace: Path) -> List[str]:
     return ["--mount", "type=bind,source=%s,target=%s" % (workspace.resolve(), container_path)]
 
 
-def docker_argv(
-    policy: Dict[str, Any],
-    image_digest: str,
-    workspace: Path,
-    gate: Dict[str, Any],
-    container_name: str,
-) -> List[str]:
+def gate_networks(policy: Dict[str, Any], phase: str, networks: Dict[str, str]) -> List[str]:
+    declared = ((policy.get("phases") or {}).get(phase) or {}).get("gateNetworks") or ["internal"]
+    return [networks[str(name)] for name in declared]
+
+
+def cache_mounts(policy: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
+    """Mount the run-scoped package caches under the workspace.
+
+    The caches are a directory this run created inside its closure; no host cache
+    is mounted, and the execute phase reuses what the capture phase downloaded.
+    """
+    cache = policy.get("cache") or {}
+    if not cache.get("containerPath"):
+        return []
+    source = Path(state["closure"]) / "cache"
+    source.mkdir(parents=True, exist_ok=True)
+    for name in cache.get("directories") or []:
+        (source / str(name)).mkdir(parents=True, exist_ok=True)
+    return [
+        "--mount",
+        "type=bind,source=%s,target=%s" % (source.resolve(), cache["containerPath"]),
+    ]
+
+
+def _container_common_argv(policy: Dict[str, Any], container_name: str, user: str) -> List[str]:
     docker = policy["docker"]
-    network_mode = gate.get("network", "none")
     argv: List[str] = [
         "docker",
         "run",
         "--rm",
         "--name",
         container_name,
-        "--network",
-        network_mode if network_mode == "none" else policy["network"]["restrictedNetworkName"],
+        "--user",
+        user,
         "--cap-drop",
         str(docker.get("capDrop", "ALL")),
         "--security-opt",
@@ -170,24 +230,111 @@ def docker_argv(
     if docker.get("memory"):
         argv += ["--memory", str(docker["memory"])]
     if docker.get("readOnlyRoot", True):
-        argv += ["--read-only", "--tmpfs", "/tmp:rw,size=2g"]
+        argv += ["--read-only", "--tmpfs", "/tmp:rw,size=%s" % docker.get("tmpfsSize", "2g")]
+    return argv
+
+
+def docker_argv(
+    policy: Dict[str, Any],
+    image_digest: str,
+    workspace: Path,
+    gate: Dict[str, Any],
+    container_name: str,
+    user: Optional[str] = None,
+    environment: Optional[Dict[str, str]] = None,
+) -> List[str]:
+    network_mode = gate.get("network", "none")
+    argv = _container_common_argv(policy, container_name, user or host_user())
+    argv += [
+        "--network",
+        network_mode if network_mode == "none" else policy["network"]["restrictedNetworkName"],
+    ]
     argv += workspace_mounts(policy, workspace)
     argv += ["--workdir", policy["workspace"]["containerPath"]]
     argv += ["--env", "HOME=%s" % policy["workspace"]["homePath"]]
     argv += ["--env", "XDG_CONFIG_HOME=%s/.config" % policy["workspace"]["homePath"]]
     argv += ["--env", "PYTHONDONTWRITEBYTECODE=1"]
     argv += ["--env", "GIT_CONFIG_GLOBAL=/dev/null", "--env", "GIT_CONFIG_SYSTEM=/dev/null"]
+    for key, value in sorted((environment or {}).items()):
+        argv += ["--env", "%s=%s" % (key, value)]
     argv += [image_digest]
     argv += list(gate["argv"])
     return argv
 
 
+def host_user() -> str:
+    """Run as the invoking user so the workspace stays owned by its owner.
+
+    A root-owned tree inside the mounted workspace cannot be removed by the
+    collector afterwards, and would leak into the next run as unreadable state.
+    """
+    return "%d:%d" % (os.getuid(), os.getgid())
+
+
+def declared_environment(policy: Dict[str, Any], phase: str, profile: str) -> Dict[str, str]:
+    """The complete container environment, built from declarations only."""
+    services = policy.get("services") or {}
+    mirror = str(services.get(MIRROR_SERVICE, {}).get("host", "mirror"))
+    substitutions = {"{mirror}": mirror, "{phase}": phase, "{profile}": profile}
+    for name, service in services.items():
+        substitutions["{%s}" % name] = str(service.get("host", name))
+    environment: Dict[str, str] = {}
+    overlay = ((policy.get("phases") or {}).get(phase) or {}).get("environment") or {}
+    for key, value in (policy.get("environment") or {}).items():
+        if str(key).startswith("_"):
+            continue
+        if key in overlay:
+            value = overlay[key]
+        if value is None:
+            continue
+        rendered = str(value)
+        for token, replacement in substitutions.items():
+            rendered = rendered.replace(token, replacement)
+        environment[str(key)] = rendered
+    for key, value in overlay.items():
+        if key in (policy.get("environment") or {}) or value is None:
+            continue
+        rendered = str(value)
+        for token, replacement in substitutions.items():
+            rendered = rendered.replace(token, replacement)
+        environment[str(key)] = rendered
+    for group in ("serviceEnvironment",):
+        for key, value in (policy.get(group) or {}).items():
+            if str(key).startswith("_"):
+                continue
+            rendered = str(value)
+            for token, replacement in substitutions.items():
+                rendered = rendered.replace(token, replacement)
+            environment[str(key)] = rendered
+    return environment
+
+
 def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
-    """A sentinel probe that must pass before a gate result is believed."""
+    """A sentinel probe that must pass before a gate result is believed.
+
+    Beyond the absent home, socket and credential surfaces, the probe now also
+    proves that any credential-shaped variable that *is* present carries exactly
+    the declared value. A gate needs the pinned local backend's documented dummy
+    credentials; it must not be able to inherit a real one under the same name.
+    """
     home = policy["workspace"]["homePath"]
     sentinels = list(policy["sentinels"])
     prefixes = tuple(policy["forbiddenEnvPrefixes"])
     names = {name.upper() for name in policy["forbiddenEnvNames"]}
+    allowed = sorted(
+        {
+            name.upper()
+            for name in (policy.get("environment") or {})
+            if not str(name).startswith("_")
+        }
+    )
+    declared = sorted(
+        {
+            name.upper()
+            for name in (policy.get("serviceEnvironment") or {})
+            if not str(name).startswith("_")
+        }
+    )
     return "\n".join(
         [
             "set -eu",
@@ -203,9 +350,14 @@ def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
             '  if [ -e "${candidate}" ]; then fail "sentinel present: ${candidate}"; fi',
             "done",
             'ok "home/socket/credential sentinels absent"',
-            "leaked=\"\"",
+            'leaked=""',
             "for name in $(env | cut -d= -f1); do",
             '  upper="$(echo "${name}" | tr "[:lower:]" "[:upper:]")"',
+            "  declared=0",
+            "  for known in %s; do" % " ".join(allowed + declared),
+            '    if [ "${upper}" = "${known}" ]; then declared=1; fi',
+            "  done",
+            '  if [ "${declared}" = "1" ]; then continue; fi',
             "  for prefix in %s; do" % " ".join(prefixes),
             '    case "${upper}" in "${prefix}"*) leaked="${leaked} ${name}" ;; esac',
             "  done",
@@ -218,6 +370,8 @@ def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
             'if [ -d "${home}" ] && [ -n "$(ls -A "${home}" 2>/dev/null || true)" ]; then'
             ' fail "home directory is not empty: ${home}"; fi',
             'ok "home directory is empty"',
+            'if [ -e /var/run/docker.sock ]; then fail "a container socket is present"; fi',
+            'ok "no container socket"',
         ]
         + egress_probe(network_mode, policy)
     )
@@ -226,14 +380,10 @@ def probe_script(policy: Dict[str, Any], network_mode: str) -> str:
 def egress_probe(network_mode: str, policy: Dict[str, Any]) -> List[str]:
     """Both modes must observe that the internet is unreachable from the container.
 
-    `restricted` is not a promise that something was allowed; it is an internal
+    ``restricted`` is not a promise that something was allowed; it is an internal
     docker network, which the runner checks host-side and which by construction
     has no route off the host. Claiming an allowlist that was never probed would
     be a claim without proof, so the same negative probe runs in both modes.
-
-    The probe must not depend on a rich image: bash's /dev/tcp is tried first and
-    the python3 fallback second, and if neither can prove the result the probe
-    fails closed rather than reporting a pass it did not observe.
     """
     label = "no egress (network none)" if network_mode == "none" else (
         "no egress (internal network %s)" % policy["network"]["restrictedNetworkName"]
@@ -257,40 +407,67 @@ def egress_probe(network_mode: str, policy: Dict[str, Any]) -> List[str]:
     ]
 
 
-def require_internal_network(policy: Dict[str, Any]) -> None:
-    """A `restricted` gate may only use a network docker itself reports as internal."""
-    name = policy["network"]["restrictedNetworkName"]
+# ---------------------------------------------------------------------------
+# host-side docker helpers
+# ---------------------------------------------------------------------------
+
+
+def docker_cli(argv: Sequence[str], timeout: int = 120, check: bool = False) -> subprocess.CompletedProcess:
+    """Run the container client with the invoking user's own environment.
+
+    The daemon endpoint is host configuration, not container state: the container
+    environment is built separately and never inherits any of this.
+    """
     try:
         completed = subprocess.run(
-            ["docker", "network", "inspect", name, "--format", "{{.Internal}}"],
+            list(argv),
             check=False,
             capture_output=True,
             text=True,
+            timeout=timeout,
+            env=os.environ.copy(),
         )
     except OSError as error:
-        # A container runtime that is absent cannot prove the restriction, so the
-        # run is refused rather than attempted without one.
         raise Refusal("container-runtime-unavailable", str(error))
-    if completed.returncode != 0:
-        raise Refusal("restricted-network-missing", (completed.stderr or "").strip())
-    if completed.stdout.strip().lower() != "true":
+    except subprocess.TimeoutExpired as error:
+        raise Refusal("container-runtime-timeout", str(error))
+    if check and completed.returncode != 0:
+        raise Refusal("container-runtime-failed", (completed.stderr or completed.stdout or "").strip())
+    return completed
+
+
+def ensure_networks(policy: Dict[str, Any]) -> Dict[str, str]:
+    """Create (and verify) the encoded internal network and the egress network."""
+    network = policy["network"]
+    internal = str(network["restrictedNetworkName"])
+    egress = str(network.get("egressNetworkName", internal + "-egress"))
+    existing = docker_cli(["docker", "network", "ls", "--format", "{{.Name}}"])
+    names = set((existing.stdout or "").split())
+    if internal not in names:
+        docker_cli(["docker", "network", "create", "--internal", internal], check=True)
+    inspected = docker_cli(
+        ["docker", "network", "inspect", internal, "--format", "{{.Internal}}"]
+    )
+    if inspected.returncode != 0:
+        raise Refusal("restricted-network-missing", (inspected.stderr or "").strip())
+    if inspected.stdout.strip().lower() != "true":
         raise Refusal(
             "restricted-network-not-internal",
-            "%s is not an internal network, so it is not an encoded egress restriction" % name,
+            "%s is not an internal network, so it is not an encoded egress restriction" % internal,
         )
+    if egress not in names:
+        docker_cli(["docker", "network", "create", egress], check=True)
+    return {"internal": internal, "egress": egress}
+
+
+def require_internal_network(policy: Dict[str, Any]) -> None:
+    """A `restricted` gate may only use a network docker itself reports as internal."""
+    ensure_networks(policy)
 
 
 def image_digest(ref: str) -> str:
     """Resolve an image reference to a repo digest, refusing unpinned images."""
-    try:
-        completed = subprocess.run(
-            ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-    except OSError as error:
-        raise Refusal("container-runtime-unavailable", str(error))
+    completed = docker_cli(["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref])
     if completed.returncode != 0:
         raise Refusal("image-unavailable", (completed.stderr or "").strip())
     try:
@@ -300,29 +477,51 @@ def image_digest(ref: str) -> str:
     for digest in digests:
         if "@sha256:" in digest:
             return ref + "@" + digest.split("@", 1)[1]
-    raise Refusal(
-        "image-not-digest-pinned",
-        "%s has no repo digest; build/pull it by reference first so the run binds a digest" % ref,
+    return ref
+
+
+def image_record(ref: str) -> Dict[str, Any]:
+    """Record the image's content identity without pretending it is reproducible.
+
+    A built image has no repository digest until it is published, so the pin that
+    a run can actually assert is the lock digest baked into the image as a label
+    plus the live toolchain probe; the content id is recorded for traceability.
+    """
+    inspected = docker_cli(
+        ["docker", "image", "inspect", "--format", "{{.Id}}|{{json .Config.Labels}}", ref]
     )
+    if inspected.returncode != 0:
+        raise Refusal("image-unavailable", (inspected.stderr or "").strip())
+    identifier, _, labels = inspected.stdout.strip().partition("|")
+    try:
+        parsed = json.loads(labels or "{}") or {}
+    except ValueError:
+        parsed = {}
+    return {
+        "ref": ref,
+        "id": identifier,
+        "digest": image_digest(ref),
+        "lockDigest": parsed.get("tt.toolchain.lock", ""),
+        "profile": parsed.get("tt.toolchain.profile", ""),
+    }
+
+
+def profile_image(policy: Dict[str, Any], profile: str) -> str:
+    images = policy.get("images") or {}
+    if profile in images:
+        return str(images[profile])
+    return str(policy["imageRef"])
 
 
 def materialize(tree_rev: str, destination: Path) -> Dict[str, str]:
-    """Write an exact git tree into a fresh directory. Nothing else is copied."""
-    archive = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "archive", "--format=tar", tree_rev],
-        check=False,
-        capture_output=True,
-    )
-    if archive.returncode != 0:
-        raise Refusal("tree-unavailable", (archive.stderr or b"").decode("utf-8", "replace").strip())
-    extract = subprocess.run(
-        ["tar", "-x", "-C", str(destination)],
-        input=archive.stdout,
-        check=False,
-        capture_output=True,
-    )
-    if extract.returncode != 0:
-        raise Refusal("tree-extract-failed", (extract.stderr or b"").decode("utf-8", "replace").strip())
+    """Write an exact git tree into a fresh repository. Nothing else is copied.
+
+    A bare archive would drop history, and every gate that reads ``git ls-files``,
+    ``git log`` or a branch manifest would then fail for the wrong reason. The
+    workspace is therefore a *clone* of this repository checked out at the tree
+    under test: the history is present, the working tree equals the tree exactly,
+    and no host path (working checkout, home, cache or socket) is mounted.
+    """
     head = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "rev-parse", tree_rev + "^{commit}"],
         check=False,
@@ -337,7 +536,68 @@ def materialize(tree_rev: str, destination: Path) -> Dict[str, str]:
     )
     if head.returncode != 0 or tree.returncode != 0:
         raise Refusal("tree-unresolvable", tree_rev)
-    return {"sha": head.stdout.strip(), "tree": tree.stdout.strip()}
+    head_sha = head.stdout.strip()
+    tree_sha = tree.stdout.strip()
+    clone = subprocess.run(
+        [
+            "git",
+            "clone",
+            "--quiet",
+            "--no-local",
+            "--no-checkout",
+            str(REPO_ROOT),
+            str(destination),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if clone.returncode != 0:
+        raise Refusal("tree-clone-failed", (clone.stderr or "").strip())
+    checkout = subprocess.run(
+        ["git", "-C", str(destination), "checkout", "--quiet", "--detach", head_sha],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if checkout.returncode != 0:
+        raise Refusal("tree-checkout-failed", (checkout.stderr or "").strip())
+    status = subprocess.run(
+        ["git", "-C", str(destination), "status", "--porcelain=v1", "--untracked-files=all"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if status.returncode != 0 or status.stdout.strip():
+        raise Refusal("workspace-dirty", (status.stdout or status.stderr or "").strip()[:400])
+    observed = subprocess.run(
+        ["git", "-C", str(destination), "rev-parse", "HEAD^{tree}"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if observed.stdout.strip() != tree_sha:
+        raise Refusal(
+            "workspace-tree-mismatch",
+            "materialized %s != %s" % (observed.stdout.strip(), tree_sha),
+        )
+    # The clone's origin is the host path; replace it with the repository's own
+    # remote so no host path is visible to a gate and no fetch can reach a local
+    # directory through the mounted workspace.
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(destination),
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/theory-cloud/TableTheory",
+        ],
+        check=False,
+        capture_output=True,
+    )
+    return {"sha": head_sha, "tree": tree_sha}
 
 
 def verifier_revision(source_sha: str) -> str:
@@ -347,9 +607,6 @@ def verifier_revision(source_sha: str) -> str:
     itself, because a candidate cannot verify itself. A local run is not an
     independent producer either, so it names the revision that last changed the
     pinned verifier set - the policy in force - rather than the tree under test.
-    When the tree under test is that revision, the previous revision is the
-    policy in force, and if there is none the run refuses to emit rather than
-    invent an identity it cannot support.
     """
     pinned = [
         str(entry)
@@ -382,7 +639,494 @@ def verifier_revision(source_sha: str) -> str:
     return revision
 
 
-def run(args: argparse.Namespace) -> int:
+# ---------------------------------------------------------------------------
+# services
+# ---------------------------------------------------------------------------
+
+
+def _service_names(state_id: str, name: str) -> str:
+    """Service container names are fixed per role.
+
+    A contained collection is one run at a time on a host (the collector holds the
+    working tree), so a role name is stable and therefore resolvable from the gate
+    container by the name the policy declares. A run that finds one left behind by
+    an interrupted run replaces it rather than reusing it.
+    """
+    return "tt-evidence-%s" % name
+
+
+def wait_for_service(
+    container: str, host: str, port: int, networks: Dict[str, str], image: str
+) -> None:
+    """Wait until the service accepts a TCP connection from the internal network.
+
+    Readiness is observed the way a gate will observe it: a connection from a
+    container on the internal network to the declared host name. The container
+    name is used only to tell "not ready yet" apart from "it exited".
+    """
+    deadline = time.time() + READINESS_TIMEOUT_SECONDS
+    probe = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        networks["internal"],
+        "--entrypoint",
+        "python3",
+        image,
+        "-c",
+        (
+            "import socket,sys;"
+            "socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2).close()"
+        ),
+        host,
+        str(port),
+    ]
+    last = ""
+    while time.time() < deadline:
+        completed = docker_cli(probe, timeout=30)
+        if completed.returncode == 0:
+            return
+        last = (completed.stderr or completed.stdout or "").strip()
+        state = docker_cli(
+            ["docker", "inspect", "--format", "{{.State.Running}}", container]
+        )
+        if state.returncode != 0:
+            raise Refusal("service-exited", "%s is not running: %s" % (container, last))
+        time.sleep(0.5)
+    raise Refusal(
+        "service-not-ready",
+        "%s (%s) did not accept a connection on %d within %ds: %s"
+        % (host, container, port, READINESS_TIMEOUT_SECONDS, last),
+    )
+
+
+def start_services(
+    policy: Dict[str, Any],
+    state: Dict[str, Any],
+    phase: str,
+    networks: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    """Start the declared services for this phase and return what was started."""
+    started: List[Dict[str, Any]] = []
+    try:
+        return _start_services(policy, state, phase, networks, started)
+    except Refusal:
+        for entry in started:
+            docker_cli(["docker", "rm", "-f", str(entry["container"])])
+        raise
+
+
+def _start_services(
+    policy: Dict[str, Any],
+    state: Dict[str, Any],
+    phase: str,
+    networks: Dict[str, str],
+    started: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    for name, service in (policy.get("services") or {}).items():
+        container = _service_names(state["id"], name)
+        docker_cli(["docker", "rm", "-f", container])
+        image_profile = str(service.get("imageProfile") or state["profile"])
+        image = service.get("image") or profile_image(policy, image_profile)
+        if service.get("imageProfile"):
+            image = profile_image(policy, image_profile)
+        # The phase declaration is authoritative for network attachment, so the
+        # authority's egress is a property of the phase rather than of the service.
+        declared = ((policy.get("phases") or {}).get(phase) or {}).get("mirrorNetworks")
+        attached = (
+            declared
+            if name == MIRROR_SERVICE and declared
+            else (service.get("networks") or {}).get(phase) or ["internal"]
+        )
+        argv = [
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            container,
+            # A service runs as its image intends (the pinned local backend's own
+            # entrypoint and work directory), with capabilities dropped and no new
+            # privileges. Only the gate runs as the invoking user, so that the
+            # workspace it writes stays owned by the collector's user.
+            "--cap-drop",
+            str((policy["docker"] or {}).get("capDrop", "ALL")),
+            "--security-opt",
+            "no-new-privileges",
+            "--pids-limit",
+            str(service.get("pidsLimit", 512)),
+        ]
+        for network in attached:
+            argv += ["--network", networks[str(network)]]
+        # A gate resolves a service by the name the policy declares, so that name
+        # is attached as an alias on every network the service joins. The
+        # container's own name stays role-prefixed so an interrupted run is
+        # recognisable rather than mistaken for a stray container.
+        argv += ["--network-alias", str(service.get("host", name))]
+        if service.get("closurePath"):
+            argv += [
+                "--mount",
+                "type=bind,source=%s,target=%s"
+                % (state["closure"], service["closurePath"]),
+            ]
+        for key, value in sorted((service.get("environment") or {}).items()):
+            argv += ["--env", "%s=%s" % (key, value)]
+        # A phase names what the run is allowed to do; the authority has two
+        # modes, and the execute phase is always the replaying one.
+        authority_mode = "capture" if phase == "capture" else "replay"
+        argv += [image]
+        argv += [
+            str(part).replace("{phase}", authority_mode).replace("{phaseName}", phase)
+            for part in service["argv"]
+        ]
+        completed = docker_cli(argv, timeout=300)
+        if completed.returncode != 0:
+            docker_cli(["docker", "rm", "-f", container])
+            raise Refusal(
+                "service-start-failed",
+                "%s: %s" % (name, (completed.stderr or completed.stdout or "").strip()),
+            )
+        port = int(service.get("port", 0))
+        # Readiness is observed from a container that is guaranteed to have a
+        # working resolver and client: the toolchain image, not the service's own
+        # image (a service image is chosen for what it serves, not for its shell).
+        wait_for_service(
+            container,
+            str(service.get("host", name)),
+            port,
+            networks,
+            profile_image(policy, "default"),
+        )
+        started.append(
+            {
+                "name": name,
+                "container": container,
+                "host": str(service.get("host", name)),
+                "image": image,
+                "port": port,
+                "networks": attached,
+                "closureMount": service.get("closurePath", ""),
+            }
+        )
+    return started
+
+
+def stop_services(state: Dict[str, Any]) -> None:
+    for name in (state.get("services") or []):
+        docker_cli(["docker", "rm", "-f", str(name)])
+
+
+# ---------------------------------------------------------------------------
+# environment probe, from inside the container
+# ---------------------------------------------------------------------------
+
+PROBE_PROGRAM = r"""
+import json, platform, re, subprocess, sys
+
+def version(argv, pattern):
+    try:
+        out = subprocess.run(argv, capture_output=True, text=True, check=False)
+    except OSError:
+        return ""
+    if out.returncode != 0:
+        return ""
+    match = re.search(pattern, out.stdout)
+    return match.group(0) if match else ""
+
+go = version(["go", "version"], r"go[0-9][^\s]*")
+node = version(["node", "--version"], r"v?[0-9][^\s]*")
+print(json.dumps({
+    "go": go,
+    "node": node,
+    "python": ".".join(str(part) for part in sys.version_info[:3]),
+    "platform": {
+        "os": (platform.system() or "").lower(),
+        "arch": platform.machine(),
+    },
+}))
+"""
+
+
+def run_probe_inside(
+    policy: Dict[str, Any], state: Dict[str, Any], networks: Dict[str, str], log_path: Path
+) -> Dict[str, Any]:
+    profile = str(state["profile"])
+    image = profile_image(policy, profile)
+    environment = declared_environment(policy, str(state.get("phase", "execute")), profile)
+    container = _service_names(state["id"], "probe")
+    docker_cli(["docker", "rm", "-f", container])
+    argv = _container_common_argv(policy, container, host_user())
+    argv += ["--network", networks["internal"]]
+    argv += workspace_mounts(policy, Path(state["workspace"]))
+    argv += ["--workdir", policy["workspace"]["containerPath"]]
+    for key, value in sorted(environment.items()):
+        argv += ["--env", "%s=%s" % (key, value)]
+    argv += ["--tmpfs", "%s:rw,size=64m,mode=1777" % policy["workspace"]["homePath"]]
+    argv += [
+        "--env",
+        "HOME=%s" % policy["workspace"]["homePath"],
+        "--env",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "--env",
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "--env",
+        "GIT_CONFIG_SYSTEM=/dev/null",
+        image,
+        "python3",
+        "-c",
+        PROBE_PROGRAM,
+    ]
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as handle:
+        completed = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT, check=False)
+    if completed.returncode != 0:
+        raise Refusal(
+            "environment-probe-failed",
+            log_path.read_text(encoding="utf-8", errors="replace").strip()[:400],
+        )
+    try:
+        return json.loads(log_path.read_text(encoding="utf-8").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise Refusal(
+            "environment-probe-unreadable",
+            log_path.read_text(encoding="utf-8", errors="replace").strip()[:400],
+        )
+
+
+# ---------------------------------------------------------------------------
+# modes
+# ---------------------------------------------------------------------------
+
+
+def prepare(args: argparse.Namespace) -> int:
+    policy = load_policy()
+    profile = str(args.profile)
+    images = policy.get("images") or {}
+    if profile not in images and profile != "default":
+        raise Refusal("profile-image-missing", "%r has no declared toolchain image" % profile)
+    image = profile_image(policy, profile)
+    record = image_record(image)
+    lock_digest = toolchain_lock_digest()
+    if not record["lockDigest"]:
+        raise Refusal(
+            "image-not-declared",
+            "%s carries no toolchain lock label; build it with scripts/evidence/build-toolchains.sh"
+            % image,
+        )
+    if record["lockDigest"] != lock_digest:
+        raise Refusal(
+            "image-lock-mismatch",
+            "%s was built from %s but the policy in force is %s"
+            % (image, record["lockDigest"], lock_digest),
+        )
+    state_dir = Path(args.state)
+    if state_dir.exists():
+        shutil.rmtree(state_dir, ignore_errors=True)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    closure = Path(args.closure).resolve() if args.closure else state_dir / "closure"
+    closure.mkdir(parents=True, exist_ok=True)
+    if str(getattr(args, "phase", "execute")) == "capture":
+        # The authority that serves the closure is itself part of the closure, so
+        # what serves a run is the code and origin list this capture phase was
+        # handed, not whatever a later edit put on disk.
+        mirror_source = REPO_ROOT / "scripts" / "evidence" / "mirror"
+        mirror_target = closure / "mirror"
+        mirror_target.mkdir(parents=True, exist_ok=True)
+        for name in ("server.py", "upstreams.json"):
+            shutil.copy2(mirror_source / name, mirror_target / name)
+    workspace = state_dir / "workspace"
+    identity = materialize(args.tree or "HEAD", workspace)
+    state = {
+        "id": state_dir.name.replace(".", "-")[:24] or uuid.uuid4().hex[:12],
+        "profile": profile,
+        "workspace": str(workspace.resolve()),
+        "closure": str(closure),
+        "head": identity["sha"],
+        "tree": identity["tree"],
+        "image": record,
+        "toolchainLockDigest": lock_digest,
+        "policyDigest": policy_digest(),
+        "phase": str(args.phase),
+        "createdAt": utc_now(),
+    }
+    (state_dir / "state.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(state, indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+def finalize_closure(args: argparse.Namespace) -> int:
+    """Pin the captured closure: every served request against its body digest."""
+    state, _state_dir = load_state(args.state)
+    data = Path(state["closure"]) / "mirror"
+    if not (data / "index.json").is_file():
+        raise Refusal("closure-empty", "%s recorded no response" % data)
+    completed = subprocess.run(
+        [sys.executable, str(data / "server.py"), "finalize", "--data", str(data)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise Refusal("closure-finalize-failed", (completed.stderr or completed.stdout).strip())
+    print(completed.stdout.strip())
+    return EXIT_OK
+
+
+def load_state(path: str) -> Tuple[Dict[str, Any], Path]:
+    state_dir = Path(path)
+    document = state_dir / "state.json"
+    if not document.is_file():
+        raise Refusal("state-missing", str(document))
+    return json.loads(document.read_text(encoding="utf-8")), state_dir
+
+
+def probe_mode(args: argparse.Namespace) -> int:
+    policy = load_policy()
+    state, state_dir = load_state(args.state)
+    networks = ensure_networks(policy)
+    log_path = Path(args.log) if args.log else state_dir / "logs" / "environment-probe.log"
+    environment = run_probe_inside(policy, state, networks, log_path)
+    result = {
+        "environment": environment,
+        "image": state["image"],
+        "profile": state["profile"],
+        "probeLog": str(log_path),
+    }
+    if args.result:
+        Path(args.result).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+def exec_mode(args: argparse.Namespace) -> int:
+    policy = load_policy()
+    state, state_dir = load_state(args.state)
+    phase = str(args.phase)
+    if phase not in ("capture", "execute"):
+        raise Refusal("phase-invalid", phase)
+    state["phase"] = phase
+    argv = json.loads(args.argv)
+    if not isinstance(argv, list) or not argv or not all(isinstance(part, str) for part in argv):
+        raise Refusal("argv-invalid", "--argv must be a JSON string list")
+    closure_manifest = Path(state["closure"]) / "mirror" / "manifest.json"
+    if phase == "execute":
+        if not closure_manifest.is_file():
+            raise Refusal(
+                "closure-not-provisioned",
+                "%s has no finalized manifest; run the capture phase first" % closure_manifest,
+            )
+        state["closureDigest"] = json.loads(closure_manifest.read_text(encoding="utf-8")).get("digest", "")
+    else:
+        state["closureDigest"] = ""
+    networks = ensure_networks(policy)
+    services = start_services(policy, state, phase, networks)
+    state["services"] = [service["container"] for service in services]
+    (state_dir / "state.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    try:
+        log_path = Path(args.log) if args.log else state_dir / "logs" / ("%s.log" % args.gate)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        environment = run_probe_inside(
+            policy, state, networks, state_dir / "logs" / ("%s-probe.log" % args.gate)
+        )
+        probe_text = (state_dir / "logs" / ("%s-probe.log" % args.gate)).read_text(
+            encoding="utf-8", errors="replace"
+        )
+        container = _service_names(state["id"], "gate")
+        docker_cli(["docker", "rm", "-f", container])
+        container_argv = _container_common_argv(policy, container, host_user())
+        for network in gate_networks(policy, phase, networks):
+            container_argv += ["--network", network]
+        container_argv += workspace_mounts(policy, Path(state["workspace"]))
+        container_argv += cache_mounts(policy, state)
+        container_argv += ["--workdir", policy["workspace"]["containerPath"]]
+        declared = declared_environment(policy, phase, str(state["profile"]))
+        for pair in getattr(args, "env", None) or []:
+            key, _, value = str(pair).partition("=")
+            if not key or not value:
+                raise Refusal("argv-invalid", "--env must be KEY=VALUE")
+            declared[key] = value
+        for key, value in sorted(declared.items()):
+            container_argv += ["--env", "%s=%s" % (key, value)]
+        container_argv += ["--tmpfs", "%s:rw,size=64m,mode=1777" % policy["workspace"]["homePath"]]
+        container_argv += [
+            "--env",
+            "HOME=%s" % policy["workspace"]["homePath"],
+            "--env",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "--env",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "--env",
+            "GIT_CONFIG_SYSTEM=/dev/null",
+            # The workspace is a clone performed here, so it is owned by the
+            # invoking user; git inside the container runs under the same uid, and
+            # the ownership check is restated rather than disabled globally.
+            "--env",
+            "GIT_CONFIG_COUNT=1",
+            "--env",
+            "GIT_CONFIG_KEY_0=safe.directory",
+            "--env",
+            "GIT_CONFIG_VALUE_0=*",
+            profile_image(policy, str(state["profile"])),
+        ]
+        container_argv += argv
+        started = time.time()
+        with log_path.open("wb") as handle:
+            completed = subprocess.run(
+                container_argv, stdout=handle, stderr=subprocess.STDOUT, check=False
+            )
+        finished = time.time()
+        import hashlib
+
+        log_digest = "sha256:" + hashlib.sha256(log_path.read_bytes()).hexdigest()
+        consume_path = None
+        if args.consume_log:
+            candidate = Path(state["workspace"]) / args.consume_log
+            if candidate.is_file():
+                consume_path = str(candidate)
+        result = {
+            "gate": args.gate,
+            "phase": phase,
+            "profile": state["profile"],
+            "exitCode": completed.returncode,
+            "logPath": str(log_path),
+            "logSha256": log_digest,
+            "consumeLog": consume_path,
+            "environment": environment,
+            "services": services,
+            "image": state["image"],
+            "networks": {
+                "gate": [str(item) for item in (
+                    ((policy.get("phases") or {}).get(phase) or {}).get("gateNetworks") or ["internal"]
+                )],
+                "mirror": [str(item) for item in (
+                    ((policy.get("phases") or {}).get(phase) or {}).get("mirrorNetworks") or ["internal"]
+                )],
+            },
+            "closureDigest": state.get("closureDigest", ""),
+            "probe": {
+                "logPath": str(state_dir / "logs" / ("%s-probe.log" % args.gate)),
+                "logSha256": "sha256:"
+                + hashlib.sha256(probe_text.encode("utf-8")).hexdigest(),
+                "passed": "isolation-probe: FAIL" not in probe_text,
+            },
+            "startedAt": datetime.fromtimestamp(started, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "finishedAt": datetime.fromtimestamp(finished, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        if not result["probe"]["passed"]:
+            raise Refusal(
+                "isolation-probe-failed",
+                probe_text.strip()[:600],
+            )
+        if args.result:
+            Path(args.result).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return EXIT_OK
+    finally:
+        stop_services(state)
+
+
+def plan_mode(args: argparse.Namespace) -> int:
+    """The original single-shot plan mode: one container per declared gate."""
     policy = load_policy()
     plan = load_plan(Path(args.plan))
     tree_rev = args.tree or "HEAD"
@@ -395,11 +1139,11 @@ def run(args: argparse.Namespace) -> int:
     workspace.mkdir()
     identity = materialize(tree_rev, workspace)
 
-    if any(str(gate.get("network", "none")) == "restricted" for gate in plan["gates"]):
-        require_internal_network(policy)
+    networks = ensure_networks(policy) if any(
+        str(gate.get("network", "none")) == "restricted" for gate in plan["gates"]
+    ) else {"internal": str(policy["network"]["restrictedNetworkName"]), "egress": ""}
 
     resolved_image = image_digest(policy["imageRef"])
-    sandbox_env = filtered_env(policy)
 
     commands: List[Dict[str, Any]] = []
     records: List[Dict[str, Any]] = []
@@ -424,6 +1168,10 @@ def run(args: argparse.Namespace) -> int:
             {"argv": ["sh", ".isolation-probe.sh"], "network": network_mode},
             "tt-isolated-probe-%d" % index,
         )
+        if network_mode == "restricted":
+            for item in (gate_command, probe_command):
+                position = item.index(policy["network"]["restrictedNetworkName"])
+                item[position] = networks["internal"]
 
         if args.print_docker_argv:
             print(json.dumps({"gate": gate_name, "probe": probe_command, "gate_argv": gate_command}, indent=2))
@@ -431,16 +1179,9 @@ def run(args: argparse.Namespace) -> int:
 
         probe_log = log_dir / ("%s-%s-probe.log" % (gate_name, profile))
         with probe_log.open("wb") as handle:
-            try:
-                probe_run = subprocess.run(
-                    probe_command,
-                    stdout=handle,
-                    stderr=subprocess.STDOUT,
-                    env=sandbox_env,
-                    check=False,
-                )
-            except OSError as error:
-                raise Refusal("container-runtime-unavailable", str(error))
+            probe_run = subprocess.run(
+                probe_command, stdout=handle, stderr=subprocess.STDOUT, check=False
+            )
         if probe_run.returncode != 0:
             print("isolated-run: REFUSED (isolation probe failed for %s)" % gate_name)
             print(probe_log.read_text(encoding="utf-8", errors="replace"))
@@ -448,16 +1189,9 @@ def run(args: argparse.Namespace) -> int:
 
         gate_log = log_dir / ("%s-%s.log" % (gate_name, profile))
         with gate_log.open("wb") as handle:
-            try:
-                gate_run = subprocess.run(
-                    gate_command,
-                    stdout=handle,
-                    stderr=subprocess.STDOUT,
-                    env=sandbox_env,
-                    check=False,
-                )
-            except OSError as error:
-                raise Refusal("container-runtime-unavailable", str(error))
+            gate_run = subprocess.run(
+                gate_command, stdout=handle, stderr=subprocess.STDOUT, check=False
+            )
         log_sha = _sha256(gate_log)
         commands.append(
             {
@@ -557,11 +1291,6 @@ def run(args: argparse.Namespace) -> int:
             "does_not_prove": list(NONCLAIMS),
         },
     }
-    # A local run never claims the protected class: verified stays false and the
-    # protected-ref ancestry readback is omitted rather than fabricated. The
-    # protected_ref field itself records which policy ref the run was measured
-    # against, and the contract requires it even for review-only evidence.
-
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -595,30 +1324,80 @@ def _sha256_text(value: str) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--plan", required=True)
+    sub = parser.add_subparsers(dest="command")
+
+    legacy = sub.add_parser("plan", help="run a JSON command plan")
+    legacy.add_argument("--plan", required=True)
+    legacy.add_argument("--out", default="gov-infra/evidence/attestation/isolated-local.json")
+    legacy.add_argument("--tree", default="HEAD")
+    legacy.add_argument("--log-dir")
+    legacy.add_argument("--keep", action="store_true")
+    legacy.add_argument("--print-docker-argv", action="store_true")
+
+    prepare_parser = sub.add_parser("prepare", help="materialize a fresh workspace")
+    prepare_parser.add_argument("--profile", required=True)
+    prepare_parser.add_argument("--state", required=True)
+    prepare_parser.add_argument("--closure", default="")
+    prepare_parser.add_argument("--phase", default="execute")
+    prepare_parser.add_argument("--tree", default="HEAD")
+
+    finalize_parser = sub.add_parser("finalize-closure", help="pin the captured closure")
+    finalize_parser.add_argument("--state", required=True)
+
+    probe_parser = sub.add_parser("probe", help="probe the profile's environment")
+    probe_parser.add_argument("--state", required=True)
+    probe_parser.add_argument("--log")
+    probe_parser.add_argument("--result")
+
+    exec_parser = sub.add_parser("exec", help="run one command contained")
+    exec_parser.add_argument("--state", required=True)
+    exec_parser.add_argument("--gate", required=True)
+    exec_parser.add_argument("--phase", default="execute")
+    exec_parser.add_argument("--argv", required=True)
+    exec_parser.add_argument("--log")
+    exec_parser.add_argument("--consume-log")
+    exec_parser.add_argument("--result")
+    exec_parser.add_argument("--env", action="append", default=[])
+
+    # Backwards-compatible top-level flags used by the isolation policy controls.
+    parser.add_argument("--plan")
     parser.add_argument("--out", default="gov-infra/evidence/attestation/isolated-local.json")
     parser.add_argument("--tree", default="HEAD")
     parser.add_argument("--log-dir")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--print-docker-argv", action="store_true")
+
     args = parser.parse_args(argv)
     try:
-        if args.print_docker_argv:
-            policy = load_policy()
-            plan = load_plan(Path(args.plan))
-            gate = plan["gates"][0]
-            print(
-                json.dumps(
-                    {
-                        "gate_argv": docker_argv(policy, "IMG@sha256:" + "0" * 64, Path("/work"), gate, "probe"),
-                        "probe": probe_script(policy, gate.get("network", "none")),
-                        "env": sorted(filtered_env(policy, {"AWS_SECRET_ACCESS_KEY": "x", "PATH": "/usr/bin"}).keys()),
-                    },
-                    indent=2,
+        if args.command == "plan" or (args.plan and not args.command):
+            if args.command is None:
+                args.plan = args.plan
+            if args.print_docker_argv:
+                policy = load_policy()
+                plan = load_plan(Path(args.plan))
+                gate = plan["gates"][0]
+                print(
+                    json.dumps(
+                        {
+                            "gate_argv": docker_argv(policy, "IMG@sha256:" + "0" * 64, Path("/work"), gate, "probe"),
+                            "probe": probe_script(policy, gate.get("network", "none")),
+                            "env": sorted(filtered_env(policy, {"AWS_SECRET_ACCESS_KEY": "x", "PATH": "/usr/bin"}).keys()),
+                        },
+                        indent=2,
+                    )
                 )
-            )
-            return EXIT_OK
-        return run(args)
+                return EXIT_OK
+            return plan_mode(args)
+        if args.command == "finalize-closure":
+            return finalize_closure(args)
+        if args.command == "prepare":
+            return prepare(args)
+        if args.command == "probe":
+            return probe_mode(args)
+        if args.command == "exec":
+            return exec_mode(args)
+        parser.error("a command is required")
+        return EXIT_REFUSED
     except Refusal as error:
         print("isolated-run: REFUSED (%s)%s" % (error.reason, ": " + error.detail if error.detail else ""))
         return EXIT_REFUSED

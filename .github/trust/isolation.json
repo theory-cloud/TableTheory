@@ -1,25 +1,110 @@
 {
   "schemaVersion": 1,
-  "description": "Encoded isolation policy for TableTheory-local evidence execution. The runner refuses to start unless the run matches this declaration exactly, so 'isolated' is a checked property of the run rather than a claim in a document.",
-  "imageRef": "docker.io/library/debian:bookworm-slim",
+  "description": "Encoded isolation policy for TableTheory-local evidence execution. The runner refuses to start unless the run matches this declaration exactly, so 'isolated' is a checked property of the run rather than a claim in a document. A contained collection runs the gate in the profile's digest-pinned toolchain image with one mount (a fresh clone of the tree under test), no home, no container socket, no ambient credential and no route off the host. The only origins it can reach are the ones the replay authority serves, and the authority itself is attached to an egress network only during the declared capture phase.",
+  "imageRef": "tabletheory-evidence:go1.27.4-node24-py3.14",
+  "images": {
+    "default": "tabletheory-evidence:go1.27.4-node24-py3.14",
+    "linux-arm64": "tabletheory-evidence:go1.27.4-node24-py3.14",
+    "floor-node22": "tabletheory-evidence:go1.27.4-node22-py3.14",
+    "floor-node26": "tabletheory-evidence:go1.27.4-node26-py3.14",
+    "floor-py3.12": "tabletheory-evidence:go1.27.4-node24-py3.12",
+    "floor-py3.15": "tabletheory-evidence:go1.27.4-node24-py3.15"
+  },
   "network": {
     "default": "none",
-    "restrictedNetworkName": "tabletheory-evidence-egress",
-    "note": "A gate may only request 'restricted' by naming an existing docker network declared here; the runner verifies docker reports that network as internal (no route off the host)."
+    "restrictedNetworkName": "tabletheory-evidence-internal",
+    "egressNetworkName": "tabletheory-evidence-egress",
+    "note": "A gate runs only on restrictedNetworkName, which the runner creates and then requires docker to report as internal (no route off the host). egressNetworkName is attached to the replay authority container and only during the capture phase, so the execute phase has no container with a route off the host."
   },
   "workspace": {
     "containerPath": "/work",
     "homePath": "/tmp/home",
     "writable": true,
     "parent": "${HOME}/.tabletheory-isolated",
-    "note": "parent is a scratch directory that the container runtime can bind-mount on hosts where the system temp directory is not shared with the daemon; only the leaf workspace directory is mounted, never the parent and never the home directory it lives under"
+    "note": "parent is a scratch directory that the container runtime can bind-mount on hosts where the system temp directory is not shared with the daemon; only the leaf workspace directory is mounted, never the parent and never the home directory it lives under. The workspace is a fresh clone of the repository checked out at the exact tree under test, so history-reading gates work while no host working checkout, cache or socket is present."
   },
   "docker": {
     "capDrop": "ALL",
     "readOnlyRoot": true,
     "noNewPrivileges": true,
     "pidsLimit": 512,
-    "memory": "4g"
+    "memory": "6g",
+    "tmpfsSize": "4g"
+  },
+  "services": {
+    "mirror": {
+      "host": "evidence-mirror",
+      "imageProfile": "default",
+      "argv": [
+        "python3",
+        "/provision/mirror/server.py",
+        "serve",
+        "--mode",
+        "{phase}",
+        "--data",
+        "/provision/mirror",
+        "--port",
+        "8731"
+      ],
+      "port": 8731,
+      "closurePath": "/provision",
+      "networks": {
+        "capture": [
+          "internal",
+          "egress"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "note": "The replay authority is the only process that can reach an origin, and only in the capture phase. In the execute phase it is attached to the internal network alone, so it can serve recorded bytes and nothing else."
+    },
+    "dynamodb": {
+      "host": "evidence-dynamodb",
+      "image": "amazon/dynamodb-local:3.1.0@sha256:7ef4a2c45b58c2901e70a4f28e0953a422c2c631baaaf5e2c15e0805740c7752",
+      "argv": [
+        "-jar",
+        "DynamoDBLocal.jar",
+        "-inMemory",
+        "-sharedDb"
+      ],
+      "port": 8000,
+      "networks": {
+        "capture": [
+          "internal"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "note": "The pinned local backend the suites already use, started as a service on the internal network instead of by a docker call from inside the gate. It has no route off the host in either phase."
+    }
+  },
+  "environment": {
+    "GOPROXY": "http://{mirror}:8731/goproxy",
+    "GOFLAGS": "-mod=readonly",
+    "GOTOOLCHAIN": "local",
+    "GOVULNDB": "http://{mirror}:8731/vulndb",
+    "GOMODCACHE": "/work/.tt-cache/gomodcache",
+    "GOCACHE": "/work/.tt-cache/gocache",
+    "GOPATH": "/work/.tt-cache/gopath",
+    "npm_config_registry": "http://{mirror}:8731/npm",
+    "npm_config_cache": "/work/.tt-cache/npm",
+    "npm_config_fund": "false",
+    "UV_INDEX_URL": "http://{mirror}:8731/pypi/simple",
+    "UV_CACHE_DIR": "/work/.tt-cache/uv",
+    "UV_INSECURE_HOST": "{mirror}",
+    "PIP_INDEX_URL": "http://{mirror}:8731/pypi/simple",
+    "PIP_TRUSTED_HOST": "{mirror}",
+    "PIP_AUDIT_OSV_URL": "http://{mirror}:8731/osv/v1/query",
+    "DYNAMODB_ENDPOINT": "http://{dynamodb}:8000",
+    "PIP_CACHE_DIR": "/work/.tt-cache/pip"
+  },
+  "serviceEnvironment": {
+    "AWS_REGION": "us-east-1",
+    "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_ACCESS_KEY_ID": "dummy",
+    "AWS_SECRET_ACCESS_KEY": "dummy"
   },
   "forbiddenEnvPrefixes": [
     "AWS_",
@@ -37,7 +122,10 @@
     "TOKEN",
     "GIT_ASKPASS",
     "SSH_AUTH_SOCK",
-    "DYNAMODB_ENDPOINT"
+    "DYNAMODB_ENDPOINT",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY"
   ],
   "forbiddenHostPaths": [
     "/var/run/docker.sock",
@@ -55,5 +143,46 @@
     "home/.npmrc",
     "home/.docker/config.json",
     "socket/docker.sock"
-  ]
+  ],
+  "notes": {
+    "environment": "Declared, not inherited. Every value names a declared service or a workspace-local scratch path; no host value reaches the container.",
+    "serviceEnvironment": "The pinned local backend's documented dummy credentials. They are declared here so the probe can prove that an ambient credential of the same name cannot ride along: a credential-shaped variable present with any other value fails the probe.",
+    "phases": "The two phases run the same command set in the same topology; the only difference is that the capture phase may reach a declared origin and the execute phase may not. Neither phase is offline-by-flag: a tool is directed at the replay authority by the declared environment, so a request the closure does not hold fails closed instead of being answered from a tool-local cache the record never bound."
+  },
+  "phases": {
+    "capture": {
+      "description": "Provisioning phase. It may reach the declared origins (directly or through the replay authority, which is attached to the egress network) and it writes no record: its output is the closure and the package caches the execute phase is confined to.",
+      "gateNetworks": [
+        "internal",
+        "egress"
+      ],
+      "mirrorNetworks": [
+        "internal",
+        "egress"
+      ],
+      "environment": {}
+    },
+    "execute": {
+      "description": "Evidence phase. The gate has no route off the host in this phase, and the authority has none either: it can only replay the closure the capture phase pinned, and any unrecorded request fails closed.",
+      "gateNetworks": [
+        "internal"
+      ],
+      "mirrorNetworks": [
+        "internal"
+      ],
+      "environment": {}
+    }
+  },
+  "cache": {
+    "containerPath": "/work/.tt-cache",
+    "directories": [
+      "npm",
+      "uv",
+      "gomodcache",
+      "gocache",
+      "pip",
+      "wheelhouse"
+    ],
+    "note": "Run-scoped package caches, materialized by the capture phase inside the closure and reused by the execute phase. They are scratch state created by this run, not a host cache: nothing under the host's home is mounted, and the directory is recreated for every collection."
+  }
 }

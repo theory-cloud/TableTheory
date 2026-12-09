@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Serve a contained evidence run's package and advisory traffic from a pinned closure.
+
+The accepted isolation contract requires a gate to execute with no egress. A gate
+set that installs packages and reads advisory data cannot meet that on its own, so
+the run is split into two declared phases:
+
+* **capture** (the provision phase) may reach the declared upstream origins. The
+  authority records every response it serves, keyed by the request it answered,
+  and rewrites absolute artifact URLs onto itself so a client that follows a wheel
+  or tarball link never leaves the host.
+* **replay** (the execution phase) reaches nothing. It serves exactly the recorded
+  responses, verifies each body against the pinned manifest before sending it, and
+  refuses an unrecorded request by name instead of falling back to the network.
+
+That is what makes "no egress" enforceable rather than aspirational: the only
+process that ever spoke to the internet is this one, in a phase that is declared,
+checksum-pinned and re-derived, and the execution phase can only obtain bytes that
+phase already fetched and hashed.
+
+The set of origins is closed by ``upstreams.json``. A request whose first path
+segment names no declared key is refused in both phases, so a gate cannot reach an
+origin that was never provisioned for.
+
+Usage:
+  server.py --mode capture|replay --data DIR [--port 8731] [--upstreams FILE]
+  server.py finalize --data DIR
+  server.py manifest --data DIR
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+DEFAULT_PORT = 8731
+DEFAULT_UPSTREAMS = Path(__file__).resolve().parent / "upstreams.json"
+MAX_REDIRECTS = 5
+TEXTUAL = ("text/", "application/json", "application/xml", "application/xhtml", "application/vnd.pypi")
+
+
+class Closure:
+    """The on-disk closure: content-addressed bodies plus the request index."""
+
+    def __init__(self, data: Path) -> None:
+        self.data = data
+        self.objects = data / "objects"
+        self.index_path = data / "index.json"
+        self.manifest_path = data / "manifest.json"
+        self.misses_path = data / "misses.log"
+        self._lock = threading.Lock()
+        self.objects.mkdir(parents=True, exist_ok=True)
+        self.index: Dict[str, Dict[str, Any]] = {}
+        if self.index_path.is_file():
+            self.index = json.loads(self.index_path.read_text(encoding="utf-8"))
+
+    def key(self, method: str, path: str, body: bytes) -> str:
+        if method == "GET":
+            return "GET %s" % path
+        return "%s %s %s" % (method, path, hashlib.sha256(body).hexdigest())
+
+    def get(self, key: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            entry = self.index.get(key)
+            return dict(entry) if entry else None
+
+    def put(self, key: str, status: int, content_type: str, body: bytes) -> Dict[str, Any]:
+        digest = hashlib.sha256(body).hexdigest()
+        target = self.objects / digest
+        if not target.is_file():
+            handle = tempfile.NamedTemporaryFile("wb", dir=self.objects, prefix=".object.", delete=False)
+            try:
+                handle.write(body)
+                handle.flush()
+                os.fsync(handle.fileno())
+            finally:
+                handle.close()
+            os.replace(handle.name, target)
+        entry = {"sha256": digest, "status": status, "contentType": content_type, "bytes": len(body)}
+        with self._lock:
+            self.index[key] = entry
+            self._write_index()
+        return entry
+
+    def _write_index(self) -> None:
+        payload = json.dumps(self.index, indent=2, sort_keys=True) + "\n"
+        handle = tempfile.NamedTemporaryFile("w", dir=self.data, prefix=".index.", delete=False)
+        try:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        finally:
+            handle.close()
+        os.replace(handle.name, self.index_path)
+
+    def read(self, entry: Dict[str, Any]) -> bytes:
+        body = (self.objects / str(entry["sha256"])).read_bytes()
+        observed = hashlib.sha256(body).hexdigest()
+        if observed != entry["sha256"]:
+            raise ClosureCorrupt(
+                "object %s does not match the recorded digest (observed %s)" % (entry["sha256"], observed)
+            )
+        return body
+
+    def record_miss(self, key: str) -> None:
+        with self._lock:
+            with self.misses_path.open("a", encoding="utf-8") as handle:
+                handle.write("%s\t%s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), key))
+
+    def finalize(self) -> Dict[str, Any]:
+        entries = sorted((key, value["sha256"]) for key, value in self.index.items())
+        canonical = json.dumps(entries, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        document = {
+            "schemaVersion": 1,
+            "entryCount": len(entries),
+            "digest": "sha256:" + hashlib.sha256(canonical).hexdigest(),
+            "entries": [{"request": key, "sha256": value} for key, value in entries],
+        }
+        self.manifest_path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return document
+
+
+class ClosureCorrupt(Exception):
+    pass
+
+
+class Refused(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def load_upstreams(path: Path) -> Dict[str, Dict[str, Any]]:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    upstreams = document.get("upstreams")
+    if not isinstance(upstreams, dict) or not upstreams:
+        raise SystemExit("mirror: upstreams file declares no origins")
+    for key, value in upstreams.items():
+        if not isinstance(value, dict) or not str(value.get("base", "")).startswith("https://"):
+            raise SystemExit("mirror: upstream %r must declare an https base" % key)
+    headers = document.get("headers") or {}
+    for key in upstreams:
+        upstreams[key]["headers"] = headers
+    return upstreams
+
+
+def split_request(path: str, upstreams: Dict[str, Dict[str, Any]]) -> Tuple[str, str]:
+    """Map /<key>/<rest> onto a declared origin, refusing an undeclared key."""
+    trimmed = path.lstrip("/")
+    if not trimmed:
+        raise Refused("no-origin: the request names no upstream origin")
+    key, _, rest = trimmed.partition("/")
+    if key not in upstreams:
+        raise Refused("undeclared-origin: %r is not a declared upstream" % key)
+    return key, rest
+
+
+def rewrite_body(body: bytes, content_type: str, origin: str, upstreams: Dict[str, Dict[str, Any]]) -> bytes:
+    """Point absolute artifact URLs back at this authority.
+
+    A client that follows a link to a wheel, a tarball or a module zip must stay on
+    the host it can reach, otherwise the no-egress invariant would depend on the
+    client's cooperation rather than on the served document.
+    """
+    if not any(marker in content_type for marker in TEXTUAL):
+        return body
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        return body
+    for key, value in sorted(upstreams.items(), key=lambda item: len(str(item[1]["base"])), reverse=True):
+        base = str(value["base"])
+        text = text.replace(base + "/", "%s/%s/" % (origin, key))
+        text = text.replace(base, "%s/%s" % (origin, key))
+    return text.encode("utf-8")
+
+
+def fetch(url: str, method: str, body: Optional[bytes], headers: Dict[str, str]) -> Tuple[int, str, bytes]:
+    """Fetch one upstream response, following redirects here rather than at the client."""
+    target = url
+    for _ in range(MAX_REDIRECTS + 1):
+        request = urllib.request.Request(target, data=body, method=method)
+        for name, value in headers.items():
+            request.add_header(name, value)
+        opener = urllib.request.build_opener(NoRedirect)
+        try:
+            with opener.open(request, timeout=60) as response:
+                return response.status, response.headers.get("Content-Type", "application/octet-stream"), response.read()
+        except urllib.error.HTTPError as error:
+            if error.code in (301, 302, 303, 307, 308):
+                location = error.headers.get("Location", "")
+                if not location:
+                    return error.code, "text/plain", b""
+                target = urllib.parse.urljoin(target, location)
+                method = "GET" if error.code in (301, 302, 303) else method
+                continue
+            return error.code, error.headers.get("Content-Type", "text/plain"), error.read()
+    raise Refused("redirect-limit: more than %d redirects for %s" % (MAX_REDIRECTS, url))
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401 - urllib contract
+        return None
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    closure: Closure
+    upstreams: Dict[str, Dict[str, Any]]
+    mode: str
+    served: list
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003 - stdlib signature
+        sys.stderr.write("mirror: " + (fmt % args) + "\n")
+
+    def _origin(self) -> str:
+        host = self.headers.get("Host") or "%s:%d" % (socket.gethostname(), self.server.server_port)
+        return "http://%s" % host
+
+    def _health(self) -> bool:
+        return self.path in ("/healthz", "/healthz/")
+
+    def _manifest(self) -> bool:
+        return self.path in ("/manifest", "/manifest.json")
+
+    def do_GET(self) -> None:  # noqa: N802 - stdlib contract
+        self._handle("GET", b"")
+
+    def do_HEAD(self) -> None:  # noqa: N802 - stdlib contract
+        self._handle("GET", b"")
+
+    def do_POST(self) -> None:  # noqa: N802 - stdlib contract
+        self._handle("POST", self._read_body())
+
+    def _read_body(self) -> bytes:
+        """Read the request body whatever framing the client chose.
+
+        npm's auditor streams its advisory query, so the request arrives with
+        chunked framing and no Content-Length. Reading only a declared length
+        forwarded an empty body upstream and turned a real advisory answer into a
+        400, which is why the framing is handled explicitly rather than assumed.
+        """
+        if (self.headers.get("Transfer-Encoding") or "").lower() == "chunked":
+            chunks = []
+            while True:
+                line = self.rfile.readline().strip()
+                if not line:
+                    continue
+                try:
+                    size = int(line.split(b";", 1)[0], 16)
+                except ValueError:
+                    break
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.read(2)
+            return b"".join(chunks)
+        length = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def _handle(self, method: str, body: bytes) -> None:
+        if self._health():
+            self._send(200, "text/plain", b"ok\n")
+            return
+        if self._manifest():
+            try:
+                payload = self.closure.manifest_path.read_bytes()
+            except OSError:
+                self._send(409, "application/json", b'{"error":"closure-not-finalized"}\n')
+                return
+            self._send(200, "application/json", payload)
+            return
+        key = self.closure.key(method, self.path, body)
+        entry = self.closure.get(key)
+        try:
+            if entry is not None:
+                self._send(entry["status"], entry["contentType"], self.closure.read(entry))
+                return
+            if self.mode == "replay":
+                self.closure.record_miss(key)
+                self._send(
+                    404,
+                    "text/plain",
+                    ("mirror: not-provisioned: %s\n" % key).encode("utf-8"),
+                )
+                return
+            self._capture(method, key, body)
+        except Refused as error:
+            self.closure.record_miss("%s (%s)" % (key, error.reason))
+            self._send(403, "text/plain", ("mirror: refused: %s\n" % error.reason).encode("utf-8"))
+        except ClosureCorrupt as error:
+            self.closure.record_miss("%s (%s)" % (key, error))
+            self._send(409, "text/plain", ("mirror: closure-corrupt: %s\n" % error).encode("utf-8"))
+
+    def _capture(self, method: str, key: str, body: bytes) -> None:
+        origin_key, rest = split_request(self.path, self.upstreams)
+        base = str(self.upstreams[origin_key]["base"])
+        url = base + "/" + rest if rest else base
+        headers = {name: str(value) for name, value in (self.upstreams[origin_key].get("headers") or {}).items()}
+        # The client's own framing headers travel with its request so the upstream
+        # answers exactly the request that was asked. npm compresses its advisory
+        # query, and forwarding the bytes without the matching Content-Encoding is
+        # what turned a real advisory answer into a 400 during adoption; the body
+        # is recorded verbatim, so replay serves the same answer for the same
+        # request bytes.
+        for name in ("content-type", "content-encoding", "accept"):
+            value = self.headers.get(name)
+            if value:
+                headers[name] = str(value)
+        status, content_type, payload = fetch(url, method, body if method == "POST" else None, headers)
+        payload = rewrite_body(payload, content_type, self._origin(), self.upstreams)
+        entry = self.closure.put(key, status, content_type, payload)
+        self._send(entry["status"], entry["contentType"], payload)
+
+    def _send(self, status: int, content_type: str, payload: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type or "application/octet-stream")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+
+def serve(args: argparse.Namespace) -> int:
+    closure = Closure(Path(args.data))
+    upstreams = load_upstreams(Path(args.upstreams))
+    handler = type("BoundHandler", (Handler,), {"closure": closure, "upstreams": upstreams, "mode": args.mode})
+    server = ThreadingHTTPServer(("0.0.0.0", int(args.port)), handler)
+    print(
+        "mirror: mode=%s port=%s origins=%s recorded=%d"
+        % (args.mode, args.port, ",".join(sorted(upstreams)), len(closure.index)),
+        file=sys.stderr,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command")
+    run = sub.add_parser("serve", help="serve the closure")
+    run.add_argument("--mode", choices=("capture", "replay"), required=True)
+    run.add_argument("--data", required=True)
+    run.add_argument("--port", default=str(DEFAULT_PORT))
+    run.add_argument("--upstreams", default=str(DEFAULT_UPSTREAMS))
+    finalize = sub.add_parser("finalize", help="write the pinned manifest for a captured closure")
+    finalize.add_argument("--data", required=True)
+    manifest = sub.add_parser("manifest", help="print the pinned manifest")
+    manifest.add_argument("--data", required=True)
+    parser.add_argument("--mode", choices=("capture", "replay"))
+    parser.add_argument("--data")
+    parser.add_argument("--port", default=str(DEFAULT_PORT))
+    parser.add_argument("--upstreams", default=str(DEFAULT_UPSTREAMS))
+    args = parser.parse_args(argv)
+
+    if args.command == "finalize":
+        document = Closure(Path(args.data)).finalize()
+        print(json.dumps({"entries": document["entryCount"], "digest": document["digest"]}))
+        return 0
+    if args.command == "manifest":
+        print((Path(args.data) / "manifest.json").read_text(encoding="utf-8"), end="")
+        return 0
+    if args.command == "serve" or (args.mode and args.data):
+        return serve(args)
+    parser.error("a command is required")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

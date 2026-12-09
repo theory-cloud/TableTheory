@@ -15,7 +15,7 @@
   },
   "proofProfiles": {
     "default": {
-      "description": "Approved producing host for portable source, packaging and suite proof; Go pin, Node 24, Python 3.14 on macOS arm64",
+      "description": "Host producing profile, retained for the one gate whose own command set starts a container runtime (the local examples harness launches per-example Lambda runtime containers). Every other gate is produced in a contained toolchain image; see runner in each gate entry.",
       "environment": {
         "go": "go1.27.4",
         "node": "24",
@@ -75,7 +75,7 @@
       }
     },
     "linux-arm64": {
-      "description": "Linux arm64 producer for the Go integration suite against digest-pinned DynamoDB Local; a record under this profile is labelled Linux and never substitutes for the macOS default",
+      "description": "Contained producing profile: the gate executes inside the digest-pinned Linux arm64 toolchain image with no host home, no container socket, no ambient credential and no route off the host. The recorded environment is the container's own probe.",
       "environment": {
         "go": "go1.27.4",
         "node": "24",
@@ -209,7 +209,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Catch-all rubric gate used by the staging required context: it composes independently produced records and executes only the rubric-unique checks",
       "resource": "repo-write",
@@ -236,7 +236,8 @@
           },
           "consumeLog": true
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "unit": {
       "kind": "source",
@@ -246,7 +247,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Cross-language unit suite: Go unit tests with the race detector, TypeScript unit tests, Python unit tests",
       "resource": "repo-write",
@@ -274,7 +275,8 @@
             "scripts/verify-unit-tests.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "integration": {
       "kind": "source",
@@ -284,7 +286,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Cross-language integration and contract suite against digest-pinned DynamoDB Local: Go integration, TypeScript integration, Python integration, shared contract tests",
       "resources": [
@@ -328,7 +330,8 @@
             "scripts/verify-integration-tests.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "coverage": {
       "kind": "source",
@@ -338,7 +341,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Coverage measurement and raise-only thresholds across Go, TypeScript and Python, plus the offline Go unit coverage profile",
       "resource": "repo-write",
@@ -373,7 +376,8 @@
             "scripts/verify-coverage.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "format": {
       "kind": "source",
@@ -383,7 +387,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Canonical formatting: gofmt, the TypeScript format check and ruff format",
       "resource": "cpu",
@@ -406,7 +410,8 @@
             "scripts/verify-formatting.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "lint": {
       "kind": "source",
@@ -416,7 +421,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Canonical lint: golangci-lint with the tracked config, the TypeScript ESLint run and ruff check",
       "resource": "cpu",
@@ -441,7 +446,8 @@
             "scripts/verify-lint.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "builds": {
       "kind": "source",
@@ -451,7 +457,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Package and module builds: Go modules and semantic import version, TypeScript build and typecheck, Python wheel build, branch version alignment, CDK synth",
       "resources": [
@@ -487,7 +493,8 @@
             "scripts/verify-builds.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "ts": {
       "kind": "source",
@@ -496,7 +503,7 @@
         "platform"
       ],
       "profiles": [
-        "default",
+        "linux-arm64",
         "floor-node22",
         "floor-node26"
       ],
@@ -563,7 +570,8 @@
             "ts"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "py": {
       "kind": "source",
@@ -573,7 +581,7 @@
         "platform"
       ],
       "profiles": [
-        "default",
+        "linux-arm64",
         "floor-py3.12",
         "floor-py3.15"
       ],
@@ -646,7 +654,8 @@
             "py"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "go-integration": {
       "kind": "source",
@@ -683,7 +692,8 @@
             "scripts/verify-go-integration.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "examples-local": {
       "kind": "source",
@@ -724,7 +734,15 @@
             "examples-local"
           ]
         }
-      ]
+      ],
+      "runner": "host",
+      "hostRunner": {
+        "reason": "the examples harness starts a container runtime of its own: scripts/local/run_examples_local.py:900-914 brings up a private compose stack and scripts/local/lambda_runtime.py:370-418 launches one Lambda RIE container per example, so its commands need a container socket that the isolation invariant forbids. Containing it requires re-modelling the harness onto runner-started services, which is not this change.",
+        "commandPaths": [
+          "scripts/local/run_examples_local.py",
+          "scripts/local/lambda_runtime.py"
+        ]
+      }
     }
   }
 }
