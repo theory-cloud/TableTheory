@@ -503,7 +503,7 @@ def serve(args: argparse.Namespace) -> int:
     upstreams = load_upstreams(Path(args.upstreams))
     handler = type("BoundHandler", (Handler,), {"closure": closure, "upstreams": upstreams, "mode": args.mode})
     server = ThreadingHTTPServer(("0.0.0.0", int(args.port)), handler)
-    extra: list[ThreadingHTTPServer] = []
+    secure: Optional[ThreadingHTTPServer] = None
     tls_port = int(getattr(args, "tls_port", 0) or 0)
     if tls_port > 0:
         data = Path(args.data)
@@ -517,7 +517,6 @@ def serve(args: argparse.Namespace) -> int:
         )
         secure = ThreadingHTTPServer(("0.0.0.0", tls_port), secure_handler)
         secure.socket = context.wrap_socket(secure.socket, server_side=True)
-        extra.append(secure)
     print(
         "mirror: mode=%s port=%s tls-port=%s origins=%s recorded=%d upstream-hosts=%s"
         % (
@@ -530,15 +529,27 @@ def serve(args: argparse.Namespace) -> int:
         ),
         file=sys.stderr,
     )
-    for server_extra in extra:
-        threading.Thread(target=server_extra.serve_forever, daemon=True).start()
+    # One helper thread carries the second listener, and it is joined before this
+    # function returns: the repository's detached-work guard requires that every
+    # launch is joined on every path, and a launch that outlived its caller would be
+    # work this process started and never accounted for. The target checks `secure`
+    # itself so the helper exists on both paths and the join is unconditional.
+    def _serve_secure() -> None:
+        if secure is not None:
+            secure.serve_forever()
+
+    worker = threading.Thread(target=_serve_secure, name="mirror-secure-listener")
+    worker.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        for server_extra in extra:
-            server_extra.server_close()
+        if secure is not None:
+            secure.shutdown()
+        worker.join()
+        if secure is not None:
+            secure.server_close()
         server.server_close()
     return 0
 
