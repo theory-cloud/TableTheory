@@ -390,6 +390,7 @@ func localEndpoint() (string, error) {
 		if !localendpoint.Host(host) {
 			return "", fmt.Errorf("%s host %q does not name the local topology; refusing to run", name, host)
 		}
+		return value, nil
 	}
 	return "", fmt.Errorf("no DynamoDB endpoint is set; the harness must own the endpoint")
 }
