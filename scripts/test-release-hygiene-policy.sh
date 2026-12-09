@@ -1562,7 +1562,7 @@ if grep -Fq "+refs/heads/premain:refs/remotes/origin/premain" "${repo_root}/.git
   exit 1
 fi
 
-grep -Fq "bash scripts/evidence/verify-gate.sh --gate rubric --profile default" "${repo_root}/.github/workflows/quality-gates.yml" || {
+grep -Fq "bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64" "${repo_root}/.github/workflows/quality-gates.yml" || {
   echo "release-hygiene-policy-test: quality gates must verify the recorded rubric instead of executing it"
   exit 1
 }

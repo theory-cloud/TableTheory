@@ -71,11 +71,60 @@ if base.get("GOPROXY", "").find("{mirror}") < 0:
     problems.append("environment.GOPROXY")
 host_runner = [gate for gate, entry in registry["gates"].items() if entry.get("runner") == "host"]
 for gate in host_runner:
-    entry = registry["gates"][gate]
-    if not (entry.get("hostRunner") or {}).get("reason"):
-        problems.append("host runner %s has no reason" % gate)
-    if not (entry.get("hostRunner") or {}).get("commandPaths"):
-        problems.append("host runner %s names no command path" % gate)
+    problems.append("gate %s still declares host execution" % gate)
+for gate, entry in registry["gates"].items():
+    if str(entry.get("runner", "isolated")) != "isolated":
+        problems.append("gate %s declares an unapproved runner" % gate)
+# A gate-scoped service must be a service the runner can start: a pinned image, a
+# port, and at least the internal network. A scope naming a gate the registry does
+# not declare would silently start nothing.
+for name, service in (policy.get("services") or {}).items():
+    pinned = str(service.get("image", "")).count("@sha256:") or (
+        service.get("imageProfile") in (lock.get("profiles") or {})
+    )
+    if not pinned:
+        problems.append("service %s is not pinned by digest" % name)
+    if not int(service.get("port", 0)) > 0:
+        problems.append("service %s declares no port" % name)
+    if "internal" not in ((service.get("networks") or {}).get("execute") or []):
+        problems.append("service %s is not on the internal network in execute" % name)
+    for gate in service.get("gates") or []:
+        if gate not in registry["gates"]:
+            problems.append("service %s names unknown gate %s" % (name, gate))
+# The gate that runs candidate handlers must be handed a topology of its own: the
+# five AWS-standard overrides, each naming a declared service.
+examples = (policy.get("gateEnvironment") or {}).get("examples-local") or {}
+for service, variable in (
+    ("dynamodb", "AWS_ENDPOINT_URL_DYNAMODB"),
+    ("moto", "AWS_ENDPOINT_URL_KMS"),
+    ("moto", "AWS_ENDPOINT_URL_STS"),
+    ("s3proxy", "AWS_ENDPOINT_URL_S3"),
+    ("elasticmq", "AWS_ENDPOINT_URL_SQS"),
+):
+    if examples.get(variable) != "http://{%s}:%s" % (
+        service,
+        (policy.get("services") or {}).get(service, {}).get("port"),
+    ):
+        problems.append("gateEnvironment.examples-local.%s" % variable)
+for service in ("moto", "s3proxy", "elasticmq"):
+    if examples.get("AWS_ENDPOINT_URL_" + {"moto": "KMS", "s3proxy": "S3", "elasticmq": "SQS"}[service]) and not (
+        policy.get("services") or {}
+    ).get(service):
+        problems.append("gateEnvironment names undeclared service %s" % service)
+# The resolver must be a closed address, and the name it must not answer for is
+# declared data rather than a literal in the runner.
+if not (policy.get("network") or {}).get("dns"):
+    problems.append("network.dns")
+if not (policy.get("network") or {}).get("hostnameProbe"):
+    problems.append("network.hostnameProbe")
+lambda_lock = lock.get("lambda") or {}
+for runtime, spec in (lambda_lock.get("runtimes") or {}).items():
+    if not str(spec.get("image", "")).count("@sha256:"):
+        problems.append("lambda runtime %s is not pinned by digest" % runtime)
+    if not spec.get("paths"):
+        problems.append("lambda runtime %s declares no paths" % runtime)
+if not lambda_lock.get("rieSha256"):
+    problems.append("lambda.rieSha256")
 for profile, entry in lock["profiles"].items():
     for key in ("tag", "node", "python", "expect"):
         if key not in entry:
@@ -102,10 +151,10 @@ host = sorted(gate for gate, entry in registry["gates"].items() if entry.get("ru
 print(len(host))
 PY
 )"
-if [[ "${host_gate_count}" == "1" ]]; then
-  pass "exactly one gate declares host execution, so containment is the default rather than the exception"
+if [[ "${host_gate_count}" == "0" ]]; then
+  pass "no gate declares host execution: every approved command runs in the contained runner"
 else
-  fail "${host_gate_count} gates declare host execution; the contained path is not the default"
+  fail "${host_gate_count} gate(s) still declare host execution; the contained path is not universal"
 fi
 
 # The gate container must never be attached to the egress network during the
@@ -149,6 +198,82 @@ if [[ "${gate_argv_report}" == *'"hostile_env": {"PATH": "/usr/bin"}'* ]]; then
   pass "a credential-shaped host variable is dropped before the container is built"
 else
   fail "a credential-shaped host variable survived the sandbox filter: ${gate_argv_report}"
+fi
+
+# A gate's topology is what it declares: a service scoped to another gate is not
+# started for this one, and the gate that runs candidate handlers is handed exactly
+# the overrides naming its own services.
+topology_report="$(python3 - <<'PY'
+import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+
+policy = module.load_policy()
+print(json.dumps({
+    "examples": sorted(module.gate_services(policy, "examples-local")),
+    "unit": sorted(module.gate_services(policy, "unit")),
+    "examples_env": module.declared_environment(policy, "execute", "linux-arm64", "examples-local"),
+    "unit_env": module.declared_environment(policy, "execute", "linux-arm64", "unit"),
+}))
+PY
+)"
+if [[ "${topology_report}" == *'"examples": ["dynamodb", "elasticmq", "mirror", "moto", "s3proxy"]'* ]]; then
+  pass "the examples gate is given the backends it declares, and only those"
+else
+  fail "the examples gate topology is not the declared one: ${topology_report}"
+fi
+if [[ "${topology_report}" == *'"unit": ["dynamodb", "mirror"]'* ]]; then
+  pass "a gate that declares no backends is not handed one (service scoping is data)"
+else
+  fail "service scoping leaked a backend into a gate that does not declare it: ${topology_report}"
+fi
+if [[ "${topology_report}" == *'"AWS_ENDPOINT_URL_DYNAMODB": "http://evidence-dynamodb:8000"'* ]] \
+  && [[ "${topology_report}" == *'"AWS_ENDPOINT_URL_S3": "http://examples-s3proxy:80"'* ]] \
+  && [[ "${topology_report}" == *'"TABLETHEORY_LAMBDA_RUNTIMES": "/opt/lambda"'* ]]; then
+  pass "the examples gate is handed the five standard overrides and the pinned runtime tree"
+else
+  fail "the examples gate was not handed its declared topology: ${topology_report}"
+fi
+unit_env="$(python3 - <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+print("\n".join(sorted(module.declared_environment(module.load_policy(), "execute", "linux-arm64", "unit"))))
+PY
+)"
+if [[ "${unit_env}" != *"AWS_ENDPOINT_URL_S3"* ]]; then
+  pass "a gate that declares no topology is handed no endpoint override"
+else
+  fail "an endpoint override reached a gate that declares no such service: ${unit_env}"
+fi
+
+# The resolver is closed, and the probe proves both halves of that claim: the
+# declared service names resolve, and a real AWS endpoint name does not.
+resolver_probe="$(python3 - <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+print(module.probe_script(module.load_policy(), "restricted", "examples-local", True))
+PY
+)"
+if [[ "${resolver_probe}" == *'every declared service name resolves'* ]] \
+  && [[ "${resolver_probe}" == *'a real AWS endpoint name does not resolve'* ]]; then
+  pass "the probe proves the closed resolver answers for the declared services and nothing else"
+else
+  fail "the probe does not prove the closed resolver"
 fi
 
 # The probe must blame a credential-shaped variable that is present with an
@@ -295,6 +420,10 @@ PY
 )"
   probe_path="$(mktemp "${control_root}/probe.XXXXXX")"
   printf '%s\n' "${probe_script}" >"${probe_path}"
+  # The control's own topology drops every capability, including the one root would
+  # use to read another user's file, so the script is made world-readable rather
+  # than relying on the container running as its owner.
+  chmod 0644 "${probe_path}"
   docker run -d --name "${hostile_name}" --network "${internal_net}" \
     -e AWS_SECRET_ACCESS_KEY=not-the-declared-value \
     -v "${probe_path}:/probe.sh:ro" --entrypoint sh "${control_image}" \
