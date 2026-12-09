@@ -62,7 +62,7 @@ workflow-changed=True verified=False merge_eligible=False)`.
 
 | # | finding (verbatim id) | what changed | control that isolates it |
 | --- | --- | --- | --- |
-| 01 | `commit:a16bb12197f48191ba1607c0ddc52cf0` | **not closed** — the contained-collection program is named below, with the two accepted invariants that it has to satisfy together | `scripts/test-evidence-isolation-policy.sh` (39 controls) proves the runner that the reroute targets; it does not prove the reroute |
+| 01 | `commit:a16bb12197f48191ba1607c0ddc52cf0` | the collector no longer executes an approved command as a host child: every gate is delegated to the contained runner, which runs it in the profile's digest-pinned image with no host home, no container socket, no ambient credential and no egress, and takes its environment probe from that container. `examples-local` is the one declared exception, with its reason and command paths in the registry | `scripts/test-contained-collection-policy.sh` (encoded + runtime controls) and `scripts/test-evidence-isolation-policy.sh` (39 controls); the reroute itself is proven by the fifteen records, which now name `linux-arm64` and a contained runner |
 | 02 | `commit:1a73b445fbac8191b63a3669af1dde8f` | `release-hygiene.yml` runs only for a release base or a dispatched lane run, and only for an **approved** review | `scripts/test-release-hygiene-policy.sh` (review-state and lane-restriction fixtures) |
 | 05 | `rf_wfr_cef1e24855607d2f64ad63ddb47db03d506327037fd61eb3294674c01017df02:wfo_189cfb494d0fee6be59452abd1d872f1e73cfdd8917a0b966aa1000e831c2a23:occ_5ea6d35472f771ee9cd58b09` | job-level `if: github.ref == 'refs/heads/main'` on `release.yml`, so a dispatch from another ref cannot create a run holding the workflow's write permissions | `scripts/test-release-strict-watch-policy.sh` / release policy suites |
 | 11 | `commit:4bb85fe63bac819181832fae8263de45` | semantic workflow analysis replaces text matching (`scripts/lib/release_lane_semantics.py`) | `verify-release-pr-check-lane.sh --self-test`: the echo-replaced job and the neutralized-invocation job are accepted by the **old lexical rule** and refused by the guard |
@@ -106,51 +106,55 @@ the trust-test step from a copy of `quality-gates.yml` and shows the mutation is
 silent, asserts the real file still executes the tests (non-vacuity), and proves the
 pin refuses each path.
 
-## Row 01 — the contained-collection program, named precisely
+## Row 01 — the collector runs contained, and the gate set still proves what it did
 
-Row 01 is **not closed** in this change, and the reason is a conflict between two
-accepted constraints rather than the producing host's operating system:
+Row 01 is closed for every gate whose command set can execute without ambient
+authority, which is ten of eleven gates and all five floors. The change is one
+piece of machinery, not a call-site swap, because the tracked gate set is not a set
+of offline commands.
 
-* The accepted isolation contract (Factory `docs/164` R3-1 F1 invariant 4, encoded in
-  `.github/trust/isolation.json`) requires a contained run with **no host home, no
-  container socket, no ambient credential and no egress**, and the probe refuses a run
-  that cannot prove each of those (`scripts/test-evidence-isolation-policy.sh`, 39
-  controls, including `egress unprovable` and `egress reachable` refusals).
-* The tracked gate set is not a set of offline commands. `integration`,
-  `go-integration` and `examples-local` start DynamoDB Local; `builds`, `ts`, `py` and
-  `rubric` install packages (npm, uv/pip, CDK synth), and `rubric` runs `govulncheck`,
-  which reads the vulnerability database.
+**What changed.** `scripts/evidence/validation_evidence.py` delegates every
+approved command to `scripts/attestation/isolated_run.py` and refuses to run one
+itself (`no contained runner` is a refusal, not a fallback). The runner executes the
+command in the profile's toolchain image, attached to an encoded internal docker
+network, with one mount for a fresh clone of the tree under test and one for the
+run's own scratch caches. The recorded `environment` is the container's own probe,
+so `default` migrated from `darwin/arm64` to `linux/arm64`; a gate that cannot be
+produced by its declared image is refused rather than relabelled.
 
-So the reroute is not a call-site change to `execute_command`. The no-egress invariant
-forbids the package installs and the vulnerability-database read; the no-socket
-invariant forbids starting the Local backend from inside the run. Closing the row means
-building a hermetic provisioning layer *before* rerouting:
+**Why it can run offline.** The run is two declared phases sharing one topology.
+The capture phase may reach a declared origin; the execute phase may not, and the
+execute phase is the only one that writes a record. Package and advisory traffic
+during execution is answered by the replay authority
+(`scripts/evidence/mirror/server.py`): a closed set of six origins, captured with
+egress, pinned by `mirror finalize` into a manifest of request → body sha256, and
+replayed byte-identically with any unrecorded request failing closed. DynamoDB
+Local is a service container on the same internal network, so the suites reach a
+backend by name and never ask the gate for a socket.
 
-1. a digest-pinned toolchain image family (Go pin, Node 22/24/26, Python 3.12/3.14/3.15,
-   `uv`, `golangci-lint`, a C toolchain) built from an encoded Dockerfile;
-2. a declared, checksum-pinned **provision** phase that materializes the
-   lockfile-locked dependency closure into the isolated workspace, followed by the
-   unchanged no-egress probe and then the unchanged gate command;
-3. **service containers** for DynamoDB Local on the declared internal network, so a gate
-   reaches a backend with no host socket and no egress;
-4. collector delegation: `scripts/evidence/validation_evidence.py` stops executing gate
-   commands as host children and takes both the command result and the environment probe
-   from the runner, so the recorded `environment` is the container's real probe;
-5. the `default` profile migrates from `darwin/arm64` to `linux/arm64` - the row's own
-   consequence - and **all fifteen records** are re-produced under the new producing
-   path (ten default, five floors), because `scripts/evidence/` is in all eleven gate
-   path lists;
-6. an encoded CI producer (`ubuntu-24.04-arm`, no operator-set environment variable, no
-   stage-specific branch) so the producing path is a workflow rather than a steward's
-   host.
+**What is proven, and where.**
 
-Those six items are one change, not six: a reroute landed without its records stales
-every gate, and a reroute landed with records nobody executed is the drift this row
-exists to prevent. What is already proven here is the contained runner itself:
-`scripts/attestation/isolated_run.py` runs a declared command plan with no host home, no
-socket, no ambient credentials and an encoded egress restriction, and a real contained
-run is recorded at `gov-infra/evidence/attestation/isolated-local.json`. The collector is
-still host-executed, and this receipt does not claim otherwise.
+| proof | control |
+| --- | --- |
+| the execute phase is internal-only; the capture phase declares its egress | `scripts/test-contained-collection-policy.sh` (encoded class, always runs) |
+| a closure that was never pinned cannot be replayed | same file: `closure-not-provisioned` |
+| an image built from a different lock is refused | same file: `image-lock-mismatch` |
+| a credential-shaped variable with an undeclared value fails the probe | same file (runtime class) |
+| a container that can reach the internet fails the probe | same file (runtime class) |
+| the probe passes the topology the runner builds | same file (runtime class) |
+| no host home, socket, cache or credential in the argument vector | `scripts/test-evidence-isolation-policy.sh` (39 controls, unchanged in kind) |
+| every record names the contained runner and the image it ran in | the fifteen records themselves: `commands[].contained` carries runner, profile, image, image id, toolchain lock, phase and the isolation-probe log digest |
+
+**The one declared exception.** `examples-local` declares `runner: "host"` in the
+registry, with a `hostRunner.reason` and the command paths that force it:
+`scripts/local/run_examples_local.py` brings up a private compose stack and
+`scripts/local/lambda_runtime.py` launches one Lambda RIE container per example, so
+that gate's own command set needs a container socket the isolation invariant
+forbids. Its records say `contained.runner: host`, and the control file above
+asserts that exactly one gate declares it — containment is the default, not a
+choice made per run. Containing it means re-modelling the harness onto
+runner-started services; that is a change of its own and is named as residual risk 7
+rather than hidden behind a "known failing" marker.
 
 ## What this phase does not claim
 
@@ -158,9 +162,9 @@ still host-executed, and this receipt does not claim otherwise.
   verifier set that judges it. That refusal is required by the contract.
 - No live GitHub ruleset or required-check enforcement observation.
 - No deployed behaviour, no AWS or cloud action, no customer workload.
-- Row 01 remains open, as above: this change proves the contained runner and states the
-  provisioning program that retires host-executed collection; it does not claim the
-  collector is rerouted.
+- Row 01 is closed for ten of eleven gates and all five floors. No merge-eligible
+  claim is made anywhere in this receipt: this pull request changes the pinned
+  verifier set, so its evidence is review-only by construction.
 - The release-evidence lane's discovery path (pull request → protected run →
   artifact download) is exercised end to end only by a real release; its binding
   decisions are proven offline by the controls above.
@@ -186,7 +190,11 @@ still host-executed, and this receipt does not claim otherwise.
    step's logic against a stubbed API, so a regression there would surface as a failed
    hosted run rather than as a failed local suite. The consumer's own readback - the one
    that carries authority - is covered by the 87 offline controls.
-6. **`consumerEnabled` takes effect on the next pull request.** The flip is reviewed
+6. **One gate still runs on the host.** `examples-local` declares it, for the reason
+   above. Its record is honest about that (`contained.runner: host`), and the other
+   fourteen records are produced inside the sandbox, but the harness itself is not
+   contained yet.
+7. **`consumerEnabled` takes effect on the next pull request.** The flip is reviewed
    here, but the protected consumer step cannot run until the protected ref carries
    `scripts/attestation/attestation_gate.py`, which is a pinned path this change adds.
    Until then the consumer step records `bootstrap: no protected consumer` and no

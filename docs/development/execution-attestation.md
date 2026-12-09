@@ -195,6 +195,84 @@ python3 scripts/attestation/attestation_gate.py legacy --evidence-root gov-infra
 bash scripts/attestation/release-evidence.sh --release-commit <sha>
 ```
 
+## Contained collection: what produces a validation record
+
+A validation record is only worth what its execution was worth, so the collector
+does not execute anything itself. `scripts/evidence/validation_evidence.py`
+delegates every approved command to `scripts/attestation/isolated_run.py`, and there
+is no host fallback: a caller with no runner is refused by name.
+
+The run is split into two declared phases that share one topology
+(`.github/trust/isolation.json`):
+
+| | capture (provisioning) | execute (evidence) |
+| --- | --- | --- |
+| gate network | internal + egress | **internal only** |
+| authority network | internal + egress | **internal only** |
+| writes a record | no | yes |
+
+A gate container is never attached to anything but the internal network it shares
+with the declared services, and the internal network has no route off the host. The
+only process that can reach an origin is the replay authority
+(`scripts/evidence/mirror/server.py`), and only during capture. That is how a gate
+set that installs packages and reads advisory data can execute with no egress:
+
+* **package traffic** — Go modules, npm packages and Python distributions are
+  fetched, during capture, either through the authority (Go modules, npm, PyPI) or
+  into run-scoped caches that the execute phase reuses. The authority serves a
+  closed set of six declared origins (`scripts/evidence/mirror/upstreams.json`) and
+  rewrites absolute artifact URLs onto itself, so a client that follows a wheel or
+  tarball link stays on the host it can reach.
+* **advisory traffic** — `npm audit`, `pip-audit` and `govulncheck` read the same
+  authority (`npm_config_registry`, `PIP_AUDIT_OSV_URL`, `GOVULNDB`), so their
+  data is captured in the provisioning phase and replayed, byte-identically, from
+  the checksum-pinned closure. A request the closure does not hold fails closed
+  rather than reaching the network.
+* **the backend** — DynamoDB Local runs as a service container on the internal
+  network, so a suite reaches it by name and never asks the gate for a socket.
+
+The closure is pinned: `mirror finalize` writes a manifest of every request it
+answered against the sha256 of the body it served, and an execute phase refuses a
+closure that was never finalized (`closure-not-provisioned`).
+
+The toolchain is pinned the same way (`scripts/evidence/toolchain-lock.json`):
+base images by index digest, the Go release the repository declares by sha256,
+Node and Python from their pinned images, `uv` and the linters at the versions the
+rubric pins. `scripts/evidence/build-toolchains.sh` builds one image per proof
+profile and stamps the lock's digest into a label; the runner refuses an image whose
+label is not the lock in force (`image-lock-mismatch`).
+
+Two consequences worth stating plainly:
+
+* the recorded `environment` is the **container's own probe**, so the `default`
+  profile migrated from `darwin/arm64` to `linux/arm64` and a floor cannot be
+  relabelled by asking for it on the wrong host;
+* one gate still declares host execution — `examples-local` — because its own
+  command set starts a container runtime (the harness brings up a private compose
+  stack and launches one Lambda RIE container per example). The declaration is
+  data: `runner: "host"` with the reason and the command paths that force it, and
+  its records carry `contained.runner: host` rather than looking contained.
+
+Operator surface:
+
+```bash
+# build (or verify) the pinned toolchain family
+bash scripts/evidence/build-toolchains.sh
+bash scripts/evidence/build-toolchains.sh --check
+
+# produce a profile's records: capture, execute with no egress, verify
+bash scripts/evidence/contained-collect.sh --profile linux-arm64
+bash scripts/evidence/contained-collect.sh --profile floor-node22 --run <dir>
+
+# inspect the phases without running a gate
+python3 scripts/evidence/validation_evidence.py probe --profile floor-py3.12
+```
+
+Policy tests: `scripts/test-contained-collection-policy.sh` (encoded assertions
+always; runtime assertions against a stubbed or real runtime, reported by name) and
+`scripts/test-evidence-isolation-policy.sh` (39 controls over the container argument
+vector, the environment filter and the refusal paths).
+
 ## Release evidence is bound to the released content
 
 A release note cites evidence, and a pre-attestation record describes a tree only by
