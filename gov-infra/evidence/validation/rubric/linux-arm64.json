@@ -1,0 +1,74 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "make",
+        "rubric"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
+        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+      },
+      "durationSeconds": 437.942,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-09T23:20:03Z",
+      "id": "rubric",
+      "inputsDigest": "sha256:b55547f32508dc3ba10daab7428071a81dae676d66c78174cd4edb06f2e2f953",
+      "logDigest": "sha256:6b28d9f44471ee15605f640bd384a266e382f5c9787a47743d644d3ab09a89e0",
+      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261209T231245Z-59713.log",
+      "reused": false,
+      "startedAt": "2026-12-09T23:12:49Z"
+    }
+  ],
+  "consumed": [],
+  "description": "Catch-all rubric gate used by the staging required context: it composes independently produced records and executes only the rubric-unique checks",
+  "environment": {
+    "go": "go1.27.4",
+    "node": "v24.23.0",
+    "platform": {
+      "arch": "aarch64",
+      "os": "linux"
+    },
+    "python": "3.14.11"
+  },
+  "gate": "rubric",
+  "kind": "source",
+  "producer": {
+    "registry": "validation-gates.json",
+    "tool": "scripts/evidence/validation_evidence.py"
+  },
+  "profile": "linux-arm64",
+  "reason": "",
+  "recordedAt": "2026-12-09T23:20:03Z",
+  "releaseOnly": {
+    "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
+    "fileCount": 2,
+    "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
+    "version": "7.0.2"
+  },
+  "reviews": [],
+  "schemaVersion": 1,
+  "scope": {
+    "digest": "sha256:aa58c3502612b13ae8e5b5a7f47d696e9b44a0d4a4ceb918c8be8ef8985fff1f",
+    "fileCount": 1545,
+    "paths": [
+      "**"
+    ],
+    "version": 2
+  },
+  "source": {
+    "digest": "sha256:c459ce1415748948286938d84dc3af37ee545cd17f1f656512590090c9ccc69b",
+    "fileCount": 1543
+  },
+  "verdict": "PASS"
+}

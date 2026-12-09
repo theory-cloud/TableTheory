@@ -1,0 +1,92 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-builds.sh"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
+        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+      },
+      "durationSeconds": 52.264,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-09T23:06:58Z",
+      "id": "builds",
+      "inputsDigest": "sha256:0eccd5bca35661705eedd6ea173b443e41032a7814e634e1bb996763176587d7",
+      "logDigest": "sha256:b751b72a39de01fbb66a7554c6a71cd7de31b91d5516222e7bd24ac6ff93dde2",
+      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261209T230606Z-59713.log",
+      "reused": false,
+      "startedAt": "2026-12-09T23:06:09Z"
+    }
+  ],
+  "consumed": [],
+  "description": "Package and module builds: Go modules and semantic import version, TypeScript build and typecheck, Python wheel build, branch version alignment, CDK synth",
+  "environment": {
+    "go": "go1.27.4",
+    "node": "v24.23.0",
+    "platform": {
+      "arch": "aarch64",
+      "os": "linux"
+    },
+    "python": "3.14.11"
+  },
+  "gate": "builds",
+  "kind": "source",
+  "producer": {
+    "registry": "validation-gates.json",
+    "tool": "scripts/evidence/validation_evidence.py"
+  },
+  "profile": "linux-arm64",
+  "reason": "",
+  "recordedAt": "2026-12-09T23:06:59Z",
+  "releaseOnly": {
+    "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
+    "fileCount": 2,
+    "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
+    "version": "7.0.2"
+  },
+  "reviews": [],
+  "schemaVersion": 1,
+  "scope": {
+    "digest": "sha256:d42dd62c20818e55ef9470538f3e0e2a61d2b8a1f67a08aea042f05d3dd3f879",
+    "fileCount": 941,
+    "paths": [
+      "*.go",
+      "go.mod",
+      "go.sum",
+      "pkg/",
+      "internal/",
+      "cmd/",
+      "ts/",
+      "py/",
+      "examples/",
+      "Makefile",
+      "scripts/verify-builds.sh",
+      "scripts/verify-go-modules.sh",
+      "scripts/verify-go-semantic-import-version.sh",
+      "scripts/verify-typescript-build.sh",
+      "scripts/verify-python-build.sh",
+      "scripts/verify-branch-version-sync.sh",
+      "scripts/verify-cdk-synth.sh",
+      "scripts/verify-cdk-synth-runtimes.mjs",
+      "scripts/evidence/"
+    ],
+    "version": 2
+  },
+  "source": {
+    "digest": "sha256:c459ce1415748948286938d84dc3af37ee545cd17f1f656512590090c9ccc69b",
+    "fileCount": 1543
+  },
+  "verdict": "PASS"
+}
