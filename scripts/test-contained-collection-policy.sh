@@ -705,10 +705,10 @@ if [[ "$(pin_field tlsPort)" == "443" ]]; then
 else
   fail "the authority declares no https listener: $(pin_field tlsPort)"
 fi
-if [[ "$(pin_field trusted)" == *"files.pythonhosted.org"* ]]; then
-  pass "the declared environment trusts the authority for the artifact host it serves over https"
+if [[ "$(pin_field trusted)" == "$(pin_field artifactHosts | python3 -c 'import json,sys; print("evidence-mirror " + " ".join(json.load(sys.stdin)))')" ]]; then
+  pass "the declared trust list is exactly the authority plus the declared artifact hosts, space-separated"
 else
-  fail "the declared environment does not trust the artifact host: $(pin_field trusted)"
+  fail "the declared trust list is not the declared artifact host set: [$(pin_field trusted)] vs [$(pin_field artifactHosts)]"
 fi
 if [[ "$(pin_field probe)" == *"resolves to the replay authority"* ]]; then
   pass "the probe proves each pinned artifact name resolves to the authority and nowhere else"

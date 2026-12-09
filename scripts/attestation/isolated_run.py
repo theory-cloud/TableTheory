@@ -318,6 +318,21 @@ def upstream_hosts(entry: Dict[str, Any], name: str) -> List[str]:
     return hosts
 
 
+def artifact_hosts(policy: Dict[str, Any]) -> List[str]:
+    """Hosts served over https at the authority, in declaration order.
+
+    Only an origin whose artifacts a lock file pins by absolute URL needs the
+    client to accept the authority's own certificate: everything else is reached
+    over the plain http origin, which needs no trust exception at all.
+    """
+    hosts: List[str] = []
+    for name, entry in declared_upstreams(policy).items():
+        if not entry.get("lockUrlArtifacts"):
+            continue
+        hosts.extend(upstream_hosts(entry, name))
+    return sorted(dict.fromkeys(hosts))
+
+
 def declared_upstreams(policy: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     """The closed origin set the authority serves, as declared for this policy."""
     declared = str((policy.get("replayAuthority") or {}).get("upstreams") or "")
@@ -370,6 +385,12 @@ def declared_environment(
     all_services = policy.get("services") or {}
     mirror = str(all_services.get(MIRROR_SERVICE, {}).get("host", "mirror"))
     substitutions = {"{mirror}": mirror, "{phase}": phase, "{profile}": profile}
+    # The host names the authority serves an absolute artifact URL for are read
+    # from the one declaration that closes the origin set, so a client's trust
+    # list cannot list a host the authority does not answer for, or miss one it
+    # does. uv's list is space-separated; a comma-separated list is a single
+    # literal name and matches nothing, which is a silent verification failure.
+    substitutions["{artifactHosts}"] = " ".join(artifact_hosts(policy))
     for name, service in all_services.items():
         substitutions["{%s}" % name] = str(service.get("host", name))
     environment: Dict[str, str] = {}

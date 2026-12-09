@@ -155,7 +155,7 @@
     "npm_config_fund": "false",
     "UV_INDEX_URL": "http://{mirror}:8731/pypi/simple",
     "UV_CACHE_DIR": "/var/cache/tt/uv",
-    "UV_INSECURE_HOST": "{mirror},files.pythonhosted.org",
+    "UV_INSECURE_HOST": "{mirror} {artifactHosts}",
     "PIP_INDEX_URL": "http://{mirror}:8731/pypi/simple",
     "PIP_TRUSTED_HOST": "{mirror}",
     "PIP_AUDIT_OSV_URL": "http://{mirror}:8731/osv/v1/query",
@@ -215,7 +215,8 @@
     "containedMarker": "The marker a gate can read to know it is running inside this sandbox. It grants nothing by itself: the only place it is consulted is the locality rule for the DynamoDB endpoint, where it turns 'loopback or container gateway' into 'loopback, container gateway, or a single-label service name on this run's internal network'.",
     "gobin": "GOBIN points at the image's own binary directory so the lint gate's version guard finds the pinned linter instead of installing one at run time. The root filesystem is read-only, so a version mismatch fails closed rather than silently installing a different linter.",
     "gateEnvironment": "Per-gate declared environment. A gate that runs the examples harness is handed the five AWS-standard endpoint overrides the harness reads its topology from, plus the legacy per-service names those examples still accept. The backend hosts are the declared service names, so a run reaches exactly the services its own topology declares.",
-    "gateServices": "A service may name the gates it belongs to. A service without a gates list is started for every gate; a service with one is started only for the gate that declares it, so a gate never pays for, or can reach, a backend it did not declare."
+    "gateServices": "A service may name the gates it belongs to. A service without a gates list is started for every gate; a service with one is started only for the gate that declares it, so a gate never pays for, or can reach, a backend it did not declare.",
+    "insecureHost": "UV_INSECURE_HOST names the authority itself and every host the authority serves an absolute artifact URL for, rendered from the upstream declaration in force ({artifactHosts}). uv accepts a space-separated list and does not split on commas. The exception is therefore no wider than the hosts whose bytes the closure already holds: the host is pinned at the authority's address and the authority can only replay what the capture phase recorded and hashed."
   },
   "phases": {
     "capture": {
