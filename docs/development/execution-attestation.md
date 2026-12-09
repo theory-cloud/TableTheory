@@ -244,14 +244,18 @@ label is not the lock in force (`image-lock-mismatch`).
 
 Two consequences worth stating plainly:
 
-* the recorded `environment` is the **container's own probe**, so the `default`
-  profile migrated from `darwin/arm64` to `linux/arm64` and a floor cannot be
-  relabelled by asking for it on the wrong host;
-* one gate still declares host execution — `examples-local` — because its own
-  command set starts a container runtime (the harness brings up a private compose
-  stack and launches one Lambda RIE container per example). The declaration is
-  data: `runner: "host"` with the reason and the command paths that force it, and
-  its records carry `contained.runner: host` rather than looking contained.
+* the recorded `environment` is the **container's own probe**, so a record cannot
+  be produced for a platform it did not run on: every gate is produced by a
+  digest-pinned image of its own profile, and a floor cannot be relabelled by
+  asking for it on the wrong host;
+* **no gate declares host execution.** The last one that did, `examples-local`,
+  ran its harness as a child process of the trusted host and started a container
+  runtime from inside it. It is now an ordinary contained gate: the harness runs
+  in the toolchain image, its four backends are service containers on the run's
+  internal network, and the Lambda handlers execute under the runtime interface
+  emulator extracted from the pinned runtime images. `CONTAINED_RUNNERS` in
+  `scripts/evidence/validation_evidence.py` accepts only `isolated`, and a gate
+  that declares any other runner is refused by name rather than executed.
 
 Operator surface:
 
