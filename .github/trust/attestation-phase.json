@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "phase": "R3-3a-verifier-bootstrap",
+  "consumerEnabled": false,
+  "reviewOnlyReason": "review-only: phase R3-3a establishes the protected producer; the attestation consumer is not yet a merge authority (R3-3b enables it)",
+  "description": "Encoded attestation phase policy. `consumerEnabled` decides whether a protected producer may set acceptance.merge_eligible, and the producer reads this file from its own (protected) tree, never from the candidate, so a candidate cannot enable its own eligibility. R3-3a lands the verifier, the isolation policy and the review-only producer with `consumerEnabled: false`; the adopting phase flips it in a change judged by this verifier. Flipping it is the only way to produce an eligible attestation, and it is a reviewed one-line policy change rather than a code path that infers its own authority.",
+  "notClaimed": [
+    "merge-eligible attestation in this phase",
+    "live GitHub ruleset or required-check enforcement",
+    "deployed behaviour"
+  ]
+}

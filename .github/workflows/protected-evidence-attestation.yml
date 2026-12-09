@@ -1,0 +1,197 @@
+# Purpose: produce a protected execution attestation for a candidate pull request.
+#
+# Phase: R3-3a verifier bootstrap. This workflow establishes the protected
+# capability and emits truthful *review-only* evidence. It is not yet a merge
+# authority: the encoded phase policy it reads from the protected checkout
+# (`.github/trust/attestation-phase.json`, `consumerEnabled: false`) forbids the
+# producer from setting `acceptance.merge_eligible`, and no lane consumes the
+# result to decide a merge. The adopting phase (R3-3b) flips that policy and adds
+# the consumer step.
+#
+# The trust split is the whole point of this workflow:
+#
+#   candidate/  the pull request head, checked out by exact SHA. Untrusted. It is
+#               read, never executed, and it can never supply the verifier.
+#   verifier/   the base branch (a protected ref), checked out by exact SHA. The
+#               attestation is produced by this copy of
+#               scripts/attestation/attest.py, so a candidate that changes the
+#               verifier, the schema, the pin, the phase policy or this workflow
+#               cannot obtain a decision from its own changes.
+#
+# The verifier reads the run id, attempt, head, tree and artifact manifest back
+# from the GitHub API and requires them to equal the candidate exactly. If any of
+# that is unprovable - including the bootstrap case where the base ref does not
+# carry the trust layer yet - the result is review-only and says so; it never
+# becomes a green eligibility claim.
+name: Protected Evidence Attestation
+
+on:
+  pull_request:
+    branches: [staging]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: protected-evidence-attestation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  attest:
+    name: attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read the protected verifier from the base ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: verifier
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Read the candidate by exact head sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Give the protected checkout the origin refs it must prove ancestry against
+        run: |
+          set -euo pipefail
+          git -C verifier fetch --no-tags --depth=1 origin \
+            "+refs/heads/${{ github.event.pull_request.base.ref }}:refs/remotes/origin/${{ github.event.pull_request.base.ref }}"
+          git -C verifier rev-parse --verify "origin/${{ github.event.pull_request.base.ref }}"
+
+      - name: Prove the two checkouts are the exact commits this run names
+        run: |
+          set -euo pipefail
+          verifier_head="$(git -C verifier rev-parse HEAD)"
+          candidate_head="$(git -C candidate rev-parse HEAD)"
+          candidate_tree="$(git -C candidate rev-parse 'HEAD^{tree}')"
+          if [ "${verifier_head}" != "${{ github.event.pull_request.base.sha }}" ]; then
+            echo "::error::verifier checkout ${verifier_head} is not the base sha"
+            exit 1
+          fi
+          if [ "${candidate_head}" != "${{ github.event.pull_request.head.sha }}" ]; then
+            echo "::error::candidate checkout ${candidate_head} is not the pull request head sha"
+            exit 1
+          fi
+          if [ "${verifier_head}" = "${candidate_head}" ]; then
+            echo "::error::the verifier checkout equals the candidate head"
+            exit 1
+          fi
+          printf 'verified checkouts: verifier=%s candidate=%s tree=%s\n' \
+            "${verifier_head}" "${candidate_head}" "${candidate_tree}"
+
+      - name: Produce the attestation from the protected verifier
+        id: produce
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_JOB: attest
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/execution-attestation.json"
+          if [ ! -f verifier/scripts/attestation/attest.sh ]; then
+            # Bootstrap: the protected ref predates the trust layer, so there is
+            # no protected verifier to trust. Record the state explicitly and do
+            # not manufacture an attestation from candidate-controlled code.
+            echo "::notice::bootstrap: refs/heads/${GITHUB_BASE_REF} does not carry the trust layer yet; this candidate is review-only"
+            cat >"${out}" <<JSON
+          {
+            "generator": "protected-evidence-attestation.yml",
+            "bootstrap": true,
+            "candidate_head_sha": "${CANDIDATE_HEAD_SHA}",
+            "base_ref": "refs/heads/${GITHUB_BASE_REF}",
+            "acceptance": {
+              "merge_eligible": false,
+              "reason": "bootstrap: the protected ref does not carry the trust layer yet; a protected-ref re-run is required after the trust layer merges"
+            },
+            "does_not_prove": [
+              "deployment",
+              "customer_workload",
+              "live_github_enforcement",
+              "cloud_configuration",
+              "red_team_result"
+            ]
+          }
+          JSON
+            printf 'eligibility=review-only\n' >>"${GITHUB_OUTPUT}"
+            printf 'bootstrap=true\n' >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          status=0
+          bash verifier/scripts/attestation/attest.sh produce \
+            --candidate-root "${GITHUB_WORKSPACE}/candidate" \
+            --verifier-root "${GITHUB_WORKSPACE}/verifier" \
+            --out "${out}" \
+            --protected-ref "refs/heads/${GITHUB_BASE_REF}" || status=$?
+          case "${status}" in
+            0) printf 'eligibility=eligible\n' >>"${GITHUB_OUTPUT}" ; printf 'bootstrap=false\n' >>"${GITHUB_OUTPUT}" ;;
+            3) printf 'eligibility=review-only\n' >>"${GITHUB_OUTPUT}" ; printf 'bootstrap=false\n' >>"${GITHUB_OUTPUT}" ;;
+            *)
+              echo "::error::the protected verifier refused to produce an attestation (exit ${status})"
+              exit 1
+              ;;
+          esac
+
+      - name: Report the exact readback this run observed
+        # Read-only summary of the document the protected verifier just wrote, so a
+        # reviewer sees the run/attempt/head/tree/manifest binding in the job log
+        # as well as in the artifact. Nothing here decides a merge.
+        run: |
+          set -euo pipefail
+          python3 - "${RUNNER_TEMP}/execution-attestation.json" <<'PY'
+          import json
+          import sys
+
+          document = json.load(open(sys.argv[1], encoding="utf-8"))
+          if document.get("bootstrap"):
+              print("attestation-readback: bootstrap=true merge_eligible=false")
+              sys.exit(0)
+          verification = document["attestation"]["verification"]
+          readback = verification["run_readback"]
+          print(
+              "attestation-readback: run={run} attempt={attempt} head={head} tree={tree} "
+              "verifier={verifier} ancestor={ancestor} verified={verified} "
+              "merge_eligible={eligible}".format(
+                  run=document["producer"]["run_id"],
+                  attempt=document["producer"]["run_attempt"],
+                  head=document["source"]["sha"],
+                  tree=document["source"]["tree"],
+                  verifier=verification["verifier_checkout_sha"],
+                  ancestor=verification["protected_ref_readback"]["verifier_checkout_ancestor"],
+                  verified=verification["verified"],
+                  eligible=document["acceptance"]["merge_eligible"],
+              )
+          )
+          print("attestation-readback: reason=" + document["acceptance"]["reason"])
+          if readback["head_sha"] != document["source"]["sha"]:
+              raise SystemExit("readback head does not match source head")
+          if readback["tree_sha"] != document["source"]["tree"]:
+              raise SystemExit("readback tree does not match source tree")
+          PY
+
+      - name: Publish the attestation for independent readback
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: execution-attestation-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/execution-attestation.json
+          if-no-files-found: error
+          retention-days: 30
