@@ -42,6 +42,17 @@ bash ./scripts/test-release-pr-postcondition-policy.sh
 bash ./scripts/test-theorycloud-publish-policy.sh
 bash ./scripts/test-consumer-dependency-policy.sh
 
+# THE-3780 R3-3 evidence-trust adoption (bootstrap phase R3-3a): the accepted
+# execution-attestation contract is vendored byte-identically and validated
+# offline, while the TableTheory producer/consumer must refuse forged, stale,
+# mismatched, candidate-owned and legacy evidence, accept only an ordinary valid
+# execution, and keep eligibility a policy read from the producer's own protected
+# tree. The isolation policy must keep ambient home, socket, credential and egress
+# surfaces absent and refuse an unprovable restriction.
+bash ./scripts/verify-protected-verifier-pin.sh --self-test
+bash ./scripts/test-evidence-attestation-policy.sh
+bash ./scripts/test-evidence-isolation-policy.sh
+
 # TTSEC2-M3-T2 Pages publication trust boundary: no workflow may deploy GitHub
 # Pages from a `pull_request` trigger, and build-only runs must
 # never share the publication concurrency queue. The checker reviews the real

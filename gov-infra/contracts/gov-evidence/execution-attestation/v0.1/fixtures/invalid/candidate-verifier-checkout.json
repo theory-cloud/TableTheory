@@ -1,0 +1,20 @@
+{
+  "contract": "theorycloud_execution_attestation.v0.1",
+  "execution_id": "exec_invalid_candidate_checkout_0001",
+  "created_at": "2026-12-08T09:00:00Z",
+  "producer": {"repo": "theory-cloud/AppTheory", "workflow": "protected-evidence-attestation", "run_id": "47900000001", "run_attempt": 1, "job_id": "attest-rubric", "trust_class": "protected_attestation_workflow"},
+  "source": {"repo": "theory-cloud/AppTheory", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "ref": "refs/pull/1389/head", "event_name": "pull_request"},
+  "inputs": {"manifest_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "command_plan_sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "toolchain_lock_sha256": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
+  "execution": {
+    "started_at": "2026-12-08T08:50:00Z", "completed_at": "2026-12-08T08:59:00Z",
+    "runner": {"kind": "fresh_ci_container", "image_sha256": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "fresh_workspace": true, "credentials": "none", "network_egress": "restricted", "host_socket_mounted": false, "host_home_mounted": false},
+    "commands": [{"gate": "rubric", "profile": "default", "argv_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "exit_code": 0, "log_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111"}]
+  },
+  "records": [{"gate": "rubric", "profile": "default", "status": "PASS", "record_sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222", "artifact_uri": "evidence://apptheory/exec_invalid_candidate_checkout_0001/rubric-default.json"}],
+  "attestation": {
+    "issuer": "https://github.com/theory-cloud/AppTheory/actions", "subject": "repo:theory-cloud/AppTheory:workflow:protected-evidence-attestation", "bundle_uri": "attestation://apptheory/exec_invalid_candidate_checkout_0001/bundle.json",
+    "verification": {"verified": true, "verifier": "candidate-controlled-attestor", "verified_at": "2026-12-08T09:00:00Z", "verification_log_sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333", "verifier_checkout_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "protected_ref": "refs/heads/staging", "protected_ref_readback": {"ref": "refs/heads/staging", "observed_head_sha": "4444444444444444444444444444444444444444", "verifier_checkout_ancestor": true}, "run_readback": {"head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tree_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "run_attempt": 1, "artifact_manifest_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}
+  },
+  "acceptance": {"merge_eligible": true, "reason": "Invalid: candidate checkout is the verifier.", "post_merge_recheck_required": true},
+  "proof": {"execution_observed": true, "source_bound": true, "does_not_prove": ["deployment", "customer_workload", "live_github_enforcement", "cloud_configuration", "red_team_result"]}
+}

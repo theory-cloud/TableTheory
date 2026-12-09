@@ -1,0 +1,11 @@
+{
+  "description": "A minimal isolated command plan. It proves containment, not a product gate: the runner executes this plan inside the contained workspace so a reviewer can reproduce the isolation properties without a cloud account.",
+  "gates": [
+    {
+      "gate": "isolation-smoke",
+      "profile": "default",
+      "network": "none",
+      "argv": ["sh", "-c", "id -u >/dev/null && echo isolation-smoke: container executed"]
+    }
+  ]
+}

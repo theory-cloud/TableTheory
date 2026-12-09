@@ -1,0 +1,90 @@
+{
+  "contract": "theorycloud_execution_attestation.v0.1",
+  "execution_id": "exec_autheory_review_0001",
+  "created_at": "2026-12-08T09:05:00Z",
+  "producer": {
+    "repo": "theory-cloud/Autheory",
+    "workflow": "isolated-local-review",
+    "run_id": "1",
+    "run_attempt": 1,
+    "job_id": "local-rubric",
+    "trust_class": "isolated_local"
+  },
+  "source": {
+    "repo": "theory-cloud/Autheory",
+    "sha": "5555555555555555555555555555555555555555",
+    "tree": "6666666666666666666666666666666666666666",
+    "ref": "local/review",
+    "event_name": "local"
+  },
+  "inputs": {
+    "manifest_sha256": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+    "command_plan_sha256": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+    "toolchain_lock_sha256": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+  },
+  "execution": {
+    "started_at": "2026-12-08T09:00:00Z",
+    "completed_at": "2026-12-08T09:04:00Z",
+    "runner": {
+      "kind": "isolated_local_container",
+      "image_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fresh_workspace": true,
+      "credentials": "none",
+      "network_egress": "none",
+      "host_socket_mounted": false,
+      "host_home_mounted": false
+    },
+    "commands": [
+      {
+        "gate": "rubric",
+        "profile": "default",
+        "argv_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "exit_code": 0,
+        "log_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    ]
+  },
+  "records": [
+    {
+      "gate": "rubric",
+      "profile": "default",
+      "status": "PASS",
+      "record_sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "artifact_uri": "evidence://autheory/exec_autheory_review_0001/rubric-default.json"
+    }
+  ],
+  "attestation": {
+    "issuer": "https://example.invalid/theorycloud/review-only",
+    "subject": "local-review-only",
+    "bundle_uri": "attestation://autheory/exec_autheory_review_0001/review-only.json",
+    "verification": {
+      "verified": false,
+      "verifier": "not-independently-attested",
+      "verified_at": "2026-12-08T09:05:00Z",
+      "verification_log_sha256": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "verifier_checkout_sha": "4444444444444444444444444444444444444444",
+      "protected_ref": "refs/heads/staging",
+      "protected_ref_readback": {
+        "ref": "refs/heads/staging",
+        "observed_head_sha": "4444444444444444444444444444444444444444",
+        "verifier_checkout_ancestor": true
+      },
+      "run_readback": {
+        "head_sha": "5555555555555555555555555555555555555555",
+        "tree_sha": "6666666666666666666666666666666666666666",
+        "run_attempt": 1,
+        "artifact_manifest_sha256": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+      }
+    }
+  },
+  "acceptance": {
+    "merge_eligible": false,
+    "reason": "Isolated local evidence supports reviewer reproduction but is not independently merge-eligible.",
+    "post_merge_recheck_required": true
+  },
+  "proof": {
+    "execution_observed": true,
+    "source_bound": true,
+    "does_not_prove": ["deployment", "customer_workload", "live_github_enforcement", "cloud_configuration", "red_team_result"]
+  }
+}
