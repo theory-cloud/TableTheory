@@ -10,7 +10,9 @@
   "workspace": {
     "containerPath": "/work",
     "homePath": "/tmp/home",
-    "writable": true
+    "writable": true,
+    "parent": "${HOME}/.tabletheory-isolated",
+    "note": "parent is a scratch directory that the container runtime can bind-mount on hosts where the system temp directory is not shared with the daemon; only the leaf workspace directory is mounted, never the parent and never the home directory it lives under"
   },
   "docker": {
     "capDrop": "ALL",

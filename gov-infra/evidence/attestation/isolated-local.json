@@ -1,0 +1,91 @@
+{
+  "acceptance": {
+    "merge_eligible": false,
+    "post_merge_recheck_required": true,
+    "reason": "isolated local evidence is review-only; only protected pull_request attestation can authorize a candidate merge"
+  },
+  "attestation": {
+    "bundle_uri": "attestation://tabletheory-local/7cba02536f72/bundle.json",
+    "issuer": "https://github.com/theory-cloud/TableTheory/local",
+    "subject": "repo:theory-cloud/TableTheory:runner:isolated-local",
+    "verification": {
+      "protected_ref": "refs/heads/staging",
+      "run_readback": {
+        "artifact_manifest_sha256": "sha256:618591908d0c7cc88651c6da66d2637e4bf9ff379a5366ee14e9d055bfd9c21d",
+        "head_sha": "7cba02536f72cafddea7120751d9e4a4066644a9",
+        "run_attempt": 1,
+        "tree_sha": "7a939731450ac07ff6398aa3f8bd312ccb0d32f4"
+      },
+      "verification_log_sha256": "sha256:8e40ae02d0ad2199bcbc3d7b92a7ebf152e5654722fabc1b031f5e3823aed881",
+      "verified": false,
+      "verified_at": "2026-12-09T11:17:14Z",
+      "verifier": "pinned verifier set at 5559f4b9f3b9 (local, not an independent producer)",
+      "verifier_checkout_sha": "5559f4b9f3b9dd72642d6785a8e49d15887a10e7"
+    }
+  },
+  "contract": "theorycloud_execution_attestation.v0.1",
+  "created_at": "2026-12-09T11:17:14Z",
+  "execution": {
+    "commands": [
+      {
+        "argv_sha256": "sha256:0b7d4a5344e803ae0d86f8fb17f4cd32cc3d6be13c36e9290e1d22ff3542a95d",
+        "exit_code": 0,
+        "gate": "isolation-smoke",
+        "log_sha256": "sha256:36c36973e7cb9a41ce74c464113421eaa90a0254f9b1c5639e668b4cae5f448f",
+        "profile": "default"
+      }
+    ],
+    "completed_at": "2026-12-09T11:17:14Z",
+    "runner": {
+      "credentials": "none",
+      "fresh_workspace": true,
+      "host_home_mounted": false,
+      "host_socket_mounted": false,
+      "image_sha256": "sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+      "kind": "isolated_local_container",
+      "network_egress": "none"
+    },
+    "started_at": "2026-12-09T11:17:11Z"
+  },
+  "execution_id": "exec_local_7cba02536f72",
+  "inputs": {
+    "command_plan_sha256": "sha256:bbb6a973aed8071e3b00c3a90129bf7a547311dd66feb6dbf12765ad61529b3f",
+    "manifest_sha256": "sha256:618591908d0c7cc88651c6da66d2637e4bf9ff379a5366ee14e9d055bfd9c21d",
+    "toolchain_lock_sha256": "sha256:93fc2aa48adb462df800a0a1361b205cc1efcc6028c0b3b936a365b42b30ee3f"
+  },
+  "producer": {
+    "job_id": "isolated-local",
+    "repo": "theory-cloud/TableTheory",
+    "run_attempt": 1,
+    "run_id": "1",
+    "trust_class": "isolated_local",
+    "workflow": "scripts/evidence/isolated-run.sh"
+  },
+  "proof": {
+    "does_not_prove": [
+      "deployment",
+      "customer_workload",
+      "live_github_enforcement",
+      "cloud_configuration",
+      "red_team_result"
+    ],
+    "execution_observed": true,
+    "source_bound": true
+  },
+  "records": [
+    {
+      "artifact_uri": "evidence://tabletheory-local/isolated/isolation-smoke.log",
+      "gate": "isolation-smoke",
+      "profile": "default",
+      "record_sha256": "sha256:6a20d36cdcc39e11000224bed1abd8b5a186eb7c1df2e610017e4d595cf18507",
+      "status": "PASS"
+    }
+  ],
+  "source": {
+    "event_name": "local",
+    "ref": "local",
+    "repo": "theory-cloud/TableTheory",
+    "sha": "7cba02536f72cafddea7120751d9e4a4066644a9",
+    "tree": "7a939731450ac07ff6398aa3f8bd312ccb0d32f4"
+  }
+}

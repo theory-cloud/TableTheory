@@ -195,6 +195,36 @@ else
   fail "an empty command plan was not refused (exit ${status}: ${output})"
 fi
 
+# ---------------------------------------------------------------------------
+# The committed live record from a real contained run must stay review-only and
+# must validate under the accepted contract.
+# ---------------------------------------------------------------------------
+live="gov-infra/evidence/attestation/isolated-local.json"
+if [[ -f "${live}" ]]; then
+  pass "a real contained run recorded an attestation"
+  if bash scripts/evidence/attest.sh validate "${live}" >/dev/null 2>&1; then
+    pass "the recorded local attestation validates under the accepted contract"
+  else
+    fail "the recorded local attestation does not validate under the accepted contract"
+  fi
+  claim="$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['acceptance']['merge_eligible'], d['producer']['trust_class'], d['execution']['runner']['network_egress'], d['execution']['runner']['host_home_mounted'], d['execution']['runner']['host_socket_mounted'])" "${live}")"
+  if [[ "${claim}" == "False isolated_local none False False" ]]; then
+    pass "the recorded local run is review-only with no home, no socket and no egress"
+  else
+    fail "the recorded local run claims more than it observed: ${claim}"
+  fi
+  if bash scripts/evidence/attest.sh consume --attestation "${live}" \
+    --candidate-head "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['sha'])" "${live}")" \
+    --candidate-tree "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['tree'])" "${live}")" \
+    --require-merge-eligible >/dev/null 2>&1; then
+    fail "local evidence satisfied a merge-eligibility requirement"
+  else
+    pass "local evidence cannot satisfy a merge-eligibility requirement"
+  fi
+else
+  fail "the recorded live isolated attestation is missing"
+fi
+
 # A local run can never claim merge eligibility, and it never claims the
 # protected class even when a container image is unavailable.
 if [[ "${failures}" -ne 0 ]]; then

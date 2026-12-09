@@ -229,24 +229,29 @@ def egress_probe(network_mode: str, policy: Dict[str, Any]) -> List[str]:
     docker network, which the runner checks host-side and which by construction
     has no route off the host. Claiming an allowlist that was never probed would
     be a claim without proof, so the same negative probe runs in both modes.
+
+    The probe must not depend on a rich image: bash's /dev/tcp is tried first and
+    the python3 fallback second, and if neither can prove the result the probe
+    fails closed rather than reporting a pass it did not observe.
     """
     label = "no egress (network none)" if network_mode == "none" else (
         "no egress (internal network %s)" % policy["network"]["restrictedNetworkName"]
     )
     return [
-        "if command -v python3 >/dev/null 2>&1; then",
-        "python3 - <<'PY'",
-        "import socket, sys",
-        "try:",
-        "    socket.create_connection(('1.1.1.1', 443), timeout=2).close()",
-        "except OSError:",
-        "    print('isolation-probe: PASS (%s)')" % label,
-        "    sys.exit(0)",
-        "print('isolation-probe: FAIL (egress reachable under %s)')" % network_mode,
-        "sys.exit(1)",
-        "PY",
+        "if command -v bash >/dev/null 2>&1; then",
+        "  if timeout 2 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' >/dev/null 2>&1; then",
+        "    fail 'egress reachable under %s'" % network_mode,
+        "  else",
+        "    ok '%s'" % label,
+        "  fi",
+        "elif command -v python3 >/dev/null 2>&1; then",
+        "  if python3 -c 'import socket; socket.create_connection((\"1.1.1.1\", 443), timeout=2).close()' >/dev/null 2>&1; then",
+        "    fail 'egress reachable under %s'" % network_mode,
+        "  else",
+        "    ok '%s'" % label,
+        "  fi",
         "else",
-        'echo "isolation-probe: FAIL (no python3 in image; egress unprovable)"; exit 1',
+        "  fail 'egress unprovable: neither bash /dev/tcp nor python3 is available'",
         "fi",
     ]
 
@@ -326,11 +331,57 @@ def materialize(tree_rev: str, destination: Path) -> Dict[str, str]:
     return {"sha": head.stdout.strip(), "tree": tree.stdout.strip()}
 
 
+def verifier_revision(source_sha: str) -> str:
+    """Identify the verifier the local run was measured against.
+
+    The contract refuses a document whose verifier checkout is the candidate
+    itself, because a candidate cannot verify itself. A local run is not an
+    independent producer either, so it names the revision that last changed the
+    pinned verifier set - the policy in force - rather than the tree under test.
+    When the tree under test is that revision, the previous revision is the
+    policy in force, and if there is none the run refuses to emit rather than
+    invent an identity it cannot support.
+    """
+    pinned = [
+        str(entry)
+        for entry in json.loads(
+            (REPO_ROOT / ".github" / "trust" / "verifier-pin.json").read_text(encoding="utf-8")
+        )["pinnedPaths"]
+    ]
+    completed = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "log", "-1", "--format=%H", "--", *pinned],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    revision = completed.stdout.strip()
+    if completed.returncode != 0 or not revision:
+        raise Refusal("verifier-revision-unavailable", "pinned verifier set has no commit")
+    if revision == source_sha:
+        parent = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", revision + "^"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if parent.returncode != 0 or not parent.stdout.strip():
+            raise Refusal(
+                "verifier-revision-is-candidate",
+                "the run's own commit is the only revision that carries the pinned verifier set",
+            )
+        revision = parent.stdout.strip()
+    return revision
+
+
 def run(args: argparse.Namespace) -> int:
     policy = load_policy()
     plan = load_plan(Path(args.plan))
     tree_rev = args.tree or "HEAD"
-    work_root = Path(tempfile.mkdtemp(prefix="tt-isolated-"))
+    parent = Path(
+        os.path.expandvars(policy["workspace"].get("parent", "${HOME}/.tabletheory-isolated"))
+    ).expanduser()
+    parent.mkdir(parents=True, exist_ok=True)
+    work_root = Path(tempfile.mkdtemp(prefix="tt-isolated-", dir=str(parent)))
     workspace = work_root / "workspace"
     workspace.mkdir()
     identity = materialize(tree_rev, workspace)
@@ -410,6 +461,7 @@ def run(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     completed_at = utc_now()
+    verifier_rev = verifier_revision(identity["sha"])
     document = {
         "contract": CONTRACT,
         "execution_id": "exec_local_%s" % identity["sha"][:12],
@@ -457,10 +509,11 @@ def run(args: argparse.Namespace) -> int:
             "bundle_uri": "attestation://tabletheory-local/%s/bundle.json" % identity["sha"][:12],
             "verification": {
                 "verified": False,
-                "verifier": "scripts/evidence/isolated_run.py (local, not an independent producer)",
+                "verifier": "pinned verifier set at %s (local, not an independent producer)"
+                % verifier_rev[:12],
                 "verified_at": completed_at,
                 "verification_log_sha256": _sha256_text("isolation-probe:" + identity["tree"]),
-                "verifier_checkout_sha": identity["sha"],
+                "verifier_checkout_sha": verifier_rev,
                 "protected_ref": "refs/heads/staging",
                 "run_readback": {
                     "head_sha": identity["sha"],
@@ -481,9 +534,10 @@ def run(args: argparse.Namespace) -> int:
             "does_not_prove": list(NONCLAIMS),
         },
     }
-    # A local run must never claim the protected class, so the protected-ref
-    # readback lineage is omitted rather than fabricated.
-    del document["attestation"]["verification"]["protected_ref"]
+    # A local run never claims the protected class: verified stays false and the
+    # protected-ref ancestry readback is omitted rather than fabricated. The
+    # protected_ref field itself records which policy ref the run was measured
+    # against, and the contract requires it even for review-only evidence.
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
