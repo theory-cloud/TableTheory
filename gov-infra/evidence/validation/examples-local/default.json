@@ -5,16 +5,16 @@
         "make",
         "examples-local"
       ],
-      "durationSeconds": 101.687,
+      "durationSeconds": 75.526,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T14:10:21Z",
+      "finishedAt": "2026-12-09T14:29:30Z",
       "id": "examples-harness",
       "inputsDigest": "sha256:11aa621f8cfae82800159d744467731e65e7d47cc4878dde4e0940729d3788f9",
-      "logDigest": "sha256:23c87d72ec7e1b6e50fd780ba1504e4f1a0bc52787bd7c37adcae15b684722f6",
-      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261209T140839Z-67551.log",
+      "logDigest": "sha256:88689931a47cc262a780f6fe4267521e2cfffeb40f97d56a1f07a571f21ceda4",
+      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261209T142815Z-24689.log",
       "reused": false,
-      "startedAt": "2026-12-09T14:08:39Z"
+      "startedAt": "2026-12-09T14:28:15Z"
     }
   ],
   "consumed": [],
@@ -35,8 +35,8 @@
     "tool": "scripts/evidence/validation_evidence.py"
   },
   "profile": "default",
-  "reason": "relevant inputs changed during the run; the record is not reusable",
-  "recordedAt": "2026-12-09T14:10:21Z",
+  "reason": "",
+  "recordedAt": "2026-12-09T14:29:30Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -65,8 +65,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:dbbc8ed5d1ca2ca9661e33ecbc6482db72a3188ff12f62990d0ec6f60ff7afa6",
-    "fileCount": 1532
+    "digest": "sha256:460b134630da6b56336dbb4f76ba818a27994ea205538b4ec53dff67d3d4023c",
+    "fileCount": 1533
   },
-  "verdict": "FAIL"
+  "verdict": "PASS"
 }
