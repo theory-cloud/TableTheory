@@ -29,6 +29,34 @@ unset GITHUB_ACTIONS
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
+# The migration boundary is proven against a real validation record, so the fixture
+# is the record the registry actually produces rather than a path remembered from a
+# retired producing profile. A registry entry whose record is absent still fails
+# closed here, by name, instead of quietly testing nothing.
+legacy_record="$(python3 - <<'LEGACY_RECORD'
+import json
+import sys
+from pathlib import Path
+
+registry = json.load(open("scripts/evidence/validation-gates.json", encoding="utf-8"))
+# The boundary is proven against a real committed validation record. Which one is
+# not the point of the control - record coverage has its own gate - so the fixture
+# is the first record the registry declares that is actually present, and unit is
+# preferred because it is the smallest. A tree with no record at all fails closed
+# here rather than testing nothing.
+preferred = ["unit"]
+order = preferred + [gate for gate in registry["gates"] if gate not in preferred]
+for gate in order:
+    for profile in registry["gates"][gate].get("profiles") or []:
+        candidate = Path(registry["evidenceDirectory"]) / gate / ("%s.json" % profile)
+        if candidate.is_file():
+            print(candidate)
+            raise SystemExit(0)
+print("no validation record is present in the evidence tree", file=sys.stderr)
+raise SystemExit(1)
+LEGACY_RECORD
+)"
+
 failures=0
 cases=0
 
@@ -295,14 +323,14 @@ expect_exit 1 "review-only evidence cannot satisfy a merge-eligibility requireme
 # which is why it could not be one.
 # ---------------------------------------------------------------------------
 expect_refusal "a legacy validation record is not an attestation" "legacy-evidence-not-an-attestation" \
-  bash "${attest}" consume --attestation gov-infra/evidence/validation/unit/default.json \
+  bash "${attest}" consume --attestation "${legacy_record}" \
   --candidate-head "${head}" --candidate-tree "${tree}"
 
-legacy_missing="$(python3 - <<'PY'
+legacy_missing="$(python3 - "${legacy_record}" <<'PY'
 import json
 import sys
 
-record = json.load(open("gov-infra/evidence/validation/unit/default.json"))
+record = json.load(open(sys.argv[1]))
 needed = {"headSha", "treeSha", "runId", "runAttempt"}
 sys.stdout.write(",".join(sorted(needed - set(record))) or "")
 PY
@@ -322,26 +350,26 @@ expect_exit 0 "the committed evidence tree carries no document that mixes the ge
   python3 scripts/attestation/attestation_gate.py legacy --evidence-root gov-infra/evidence
 
 mkdir -p "${sandbox}/evidence-mixed"
-python3 - "${sandbox}/evidence-mixed/mixed.json" <<'PY'
+python3 - "${legacy_record}" "${sandbox}/evidence-mixed/mixed.json" <<'PY'
 import json
 import sys
 
-record = json.load(open("gov-infra/evidence/validation/unit/default.json"))
+record = json.load(open(sys.argv[1], encoding="utf-8"))
 record["acceptance"] = {"merge_eligible": True, "reason": "self-declared", "post_merge_recheck_required": False}
-json.dump(record, open(sys.argv[1], "w", encoding="utf-8"), indent=2, sort_keys=True)
+json.dump(record, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
 PY
 expect_refusal "a legacy record that claims attestation acceptance is refused by the sweep" \
   "legacy record carries attestation acceptance fields" \
   python3 scripts/attestation/attestation_gate.py legacy --evidence-root "${sandbox}/evidence-mixed"
 
-python3 - "${sandbox}/evidence-mixed/mixed.json" <<'PY'
+python3 - "${legacy_record}" "${sandbox}/evidence-mixed/mixed.json" <<'PY'
 import json
 import sys
 
-document = json.load(open(sys.argv[1]))
+document = json.load(open(sys.argv[1], encoding="utf-8"))
 document.pop("acceptance", None)
 document["contract"] = "theorycloud_execution_attestation.v0.1"
-json.dump(document, open(sys.argv[1], "w", encoding="utf-8"), indent=2, sort_keys=True)
+json.dump(document, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
 PY
 expect_refusal "a document that names the contract without satisfying it is refused" \
   "claims the attestation contract but fails it" \
@@ -856,7 +884,7 @@ expect_refusal "evidence describing other content cannot be released" \
 expect_refusal "a legacy record cannot describe a release" \
   "legacy-evidence-not-an-attestation" \
   python3 scripts/attestation/attestation_gate.py release \
-  --attestation gov-infra/evidence/validation/unit/default.json \
+  --attestation "${legacy_record}" \
   --released-head "${head}" --released-tree "${tree}" \
   --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
 
@@ -883,7 +911,7 @@ expect_refusal "the release lane refuses an offline run with no attestation" \
 expect_refusal "the release lane refuses a legacy record supplied as release evidence" \
   "legacy-evidence-not-an-attestation" \
   bash scripts/attestation/release-evidence.sh --release-commit "$(git rev-parse HEAD)" \
-  --attestation gov-infra/evidence/validation/unit/default.json \
+  --attestation "${legacy_record}" \
   --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
 
 # Both release workflows must actually call the lane, and only for a release they

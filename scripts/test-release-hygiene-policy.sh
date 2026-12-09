@@ -11,7 +11,10 @@ tmpdirs=()
 
 cleanup() {
   local tmpdir
-  for tmpdir in "${tmpdirs[@]}"; do
+  # Guarded expansion: bash 3.2 (the host shell on macOS) treats an empty array
+  # as unset under `set -u`, which turned cleanup into a failure on a control that
+  # succeeds in the container's bash 5.
+  for tmpdir in ${tmpdirs[@]+"${tmpdirs[@]}"}; do
     rm -rf "${tmpdir}"
   done
 }
