@@ -42,6 +42,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -183,8 +184,23 @@ def rewrite_body(body: bytes, content_type: str, origin: str, upstreams: Dict[st
         return body
     for key, value in sorted(upstreams.items(), key=lambda item: len(str(item[1]["base"])), reverse=True):
         base = str(value["base"])
-        text = text.replace(base + "/", "%s/%s/" % (origin, key))
-        text = text.replace(base, "%s/%s" % (origin, key))
+        host = urlsplit(base).netloc
+        target = "%s/%s" % (origin, key)
+        # Every spelling a served document can use for the same origin: the
+        # absolute URL, the same URL beside a longer one, and the protocol-
+        # relative and bare-host forms some indexes emit. A form left behind is a
+        # link that leaves this authority, which is exactly the failure this
+        # rewrite exists to prevent - uv followed a bare
+        # `files.pythonhosted.org/...` link out of the served page and the closed
+        # resolver refused it, so the gate failed on a fetch rather than a result.
+        for needle, replacement in (
+            (base + "/", target + "/"),
+            (base, target),
+            ("//" + host, target),
+            (host, target),
+        ):
+            if needle:
+                text = text.replace(needle, replacement)
     return text.encode("utf-8")
 
 
