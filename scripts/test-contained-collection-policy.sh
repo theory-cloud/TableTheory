@@ -1134,6 +1134,65 @@ else
   fail "the https listener declares no protocol floor: ${tls_floor_report}"
 fi
 
+# The same floor on the fetch side. A listener that refuses a deprecated protocol
+# while the client negotiates one is half a policy: the default context this
+# replaces leaves `minimum_version` to whatever the running OpenSSL and interpreter
+# happen to permit, so the reached origin and the reaching client disagree about what
+# the run allows. The floor is therefore named in the code, and both halves are
+# reported: the effective value the replacement carries, and the fact that the
+# construction it replaced names no floor at all.
+client_tls_report="$(
+  python3 - <<'PY'
+import importlib.util
+import inspect
+import json
+import ssl
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location(
+    "evidence_mirror", Path("scripts/evidence/mirror/server.py")
+)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+current = module.client_tls_context()
+body = inspect.getsource(module.client_tls_context)
+replaced = ssl.create_default_context()
+floor = int(ssl.TLSVersion.TLSv1_2)
+print(
+    json.dumps(
+        {
+            "floor": floor,
+            "current": int(current.minimum_version),
+            "library_default": int(replaced.minimum_version),
+            # The replacement has to SAY the floor. A value it merely inherits is a
+            # property of the environment it ran in, not of the run it attests.
+            "names_floor": int(ssl.TLSVersion.TLSv1_2) == floor
+            and "minimum_version = ssl.TLSVersion.TLSv1_2" in body,
+            "verify": int(current.verify_mode),
+            "hostname": bool(current.check_hostname),
+            "required": int(ssl.CERT_REQUIRED),
+        }
+    )
+)
+PY
+)"
+client_tls_field() {
+  python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "${client_tls_report}" "$1"
+}
+if [[ "$(client_tls_field names_floor)" == "True" ]] \
+  && [[ "$(client_tls_field current)" -ge "$(client_tls_field floor)" ]]; then
+  pass "the fetch context names its TLS floor in code; this interpreter's library default would have been $(client_tls_field library_default)"
+else
+  fail "the fetch context inherits a floor instead of naming one: ${client_tls_report}"
+fi
+if [[ "$(client_tls_field current)" -ge "$(client_tls_field floor)" ]] \
+  && [[ "$(client_tls_field verify)" == "$(client_tls_field required)" ]] \
+  && [[ "$(client_tls_field hostname)" == "True" ]]; then
+  pass "the fetch client declares a TLS 1.2 floor, verifies the origin and checks its name"
+else
+  fail "the fetch client declares no protocol floor or stops verifying: ${client_tls_report}"
+fi
+
 # The runner must pin every absolute-URL artifact host at the authority, in both
 # phases, and must keep the resolver closed.
 host_pin_report="$(python3 - <<'PY'

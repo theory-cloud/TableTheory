@@ -448,6 +448,22 @@ def _encode_query(query: str, rest: str) -> str:
     return urllib.parse.quote(decoded, safe="".join(sorted(QUERY_SAFE)))
 
 
+def client_tls_context() -> ssl.SSLContext:
+    """The context a fetch uses: the platform's trust store, and a named floor.
+
+    A library default is not a policy. The listener already names its floor, and the
+    client side names the same one instead of inheriting whatever the running
+    interpreter happens to permit: a context that leaves the floor unset can be
+    configured down to a protocol version that has been deprecated for a decade, and
+    a package manager's registry dial is not the place to find that out. Verification
+    and hostname checking stay on, which is the other half of what the default
+    context buys and the half that makes a declared origin mean anything.
+    """
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def connect_to(scheme: str, host: str, port: int) -> socket.socket:
     """Open a connection to the origin the declaration named, and to nothing else.
 
@@ -466,7 +482,7 @@ def connect_to(scheme: str, host: str, port: int) -> socket.socket:
         raise Refused("origin-unreachable: %s:%d: %s" % (host, port, error))
     if scheme == "https":
         try:
-            context = ssl.create_default_context()
+            context = client_tls_context()
             connection = context.wrap_socket(connection, server_hostname=host)
         except ssl.SSLError as error:
             connection.close()
