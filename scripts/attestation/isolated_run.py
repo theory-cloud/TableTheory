@@ -1068,6 +1068,18 @@ def _start_services(
             "--pids-limit",
             str(service.get("pidsLimit", 512)),
         ]
+        # A declared service runs as the invoking user when it writes the run's own
+        # artifacts: the authority owns the closure it provisions, and a hosted
+        # runner gives the collector a directory its own user owns, so a service
+        # started as root could not create it. Every other service keeps running as
+        # its image intends.
+        if str(service.get("user", "")) == "invoking":
+            argv += ["--user", "%d:%d" % (os.getuid(), os.getgid())]
+        # A declared sysctl travels with the service so a listener that needs a
+        # privileged port on an unprivileged uid does not depend on a daemon
+        # default that a runner may not share.
+        for key, value in sorted((service.get("sysctls") or {}).items()):
+            argv += ["--sysctl", "%s=%s" % (key, value)]
         for network in attached:
             argv += ["--network", networks[str(network)]]
         # A gate resolves a service by the name the policy declares, so that name

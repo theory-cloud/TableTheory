@@ -36,6 +36,10 @@
   "services": {
     "mirror": {
       "host": "evidence-mirror",
+  "user": "invoking",
+  "sysctls": {
+   "net.ipv4.ip_unprivileged_port_start": "0"
+  },
       "imageProfile": "default",
       "argv": [
         "python3",
