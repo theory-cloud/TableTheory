@@ -681,6 +681,347 @@ else
   fail "the https listener refused a declared key ($(authority_field tlsDeclaredKey.status))"
 fi
 
+# ---------------------------------------------------------------------------
+# The capture phase is closed too.
+#
+# The declaration closes the set of origins, and that has to hold while capturing
+# as well as while replaying - otherwise an answer that arrives over the wire moves
+# the phase that is allowed to speak to the internet onto a host the run never
+# declared, and the closure records bytes from an undeclared origin as evidence.
+# Two properties decide it:
+#
+#   * the connection's authority is read from the declaration, so the client
+#     contributes a resource path and never a host;
+#   * a redirect is followed only onto another origin the same declaration names.
+#
+# The controls below run the authority in capture mode against two loopback
+# upstreams it declares, one of which answers with a redirect onto the other. The
+# second upstream's hit count is the assertion that matters: a refused redirect
+# that was still fetched records a hit, so "refused" alone would not prove it.
+# ---------------------------------------------------------------------------
+capture_report="$(TT_CONTROL_ROOT="${control_root}" python3 - <<'PY'
+import json
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+root = Path.cwd()
+mirror = Path(os.environ.get("TT_MIRROR_SERVER") or (root / "scripts" / "evidence" / "mirror" / "server.py"))
+openssl = shutil.which("openssl")
+if not openssl:
+    print(json.dumps({"skipped": "openssl not available"}))
+    raise SystemExit(0)
+hits: dict[str, list] = {"local": [], "elsewhere": [], "stranger": []}
+answers = {
+    "/ok": (200, "text/plain", b"alpha\n"),
+    "/moved": (302, "/ok", b""),
+    "/away": (302, "AWAY", b""),
+    "/stolen": (200, "text/plain", b"beta\n"),
+}
+
+
+def free_port() -> int:
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    return port
+
+
+def upstream(name: str, port: int) -> ThreadingHTTPServer:
+    class Fake(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):  # noqa: A003 - stdlib signature
+            return
+
+        def do_GET(self):  # noqa: N802 - stdlib contract
+            hits[name].append(self.path)
+            status, location, body = answers.get(self.path, (404, "", b"absent\n"))
+            if location == "AWAY":
+                location = "https://127.0.0.1:%d/stolen" % stranger_port
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            if location:
+                self.send_header("Location", location)
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Fake)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(cert), str(key))
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def call(port: int, path: str, host: str) -> dict:
+    request = urllib.request.Request(
+        "http://127.0.0.1:%d%s" % (port, path), headers={"Host": host}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return {"status": response.status, "body": response.read().decode("utf-8", "replace")}
+    except urllib.error.HTTPError as error:
+        return {"status": error.code, "body": error.read().decode("utf-8", "replace")}
+    except Exception as error:  # noqa: BLE001 - the control reports the failure it saw
+        return {"status": 0, "body": "%s: %s" % (type(error).__name__, error)}
+
+
+# The declaration closes the set of origins, and every base in it is https: the
+# capture phase is the one phase allowed to speak to the internet, and it speaks to
+# a declared origin over a verified connection. The control therefore answers over
+# TLS with a certificate it mints for loopback and tells this one child process to
+# trust it, rather than teaching the authority to accept a plaintext origin it
+# would never declare in production.
+workdir = Path(tempfile.mkdtemp(prefix="capture.", dir=os.environ["TT_CONTROL_ROOT"]))
+workdir_cert = workdir / "tls"
+workdir_cert.mkdir(parents=True, exist_ok=True)
+cert = workdir_cert / "upstream.crt"
+key = workdir_cert / "upstream.key"
+minted = subprocess.run(
+    [
+        openssl,
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-sha256",
+        "-days",
+        "2",
+        "-nodes",
+        "-keyout",
+        str(key),
+        "-out",
+        str(cert),
+        "-subj",
+        "/CN=127.0.0.1",
+        "-addext",
+        "subjectAltName=IP:127.0.0.1",
+        "-addext",
+        "basicConstraints=critical,CA:TRUE",
+    ],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if minted.returncode != 0:
+    print(json.dumps({"skipped": "openssl could not mint the control certificate"}))
+    raise SystemExit(0)
+
+declared_port = free_port()
+elsewhere_port = free_port()
+stranger_port = free_port()
+declared = upstream("local", declared_port)
+elsewhere = upstream("elsewhere", elsewhere_port)
+# A third origin that answers the same way but is deliberately absent from the
+# declaration: the redirect that leaves the closure points here, so the hit count
+# of a host the run never declared is the assertion.
+stranger = upstream("stranger", stranger_port)
+
+data = workdir / "mirror"
+data.mkdir(parents=True)
+declaration = workdir / "upstreams.json"
+declaration.write_text(
+    json.dumps(
+        {
+            "schemaVersion": 1,
+            "description": "control declaration",
+            "upstreams": {
+                "local": {"base": "https://127.0.0.1:%d" % declared_port, "serves": ["local.test"]},
+                "elsewhere": {
+                    "base": "https://127.0.0.1:%d" % elsewhere_port,
+                    "serves": ["elsewhere.test"],
+                },
+            },
+            "headers": {},
+        }
+    ),
+    encoding="utf-8",
+)
+
+# The authority fetches a declared origin over a verified connection, so the
+# control loopback origin answers with a certificate minted here and the child is
+# started through a launcher that adds exactly that certificate to its trust store.
+# Nothing in the authority is relaxed for this: the origin set, the path rule and
+# the redirect rule are the ones the gates run under, and verification stays on.
+launcher = workdir / "launcher.py"
+launcher.write_text(
+    "import runpy, ssl, sys\n"
+    "ca, target = sys.argv[1], sys.argv[2]\n"
+    "original = ssl.create_default_context\n"
+    "def trusting(*args, **kwargs):\n"
+    "    context = original(*args, **kwargs)\n"
+    "    context.load_verify_locations(cafile=ca)\n"
+    "    return context\n"
+    "ssl.create_default_context = trusting\n"
+    "sys.argv = [target] + sys.argv[3:]\n"
+    "runpy.run_path(target, run_name=\"__main__\")\n",
+    encoding="utf-8",
+)
+
+port = free_port()
+log = open(str(workdir / "authority.log"), "wb")
+process = subprocess.Popen(
+    [
+        sys.executable,
+        str(launcher),
+        str(cert),
+        str(mirror),
+        "serve",
+        "--mode",
+        "capture",
+        "--data",
+        str(data),
+        "--upstreams",
+        str(declaration),
+        "--port",
+        str(port),
+    ],
+    stdout=log,
+    stderr=subprocess.STDOUT,
+)
+report: dict = {}
+try:
+    deadline = time.time() + 20
+    while time.time() < deadline and call(port, "/healthz", "local.test")["status"] != 200:
+        time.sleep(0.05)
+    report["started"] = call(port, "/healthz", "local.test")["status"] == 200
+    report["ordinary"] = call(port, "/local/ok", "local.test")
+    report["withinOrigin"] = call(port, "/local/moved", "local.test")
+    report["leavingOrigin"] = call(port, "/local/away", "local.test")
+    report["addressInPath"] = call(port, "/local//127.0.0.1:%d/stolen" % elsewhere_port, "local.test")
+    # The hit counts are read here, before the declared origin is exercised again:
+    # the assertion is that the refused redirect fetched nothing, so a snapshot
+    # taken after a legitimate request to the same origin would prove nothing.
+    report["hitsAfterRefusal"] = {name: list(paths) for name, paths in hits.items()}
+    report["hostSpelling"] = call(port, "/stolen", "elsewhere.test")
+finally:
+    process.terminate()
+    process.wait(timeout=20)
+    log.close()
+    declared.shutdown()
+    elsewhere.shutdown()
+    stranger.shutdown()
+report["hits"] = {name: list(paths) for name, paths in hits.items()}
+report["declaredBase"] = "https://127.0.0.1:%d" % declared_port
+print(json.dumps(report))
+PY
+)" || capture_report=""
+
+capture_field() { # capture_field <dotted path>
+  python3 - "${capture_report}" "$1" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("")
+    raise SystemExit(0)
+value = document
+for part in sys.argv[2].split("."):
+    if isinstance(value, dict):
+        value = value.get(part, "")
+    else:
+        value = ""
+print(value if not isinstance(value, (dict, list)) else json.dumps(value))
+PY
+}
+
+if [[ "$(capture_field started)" == "True" ]]; then
+  pass "the capture authority starts against a declaration with no network involved"
+else
+  fail "the capture authority did not start (${capture_report:0:300})"
+fi
+if [[ "$(capture_field ordinary.status)" == "200" ]] \
+  && [[ "$(capture_field ordinary.body)" == "alpha"* ]]; then
+  pass "ordinary capture: a request under a declared key is fetched from its declared origin"
+else
+  fail "ordinary capture failed ($(capture_field ordinary.status): $(capture_field ordinary.body))"
+fi
+if [[ "$(capture_field withinOrigin.status)" == "200" ]] \
+  && [[ "$(capture_field withinOrigin.body)" == "alpha"* ]]; then
+  pass "a redirect onto the same declared origin is followed and answered from it"
+else
+  fail "a redirect within the declared origin was not followed ($(capture_field withinOrigin.status): $(capture_field withinOrigin.body))"
+fi
+if [[ "$(capture_field leavingOrigin.status)" == "403" ]] \
+  && [[ "$(capture_field leavingOrigin.body)" == *"redirect-origin"* ]]; then
+  pass "a redirect onto an origin the run did not declare is refused by name"
+else
+  fail "a redirect off the declared origins was not refused ($(capture_field leavingOrigin.status): $(capture_field leavingOrigin.body))"
+fi
+# Refused is not enough: the assertion is that nothing was fetched. The second
+# upstream records every request it answers, so a single hit here means the capture
+# phase left the declaration while claiming it had not.
+if [[ "$(capture_field hitsAfterRefusal.stranger)" == "[]" ]]; then
+  pass "the undeclared origin is never contacted: the refusal happens before the fetch"
+else
+  fail "the capture phase contacted an undeclared origin: $(capture_field hitsAfterRefusal.stranger)"
+fi
+if [[ "$(capture_field addressInPath.status)" == "403" ]] \
+  && [[ "$(capture_field addressInPath.body)" == *"request-address"* ]]; then
+  pass "a remainder that spells an address is refused: the client chooses a resource, not a host"
+else
+  fail "a remainder spelling an address was not refused ($(capture_field addressInPath.status): $(capture_field addressInPath.body))"
+fi
+if [[ "$(capture_field hostSpelling.status)" == "200" ]] \
+  && [[ "$(capture_field hostSpelling.body)" == "beta"* ]] \
+  && [[ "$(capture_field hits.elsewhere)" == *"/stolen"* ]]; then
+  pass "a declared host is still reachable through its own key, so the closure did not narrow"
+else
+  fail "a declared origin stopped answering ($(capture_field hostSpelling.status): $(capture_field hostSpelling.body))"
+fi
+
+# The https listener names a protocol floor rather than taking whatever a library
+# default still permits. The context is read directly - the assertion is about the
+# floor declared, not about which version a particular OpenSSL build still offers.
+tls_floor_report="$(python3 - <<'PY'
+import importlib.util
+import json
+import ssl
+import sys
+import tempfile
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("mirror_server", "scripts/evidence/mirror/server.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["mirror_server"] = module
+spec.loader.exec_module(module)
+
+workdir = Path(tempfile.mkdtemp(prefix="tls-floor."))
+cert, key = workdir / "cert.pem", workdir / "key.pem"
+module.ensure_certificate(cert, key)
+context = module.tls_context(cert, key)
+print(
+    json.dumps(
+        {
+            "minimum": int(context.minimum_version),
+            "floor": int(ssl.TLSVersion.TLSv1_2),
+            "certificate": cert.is_file(),
+        }
+    )
+)
+PY
+)" || tls_floor_report=""
+if [[ "${tls_floor_report}" == *'"certificate": true'* ]] \
+  && [[ "$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["minimum"] >= d["floor"])' "${tls_floor_report}" 2>/dev/null)" == "True" ]]; then
+  pass "the https listener declares a TLS 1.2 floor instead of a library default"
+else
+  fail "the https listener declares no protocol floor: ${tls_floor_report}"
+fi
+
 # The runner must pin every absolute-URL artifact host at the authority, in both
 # phases, and must keep the resolver closed.
 host_pin_report="$(python3 - <<'PY'

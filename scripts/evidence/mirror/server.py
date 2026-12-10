@@ -34,6 +34,13 @@ the run's own closure on first use. No key material is committed, and every run
 gets its own; the client is told to trust this one host (``UV_INSECURE_HOST``),
 which narrows the exception to an origin the closure already contains.
 
+The closure stays closed while capturing as well as while replaying, and that is a
+property of the connection rather than of the request: the authority is read from
+the declaration (never from the request), the client's remainder may only be a path
+on it, and a redirect is followed only onto another origin the run declared. An
+answer that points anywhere else is refused by name, so no upstream response can
+move the capture phase onto an origin the run never closed.
+
 Usage:
   server.py --mode capture|replay --data DIR [--port 8731] [--upstreams FILE]
             [--tls-port 443] [--tls-cert FILE] [--tls-key FILE]
@@ -45,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -55,9 +63,7 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -283,32 +289,114 @@ def rewrite_body(body: bytes, content_type: str, origin: str, upstreams: Dict[st
     return text.encode("utf-8")
 
 
-def fetch(url: str, method: str, body: Optional[bytes], headers: Dict[str, str]) -> Tuple[int, str, bytes]:
-    """Fetch one upstream response, following redirects here rather than at the client."""
-    target = url
+def declared_origin(
+    upstreams: Dict[str, Dict[str, Any]], key: str
+) -> Tuple[str, str, int]:
+    """The scheme, host and port this declaration names for one origin.
+
+    The authority a request is sent to is read from ``upstreams.json`` and from
+    nowhere else. That is what keeps the closure closed: the client chooses the
+    resource it wants, never the host it is fetched from.
+    """
+    entry = upstreams.get(key)
+    if entry is None:
+        raise Refused("undeclared-origin: %r names no declared upstream" % key)
+    parsed = urlsplit(str(entry.get("base", "")))
+    scheme = (parsed.scheme or "https").lower()
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise Refused("upstream-base-missing: upstream %r declares no base" % key)
+    return scheme, host, parsed.port or (443 if scheme == "https" else 80)
+
+
+def request_path(rest: str) -> str:
+    """The path-and-query of one request, refused when it tries to name an authority.
+
+    ``resolve_target`` decides *which* declared origin answers. This decides that
+    the client's remainder is only ever a resource on it: a remainder that spells a
+    scheme, an authority or a control character is refused by name instead of being
+    handed to a connection as an address.
+    """
+    if rest.startswith("/") or any(character in rest for character in ("\r", "\n", "\0")):
+        raise Refused("request-address: %r is not a path on a declared origin" % rest)
+    parsed = urlsplit("/" + rest)
+    if parsed.scheme or parsed.netloc:
+        raise Refused("request-address: %r is not a path on a declared origin" % rest)
+    return parsed.path + ("?" + parsed.query if parsed.query else "")
+
+
+def declared_redirect(
+    upstreams: Dict[str, Dict[str, Any]], key: str, location: str
+) -> Tuple[str, str]:
+    """The declared origin a redirect points at, refused when it leaves the closure.
+
+    The set of origins is closed by the declaration, and a redirect is an answer
+    that names another address. Following one blindly would let an upstream - or a
+    page it serves - move the capture phase onto an origin the run never declared,
+    which is exactly the containment this authority exists to provide. A redirect
+    onto another *declared* origin (an index that hands its artifacts to a file
+    host it also declares) is followed; anything else is refused here, in the
+    capture phase, rather than recorded as evidence of an undeclared origin.
+    """
+    base = str(upstreams[key].get("base", ""))
+    resolved = urlsplit(urllib.parse.urljoin(base if base.endswith("/") else base + "/", location))
+    scheme = (resolved.scheme or "https").lower()
+    host = (resolved.hostname or "").lower()
+    port = resolved.port or (443 if scheme == "https" else 80)
+    if not host:
+        raise Refused("redirect-origin: %r names no authority" % location)
+    for name in upstreams:
+        if declared_origin(upstreams, name) == (scheme, host, port):
+            rest = resolved.path.lstrip("/")
+            return name, rest + ("?" + resolved.query if resolved.query else "")
+    raise Refused("redirect-origin: %s://%s:%d is not a declared origin" % (scheme, host, port))
+
+
+def fetch(
+    upstreams: Dict[str, Dict[str, Any]],
+    key: str,
+    rest: str,
+    method: str,
+    body: Optional[bytes],
+    headers: Dict[str, str],
+) -> Tuple[int, str, bytes]:
+    """Fetch one upstream response over a connection the declaration chose.
+
+    The connection is opened to the origin named in ``upstreams.json``, so the only
+    thing a request contributes is the path it asked for (``request_path``). A
+    redirect is followed here rather than by the client, and only onto a declared
+    origin (``declared_redirect``), so no answer that arrives over the wire can move
+    the capture phase outside the set of origins the run declared.
+    """
     for _ in range(MAX_REDIRECTS + 1):
-        request = urllib.request.Request(target, data=body, method=method)
-        for name, value in headers.items():
-            request.add_header(name, value)
-        opener = urllib.request.build_opener(NoRedirect)
+        scheme, host, port = declared_origin(upstreams, key)
+        path = request_path(rest)
+        connection: http.client.HTTPConnection
+        if scheme == "https":
+            connection = http.client.HTTPSConnection(
+                host, port, timeout=60, context=ssl.create_default_context()
+            )
+        else:
+            connection = http.client.HTTPConnection(host, port, timeout=60)
         try:
-            with opener.open(request, timeout=60) as response:
-                return response.status, response.headers.get("Content-Type", "application/octet-stream"), response.read()
-        except urllib.error.HTTPError as error:
-            if error.code in (301, 302, 303, 307, 308):
-                location = error.headers.get("Location", "")
-                if not location:
-                    return error.code, "text/plain", b""
-                target = urllib.parse.urljoin(target, location)
-                method = "GET" if error.code in (301, 302, 303) else method
-                continue
-            return error.code, error.headers.get("Content-Type", "text/plain"), error.read()
-    raise Refused("redirect-limit: more than %d redirects for %s" % (MAX_REDIRECTS, url))
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401 - urllib contract
-        return None
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            status = response.status
+            content_type = response.getheader("Content-Type") or "application/octet-stream"
+            payload = response.read()
+            location = response.getheader("Location") or ""
+        finally:
+            connection.close()
+        if status not in (301, 302, 303, 307, 308):
+            return status, content_type, payload
+        if not location:
+            return status, "text/plain", b""
+        key, rest = declared_redirect(upstreams, key, location)
+        if status in (301, 302, 303):
+            method = "GET"
+    raise Refused(
+        "redirect-limit: more than %d redirects for %s/%s" % (MAX_REDIRECTS, key, rest)
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -420,8 +508,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send(409, "text/plain", ("mirror: closure-corrupt: %s\n" % error).encode("utf-8"))
 
     def _capture(self, method: str, key: str, origin_key: str, rest: str, body: bytes) -> None:
-        base = str(self.upstreams[origin_key]["base"])
-        url = base + "/" + rest if rest else base
         headers = {name: str(value) for name, value in (self.upstreams[origin_key].get("headers") or {}).items()}
         # The client's own framing headers travel with its request so the upstream
         # answers exactly the request that was asked. npm compresses its advisory
@@ -433,7 +519,9 @@ class Handler(BaseHTTPRequestHandler):
             value = self.headers.get(name)
             if value:
                 headers[name] = str(value)
-        status, content_type, payload = fetch(url, method, body if method == "POST" else None, headers)
+        status, content_type, payload = fetch(
+            self.upstreams, origin_key, rest, method, body if method == "POST" else None, headers
+        )
         payload = rewrite_body(payload, content_type, self._origin(), self.upstreams)
         entry = self.closure.put(key, status, content_type, payload)
         self._send(entry["status"], entry["contentType"], payload)
@@ -498,6 +586,20 @@ def ensure_certificate(cert: Path, key: Path) -> None:
     key.chmod(0o600)
 
 
+def tls_context(cert: Path, key: Path) -> ssl.SSLContext:
+    """The context the https listener serves with: this run's certificate, and a floor.
+
+    A client that reaches this listener is a package manager following a lock file,
+    and every one of them negotiates TLS 1.2 or better. Naming that floor keeps the
+    listener from negotiating a protocol version that has been deprecated for a
+    decade simply because a library default still permitted it.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(str(cert), str(key))
+    return context
+
+
 def serve(args: argparse.Namespace) -> int:
     closure = Closure(Path(args.data))
     upstreams = load_upstreams(Path(args.upstreams))
@@ -510,8 +612,7 @@ def serve(args: argparse.Namespace) -> int:
         cert = Path(args.tls_cert) if getattr(args, "tls_cert", "") else data / "tls" / "cert.pem"
         key = Path(args.tls_key) if getattr(args, "tls_key", "") else data / "tls" / "key.pem"
         ensure_certificate(cert, key)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(str(cert), str(key))
+        context = tls_context(cert, key)
         secure_handler = type(
             "SecureBoundHandler", (handler,), {"scheme": "https"}
         )

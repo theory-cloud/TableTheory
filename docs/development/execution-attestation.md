@@ -243,6 +243,20 @@ set that installs packages and reads advisory data can execute with no egress:
   data is captured in the provisioning phase and replayed, byte-identically, from
   the checksum-pinned closure. A request the closure does not hold fails closed
   rather than reaching the network.
+* **the closure stays closed while capturing** — the set of six declared origins
+  binds the capture phase, not just the replay phase, and that is a property of the
+  connection rather than of the request. The authority opens its upstream
+  connection to the origin the declaration names, so the only thing a request
+  contributes is the path it asked for; a remainder that spells a scheme or an
+  authority is refused by name (`request-address`) instead of being handed to a
+  connection. A redirect is followed by the authority rather than by the client,
+  and only onto another origin the same declaration names — an index handing its
+  artifacts to the file host it also declares is followed, and an answer that
+  points anywhere else is refused (`redirect-origin`) before anything is fetched.
+  Both rules are exercised by `scripts/test-contained-collection-policy.sh` against
+  a declared origin and one deliberately undeclared origin whose hit count has to
+  stay empty. The listener that serves https names a TLS 1.2 floor rather than
+  taking whatever a library default still permits.
 * **the backend** — DynamoDB Local runs as a service container on the internal
   network, so a suite reaches it by name and never asks the gate for a socket.
 
