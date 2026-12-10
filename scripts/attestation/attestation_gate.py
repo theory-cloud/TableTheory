@@ -272,7 +272,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             authenticated = True
         elif args.api or args.require_merge_eligible:
             readback = authenticated_readback(document, args.repo_slug, REPO_ROOT)
-            authenticated = readback.get("error") is None
+            if readback.get("error"):
+                # An unreadable API is a refusal, not a quiet downgrade to
+                # review-only: review-only is a verdict about evidence the consumer
+                # could read and agree with, and this one could not be read at all.
+                raise Refusal("run-readback-unavailable", str(readback["error"]))
+            authenticated = True
         verdict = consume(
             document,
             args.repo_slug,
@@ -297,15 +302,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(verdict, sort_keys=True))
     else:
         print(
-            "attestation-consume: %s (trust %s, run %s attempt %s, authenticated=%s)"
+            "attestation-consume: %s (trust %s, run %s attempt %s, authenticated=%s, "
+            "workflow-changed=%s)"
             % (
                 verdict["verdict"],
                 verdict["trust_class"],
                 verdict["run_id"],
                 verdict["run_attempt"],
                 verdict["authenticated"],
+                verdict["workflow_changed"],
             )
         )
+        # The verdict reason states what was authenticated and what was not, so a
+        # reviewer reads the decision in the log instead of inferring it from a
+        # green tick.
+        print("attestation-consume-reason: %s" % verdict["reason"])
     return EXIT_OK if verdict["verdict"] == "eligible" else EXIT_REVIEW_ONLY
 
 

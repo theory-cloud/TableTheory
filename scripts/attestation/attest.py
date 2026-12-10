@@ -21,6 +21,13 @@ Refusal is the default. Every mismatch, every unreadable field, every legacy
 record and every candidate-owned trust decision exits non-zero with a reason, so
 a consumer never becomes green by omission.
 
+One difference is read rather than refused, and only as review-only evidence: a
+pull request that edits the attestation workflow itself. A `pull_request` run
+executes the candidate's copy of that file, so the consumer authenticates every
+other field, attributes the difference to the candidate checkout, and names it -
+while an eligibility claim, an unattributable difference or a document the
+protected producer did not emit keep the refusal.
+
 Commands:
   attest.py validate <attestation.json>
   attest.py consume --attestation <path> --repo-slug <owner/repo>
@@ -345,11 +352,29 @@ def document_consistency(
     }
 
 
+def candidate_workflow_copy_digest(candidate_root: Optional[Path], workflow_path: str) -> str:
+    """Digest the candidate's own copy of a pinned workflow, when it carries one.
+
+    This answers one narrow question: could the workflow content that ran be the
+    candidate's own file? It is used to attribute a difference from the protected
+    copy to the candidate's own edit, and nothing else. An absent, unreadable or
+    symlinked file attributes nothing, so an unexplained difference stays a
+    refusal.
+    """
+    if candidate_root is None:
+        return ""
+    path = Path(candidate_root) / workflow_path
+    if path.is_symlink() or not path.is_file():
+        return ""
+    return sha256_file(path)
+
+
 def authenticate(
     document: Any,
     readback: Dict[str, Any],
     repo_slug: str,
     candidate_root: Optional[Path],
+    allow_candidate_workflow_change: bool = False,
 ) -> Dict[str, Any]:
     """Re-read the run from an authoritative source and compare it field by field.
 
@@ -362,6 +387,16 @@ def authenticate(
 
     Returns the observed facts, or raises Refusal. There is no partial credit:
     the first divergence refuses, naming the field.
+
+    `allow_candidate_workflow_change` exists for exactly one caller: the
+    review-only branch of `consume`. On a `pull_request` event the workflow
+    definition that runs is the candidate's own copy at the merge ref, so a
+    difference here is the normal shape of an honest pull request that edits that
+    file. The difference is tolerated only when it is *attributable* - the run
+    executed exactly the candidate's own copy - and only for review-only
+    evidence from the protected producer, which is not a merge decision. Any
+    eligibility claim, any unattributable difference and every other caller
+    (the release lane included) keep the strict comparison below.
     """
     source = document["source"]
     verification = document["attestation"]["verification"]
@@ -402,13 +437,47 @@ def authenticate(
             "the run executed %r, not the pinned attestation workflow %r"
             % (readback.get("workflow_path"), workflow_path),
         )
+    workflow_changed = False
     if readback.get("workflow_sha256") is not None:
         pinned = sha256_file(REPO_ROOT / workflow_path)
         if readback["workflow_sha256"] != pinned:
-            raise Refusal(
-                "authenticated-workflow-content-mismatch",
-                "the workflow content that ran is not the pinned protected workflow content",
+            workflow_changed = True
+            # The content that ran is not the protected copy. Two further questions
+            # decide what that means, and both must be answered before the
+            # difference may be treated as the candidate's own edit: does the
+            # candidate checkout carry exactly the content that ran, and is this
+            # document one this caller may treat as review-only? Only the
+            # review-only branch of `consume` answers the second with yes, and only
+            # for the protected producer, so an eligibility claim - or any caller
+            # that did not ask for the review-only reading - refuses here.
+            candidate_copy = candidate_workflow_copy_digest(candidate_root, workflow_path)
+            attributable = bool(candidate_copy) and candidate_copy == readback["workflow_sha256"]
+            protected_producer = (
+                document.get("producer", {}).get("trust_class") == "protected_attestation_workflow"
             )
+            if not (allow_candidate_workflow_change and attributable and protected_producer):
+                if not attributable:
+                    detail = (
+                        "the workflow content that ran (%s) is not the pinned protected workflow "
+                        "content (%s) and the candidate checkout does not carry the content that "
+                        "ran, so the difference is unattributed"
+                        % (readback["workflow_sha256"], pinned)
+                    )
+                elif not protected_producer:
+                    detail = (
+                        "the workflow content that ran (%s) is not the pinned protected workflow "
+                        "content (%s) and only evidence from the protected producer may present a "
+                        "candidate workflow change as review-only"
+                        % (readback["workflow_sha256"], pinned)
+                    )
+                else:
+                    detail = (
+                        "the workflow content that ran (%s) is not the pinned protected workflow "
+                        "content (%s); a document that claims eligibility cannot be judged by the "
+                        "workflow it changes"
+                        % (readback["workflow_sha256"], pinned)
+                    )
+                raise Refusal("authenticated-workflow-content-mismatch", detail)
     if readback.get("manifest_sha256") is not None:
         if readback["manifest_sha256"] != document["inputs"]["manifest_sha256"]:
             raise Refusal(
@@ -458,6 +527,7 @@ def authenticate(
         "run_attempt": int(readback["run_attempt"]),
         "event": readback["event"],
         "workflow_path": readback.get("workflow_path") or workflow_path,
+        "workflow_changed": workflow_changed,
         "verifier_ancestor": ancestry,
     }
 
@@ -617,6 +687,7 @@ def consume(
     producer = document["producer"]
     verification = document["attestation"]["verification"]
     acceptance = document["acceptance"]
+    workflow_changed = False
 
     if facts["claimed_eligible"]:
         if not authenticated or readback is None:
@@ -625,7 +696,8 @@ def consume(
                 "a merge-eligible claim must be authenticated against the run itself; "
                 "self-declared eligibility is refused rather than downgraded",
             )
-        authenticate(document, readback, repo_slug, candidate_root)
+        observed = authenticate(document, readback, repo_slug, candidate_root)
+        workflow_changed = bool(observed["workflow_changed"])
         eligible = True
         verdict_reason = (
             "merge-eligible: the run, attempt, head, tree, artifact manifest, workflow content "
@@ -633,8 +705,30 @@ def consume(
         )
     else:
         if readback is not None and authenticated:
-            authenticate(document, readback, repo_slug, candidate_root)
-            verdict_reason = "review-only: independently authenticated, and the producer did not claim eligibility"
+            # The review-only reading is the only place a candidate workflow change
+            # is attributable rather than refused. On a `pull_request` event the
+            # workflow that runs is the candidate's own copy, so an honest pull
+            # request that edits that file would otherwise be refused for the
+            # change it declares; the difference is accepted here only when the
+            # candidate checkout carries exactly the content that ran, and the
+            # verdict says so instead of looking like an ordinary review-only run.
+            observed = authenticate(
+                document,
+                readback,
+                repo_slug,
+                candidate_root,
+                allow_candidate_workflow_change=True,
+            )
+            workflow_changed = bool(observed["workflow_changed"])
+            if workflow_changed:
+                verdict_reason = (
+                    "review-only: authenticated against the run on every other field, and the "
+                    "candidate changes the protected attestation workflow itself "
+                    "(workflow-changed=True), so this pull request is judged by the verifier it "
+                    "edits and cannot be made merge-eligible"
+                )
+            else:
+                verdict_reason = "review-only: independently authenticated, and the producer did not claim eligibility"
         else:
             verdict_reason = (
                 "review-only: no authoritative readback was supplied to the consumer, so this "
@@ -653,6 +747,7 @@ def consume(
         "run_id": producer["run_id"],
         "run_attempt": producer["run_attempt"],
         "authenticated": bool(authenticated),
+        "workflow_changed": workflow_changed,
         "verifier_checkout_sha": verification["verifier_checkout_sha"],
         "reason": verdict_reason[:256],
         "producer_reason": acceptance["reason"],
@@ -1143,15 +1238,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(json.dumps(verdict, sort_keys=True))
             else:
                 print(
-                    "attestation-consume: %s (%s, run %s attempt %s, authenticated=%s)"
+                    "attestation-consume: %s (%s, run %s attempt %s, authenticated=%s, "
+                    "workflow-changed=%s)"
                     % (
                         verdict["verdict"],
                         verdict["trust_class"],
                         verdict["run_id"],
                         verdict["run_attempt"],
                         verdict["authenticated"],
+                        verdict["workflow_changed"],
                     )
                 )
+                print("attestation-consume-reason: %s" % verdict["reason"])
             return EXIT_OK if verdict["verdict"] == "eligible" else EXIT_REVIEW_ONLY
 
         if args.command == "produce":
