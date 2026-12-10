@@ -446,9 +446,22 @@ fi
 # Ordinary success on the same path: a whole plan mode run against a locally built
 # image. It must complete, bind the record to the content id, and carry the lock the
 # image was built from - the three things the failing run had no chance to write.
-plan_out="$(mktemp -d)/isolated-local.json"
+#
+# Plan mode materialises its workspace as a clone of this repository, and it places
+# that clone under the policy's scratch parent, which is `${HOME}/.tabletheory-isolated`.
+# A gate's home is a deliberately small tmpfs (64m), so a control that runs plan mode
+# from inside a contained gate has no room for the clone and saw `git checkout` fail on
+# the first larger file. The control therefore gives plan mode its own scratch home on
+# the temporary filesystem the container already declares (4g, exec) and leaves the
+# isolation policy alone: where scratch lives is not part of what this control proves,
+# and the policy's own parent stays the one the producer runs with.
+plan_root="$(mktemp -d)"
+plan_home="${plan_root}/home"
+mkdir -p "${plan_home}"
+plan_out="${plan_root}/isolated-local.json"
 status=0
 output="$(PATH="${image_shim_dir}:${PATH}" \
+  HOME="${plan_home}" \
   TT_SHIM_REPO_DIGESTS='null' \
   TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
   TT_SHIM_LABELS="{\"tt.toolchain.lock\":\"${lock_label}\",\"tt.toolchain.profile\":\"default\"}" \
