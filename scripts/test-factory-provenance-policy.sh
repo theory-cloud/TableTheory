@@ -542,6 +542,227 @@ grep -q "is missing" "${log}" || {
   fail "a missing event payload did not report that it is missing"
 }
 
+# --- recorded exceptions (2026-12-09 blanket exception, narrowly encoded) ---
+# The operator excused commits whose trailer wording is wrong but which do not
+# inhibit the release, and the history is not rewritten. The excuse is recorded in
+# the tree, commit by commit, so these controls prove all four directions:
+#
+#   * a listed commit whose message carries the recorded trailer passes, and the
+#     pass names it - an exception that passes silently is not auditable;
+#   * an unlisted commit carrying the very same wrong trailer still fails, so the
+#     record is not a class waiver;
+#   * a listed commit whose message no longer carries the recorded trailer fails,
+#     so a rewritten or rebased commit cannot inherit an excuse;
+#   * a listed commit under another assignment's declaration fails, so an excuse
+#     belongs to the wave that recorded it.
+policy_dir="${fixture}/.github/trust"
+mkdir -p "${policy_dir}"
+policy_file="${policy_dir}/factory-provenance-exceptions.json"
+
+# write_policy <commit> <assignment> <trailer>: one entry, fully recorded.
+write_policy() {
+  python3 - "${policy_file}" "$1" "$2" "$3" <<'PY'
+import json
+import sys
+
+path, commit, assignment, trailer = sys.argv[1:5]
+document = {
+    "schemaVersion": 1,
+    "description": "control",
+    "exceptions": [
+        {
+            "commit": commit,
+            "assignment": assignment,
+            "recorded_trailer": trailer,
+            "authority": {
+                "kind": "operator_blanket_exception",
+                "recorded_on": "2026-12-09",
+                "scope": "control",
+            },
+            "reason": "control",
+        }
+    ],
+}
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(document, handle)
+PY
+}
+
+# An identical wrong-trailer commit on its own branch: the only difference between
+# it and the excepted one is that nobody recorded it.
+git -C "${fixture}" checkout -q -b unexcepted "${base_sha}"
+cat >"${workdir}/msg-unexcepted.md" <<'MSG'
+fix(harness): name somebody else's assignment
+
+Refs Factory docs/058 asgn_somebody_else.
+MSG
+commit_fixture "${workdir}/msg-unexcepted.md"
+unexcepted_sha="$(git -C "${fixture}" rev-parse HEAD)"
+git -C "${fixture}" checkout -q main
+
+write_body <<'BODY'
+---
+assignment_id: asgn_fixture_harness
+---
+Body.
+BODY
+
+# 1. The recorded commit passes, and the pass names it.
+write_policy "${wrong_sha}" "asgn_fixture_harness" "Refs Factory docs/058 asgn_somebody_else."
+expect_pass "a recorded exception whose message carries the recorded trailer" \
+  "${base_sha}" "${wrong_sha}"
+grep -q "1 recorded exception(s) honored" "${log}" && grep -q "${wrong_sha}" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the pass did not name the recorded exception it honored"
+}
+echo "factory-provenance-policy: PASS names each recorded exception it honors"
+
+# 2. The same wrong trailer, unrecorded, still fails.
+if run_check "${base_sha}" "${unexcepted_sha}"; then
+  cat "${log}" >&2 || true
+  fail "an unrecorded commit carrying an excepted trailer passed: the record is a class waiver"
+fi
+grep -q "another assignment's trailer" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "the unrecorded commit did not fail for its own reason"
+}
+echo "factory-provenance-policy: PASS rejects an unrecorded commit carrying the same wrong trailer"
+
+# 3. A listed commit whose message does not carry the recorded trailer fails.
+write_policy "${wrong_sha}" "asgn_fixture_harness" "Refs Factory docs/058 asgn_recorded_elsewhere."
+if run_check "${base_sha}" "${wrong_sha}"; then
+  cat "${log}" >&2 || true
+  fail "a recorded commit whose message does not carry the recorded trailer passed"
+fi
+grep -q "another assignment's trailer" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "a mismatched recorded trailer did not fail for its own reason"
+}
+echo "factory-provenance-policy: PASS rejects a record whose trailer the commit does not carry"
+
+# 4. A record belongs to the assignment that recorded it.
+write_policy "${wrong_sha}" "asgn_fixture_other_wave" "Refs Factory docs/058 asgn_somebody_else."
+if run_check "${base_sha}" "${wrong_sha}"; then
+  cat "${log}" >&2 || true
+  fail "a record made under another assignment excused this assignment's commit"
+fi
+echo "factory-provenance-policy: PASS does not let another assignment's record apply"
+
+# 5. A malformed policy fails closed instead of being ignored.
+python3 - "${policy_file}" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+document = json.load(open(path, encoding="utf-8"))
+document["exceptions"][0]["commit"] = "asgn_not_a_commit"
+json.dump(document, open(path, "w", encoding="utf-8"))
+PY
+if run_check "${base_sha}" "${wrong_sha}"; then
+  cat "${log}" >&2 || true
+  fail "a malformed exception policy passed"
+fi
+grep -q "does not name one full commit id" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "a malformed exception policy was not reported by name"
+}
+echo "factory-provenance-policy: PASS fails closed on a malformed exception policy"
+
+# 6. An entry with no authority recorded is not an exception.
+python3 - "${policy_file}" "${wrong_sha}" <<'PY'
+import json
+import sys
+
+path, commit = sys.argv[1], sys.argv[2]
+document = json.load(open(path, encoding="utf-8"))
+document["exceptions"] = [
+    {
+        "commit": commit,
+        "assignment": "asgn_fixture_harness",
+        "recorded_trailer": "Refs Factory docs/058 asgn_somebody_else.",
+        "reason": "control",
+    }
+]
+json.dump(document, open(path, "w", encoding="utf-8"))
+PY
+if run_check "${base_sha}" "${wrong_sha}"; then
+  cat "${log}" >&2 || true
+  fail "an exception with no recorded authority passed"
+fi
+grep -q "records no authority" "${log}" || {
+  cat "${log}" >&2 || true
+  fail "an exception with no authority was not reported by name"
+}
+echo "factory-provenance-policy: PASS requires a recorded authority for every exception"
+
+rm -rf "${fixture:?}/.github"
+
+# --- the repository's own record -------------------------------------------
+# The record this repository carries is a list of commits, not a rule, so the
+# control that matters is that it still names only full commit ids, that each one
+# is real, and that the check still fails a commit that is not in it.
+record=".github/trust/factory-provenance-exceptions.json"
+if [[ -f "${record}" ]]; then
+  python3 - "${record}" <<'PY' || exit 1
+import json
+import re
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+entries = document.get("exceptions") or []
+problems = []
+for entry in entries:
+    if not re.fullmatch(r"[0-9a-f]{40}", str(entry.get("commit", ""))):
+        problems.append("not a full commit id: %r" % entry.get("commit"))
+    if not re.fullmatch(r"asgn_[a-z0-9_]+", str(entry.get("assignment", ""))):
+        problems.append("no assignment: %r" % entry.get("commit"))
+    trailer = str(entry.get("recorded_trailer", ""))
+    if not trailer.startswith("Refs Factory docs/058 ") or not trailer.endswith("."):
+        problems.append("not a Factory trailer: %r" % trailer)
+    authority = entry.get("authority") or {}
+    for key in ("kind", "recorded_on", "scope"):
+        if not str(authority.get(key, "")).strip():
+            problems.append("authority.%s missing for %r" % (key, entry.get("commit")))
+    if not str(entry.get("reason", "")).strip():
+        problems.append("no reason for %r" % entry.get("commit"))
+if not entries:
+    problems.append("the record names no commit")
+if problems:
+    print("factory-provenance-policy: FAIL: the recorded exception policy is not narrow: %s" % "; ".join(problems), file=sys.stderr)
+    raise SystemExit(1)
+print("factory-provenance-policy: PASS the recorded exception policy names %d full commit id(s)" % len(entries))
+PY
+  # And every named commit must still carry the trailer the record says it does:
+  # a record that has drifted from the history it describes is worse than none.
+  drifted="$(python3 - "${record}" <<'PY'
+import json
+import subprocess
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+problems = []
+for entry in document.get("exceptions") or []:
+    commit = entry["commit"]
+    message = subprocess.run(
+        ["git", "log", "-1", "--format=%B", commit], capture_output=True, text=True, check=False
+    )
+    if message.returncode != 0:
+        problems.append("%s is not in this repository" % commit)
+        continue
+    if entry["recorded_trailer"] not in message.stdout.splitlines():
+        problems.append("%s does not carry %r" % (commit, entry["recorded_trailer"]))
+print("; ".join(problems))
+PY
+)"
+  if [[ -z "${drifted}" ]]; then
+    echo "factory-provenance-policy: PASS every recorded commit still carries the trailer the record names"
+  else
+    fail "the recorded exceptions have drifted from the history: ${drifted}"
+  fi
+else
+  fail "the recorded exception policy is missing"
+fi
+
 # --- the real history this was filed about --------------------------------
 # #922's seven commits are accepted history. The check must name them, and it must
 # do so without touching them: this is the control that separates a forward

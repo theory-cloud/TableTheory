@@ -143,20 +143,34 @@ if [[ -n "${offenders}" ]]; then
   failures=$((failures + 1))
 fi
 
-# DynamoDB Local enforces no authentication, so a local runner must publish its
-# port on loopback only. Docker publishes on every host interface when the host
-# IP is omitted (finding 3e93ce38).
-run_local="examples/cdk-multilang/local/run-local.sh"
-if [[ -f "${root}/${run_local}" ]]; then
-  if ! grep -Fq -- '-p "127.0.0.1:${PORT}:8000"' "${root}/${run_local}"; then
-    echo "dynamodb-local: ${run_local} must publish DynamoDB Local on loopback (127.0.0.1)" >&2
-    failures=$((failures + 1))
-  fi
-  if grep -Fq -- '-p "${PORT}:8000"' "${root}/${run_local}"; then
-    echo "dynamodb-local: ${run_local} publishes DynamoDB Local on all interfaces (missing loopback host)" >&2
-    failures=$((failures + 1))
-  fi
-fi
+# DynamoDB Local enforces no authentication, so a checked-in local runner must
+# publish its port on loopback only. Docker publishes on every host interface when
+# the host IP is omitted (finding 3e93ce38).
+#
+# The rule is about the publish rather than about one remembered line: the checked-in
+# local runner delegates its backend to whoever starts the run, so it names no image
+# and publishes nothing, while a runner that does publish the container's port has to
+# say 127.0.0.1 - and a publish with no host part, or one this check cannot read, is
+# treated as every-interface rather than waved through. The policy test proves each
+# half (loopback passes, two-part and wildcard publishes are refused, a delegating
+# runner is not asked to publish), so the guard does not depend on this tree
+# happening to contain a publisher.
+publish_re='-p[[:space:]]+[^[:space:]]*:8000"?'
+for runner in examples/cdk-multilang/local/run-local.sh; do
+  [[ -f "${root}/${runner}" ]] || continue
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] || continue
+    argument="${line#*-p}"
+    argument="${argument#"${argument%%[![:space:]]*}"}"
+    argument="${argument%%[[:space:]]*}"
+    parts="${argument//\"/}"
+    host="${parts%:*:*}"
+    if [[ "${host}" == "${parts}" || "${host}" != "127.0.0.1" ]]; then
+      echo "dynamodb-local: ${runner} publishes DynamoDB Local on all interfaces (missing loopback host)" >&2
+      failures=$((failures + 1))
+    fi
+  done <<< "$(grep -E -- "${publish_re}" "${root}/${runner}" || true)"
+done
 
 if [[ "${failures}" -ne 0 ]]; then
   echo "dynamodb-local: FAIL (${failures} issue(s))" >&2

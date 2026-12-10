@@ -253,8 +253,95 @@ fi
 
 checked=0
 exempt=0
+excepted=()
 missing=()
 wrong=()
+
+# The recorded exception policy: named commits, nothing else.
+#
+# An assignment can land commits whose trailer is wrong in wording but harmless to
+# the release, and rewriting them is not available - history is not amended here.
+# The operator can record such a commit as an exception, and the record is a file in
+# this tree rather than an environment variable or a pull-request assertion, so it
+# is reviewed like the code it concerns and it is visible in the diff.
+#
+# What it may never become:
+#   * a class, an assignment-wide or a date-range waiver - every entry names one
+#     full commit id and the trailer that commit actually carries;
+#   * a silent pass - each honored entry is named in the PASS line;
+#   * a way to change what a commit says - the trailer in the entry has to be a
+#     line of that commit's message, so a rewritten or rebased commit cannot inherit
+#     an exception recorded for a different one;
+#   * self-service - an entry only applies to the assignment it names, so a commit
+#     excepted for one wave does not excuse a commit of another.
+# A malformed policy fails closed rather than being ignored.
+exceptions_table=""
+exceptions_file="${repo}/.github/trust/factory-provenance-exceptions.json"
+if [[ -f "${exceptions_file}" ]]; then
+  set +e
+  python3 - "${exceptions_file}" >"${workdir}/exceptions.txt" <<'PY'
+import json
+import re
+import sys
+
+path = sys.argv[1]
+try:
+    document = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError) as error:
+    print("factory-provenance: the exception policy %s is unreadable: %s" % (path, error), file=sys.stderr)
+    raise SystemExit(1)
+if not isinstance(document, dict):
+    print("factory-provenance: the exception policy %s is not a JSON object" % path, file=sys.stderr)
+    raise SystemExit(1)
+if document.get("schemaVersion") != 1:
+    print("factory-provenance: the exception policy %s does not declare schemaVersion 1" % path, file=sys.stderr)
+    raise SystemExit(1)
+entries = document.get("exceptions")
+if not isinstance(entries, list):
+    print("factory-provenance: the exception policy %s declares no exceptions list" % path, file=sys.stderr)
+    raise SystemExit(1)
+
+seen = set()
+for entry in entries:
+    if not isinstance(entry, dict):
+        print("factory-provenance: an exception entry is not an object", file=sys.stderr)
+        raise SystemExit(1)
+    commit = str(entry.get("commit", "")).strip()
+    assignment = str(entry.get("assignment", "")).strip()
+    trailer = str(entry.get("recorded_trailer", "")).strip()
+    authority = entry.get("authority")
+    reason = str(entry.get("reason", "")).strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        print("factory-provenance: exception %r does not name one full commit id" % commit, file=sys.stderr)
+        raise SystemExit(1)
+    if not re.fullmatch(r"asgn_[a-z0-9][a-z0-9_]*", assignment):
+        print("factory-provenance: exception %s names no assignment" % commit, file=sys.stderr)
+        raise SystemExit(1)
+    if not trailer.startswith("Refs Factory docs/058 ") or not trailer.endswith("."):
+        print("factory-provenance: exception %s records no Factory trailer" % commit, file=sys.stderr)
+        raise SystemExit(1)
+    if not isinstance(authority, dict) or not str(authority.get("kind", "")).strip() \
+            or not str(authority.get("recorded_on", "")).strip() \
+            or not str(authority.get("scope", "")).strip():
+        print("factory-provenance: exception %s records no authority for what it excuses" % commit, file=sys.stderr)
+        raise SystemExit(1)
+    if not reason:
+        print("factory-provenance: exception %s gives no reason" % commit, file=sys.stderr)
+        raise SystemExit(1)
+    if commit in seen:
+        print("factory-provenance: exception %s is declared twice" % commit, file=sys.stderr)
+        raise SystemExit(1)
+    seen.add(commit)
+    print("%s\t%s\t%s" % (commit, assignment, trailer))
+PY
+  exceptions_status=$?
+  set -e
+  if [[ ${exceptions_status} -ne 0 ]]; then
+    echo "factory-provenance: FAIL (the recorded exception policy could not be read)" >&2
+    exit 1
+  fi
+  exceptions_table="${workdir}/exceptions.txt"
+fi
 
 # The subject release-please generates for a release: it names the release branch
 # and a full version. Nothing a human writes by hand is required to look like this,
@@ -341,6 +428,17 @@ for sha in "${commits[@]}"; do
   if grep -Eq "^Refs Factory docs/058 ${assignment}\\.?[[:space:]]*$" <<<"${message}"; then
     continue
   fi
+  # A recorded exception, matched by commit and by the trailer the commit actually
+  # carries under the assignment that recorded it. Anything less exact - a class, a
+  # prefix, a different assignment - falls through to the failure it would have been.
+  if [[ -n "${exceptions_table}" ]]; then
+    recorded="$(awk -F'\t' -v sha="${sha}" -v declared="${assignment}" \
+      '$1 == sha && $2 == declared { print $3 }' "${exceptions_table}")"
+    if [[ -n "${recorded}" ]] && grep -Fqx "${recorded}" <<<"${message}"; then
+      excepted+=("${sha} ${subject}")
+      continue
+    fi
+  fi
   if grep -Eq "^Refs Factory docs/058 " <<<"${message}"; then
     wrong+=("${sha} ${subject}")
     continue
@@ -361,4 +459,11 @@ if [[ ${#missing[@]} -gt 0 || ${#wrong[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "factory-provenance: PASS (assignment ${assignment}: ${checked} authored commit(s) carry the trailer, ${exempt} release-process commit(s) exempt)"
+excepted_note=""
+if [[ ${#excepted[@]} -gt 0 ]]; then
+  excepted_note=", ${#excepted[@]} recorded exception(s) honored under .github/trust/factory-provenance-exceptions.json:"
+  for entry in "${excepted[@]}"; do
+    excepted_note="${excepted_note} ${entry%% *}"
+  done
+fi
+echo "factory-provenance: PASS (assignment ${assignment}: ${checked} authored commit(s) carry the trailer, ${exempt} release-process commit(s) exempt${excepted_note})"

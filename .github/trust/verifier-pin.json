@@ -1,18 +1,28 @@
 {
   "schemaVersion": 1,
-  "description": "Pinned evidence-trust verifier set. These paths decide whether a candidate's evidence is merge-eligible, so a candidate pull request that changes any of them cannot obtain that decision for itself: the decision must come from a protected ref whose content predates the pull request. TableTheory-local adoption of contracts/gov-evidence/execution-attestation/v0.1, vendored under gov-infra/contracts/.",
-  "protectedRefs": ["refs/heads/staging", "refs/heads/premain", "refs/heads/main"],
+  "description": "Pinned evidence-trust verifier set. These paths decide whether a candidate's evidence is merge-eligible, so a candidate pull request that changes any of them cannot obtain that decision for itself: the decision must come from a protected ref whose content predates the pull request. TableTheory-local adoption of contracts/gov-evidence/execution-attestation/v0.1, vendored under gov-infra/contracts/. The enforcement surfaces that execute or verify the trust tests are pinned too: a candidate that strips the tests that judge it is refused rather than silently skipped.",
+  "protectedRefs": [
+    "refs/heads/staging",
+    "refs/heads/premain",
+    "refs/heads/main"
+  ],
   "attestationWorkflow": ".github/workflows/protected-evidence-attestation.yml",
   "pinnedPaths": [
     ".github/trust/attestation-phase.json",
     ".github/trust/isolation.json",
     ".github/trust/verifier-pin.json",
     ".github/workflows/protected-evidence-attestation.yml",
+    ".github/workflows/quality-gates.yml",
+    ".github/workflows/release-hygiene.yml",
     "gov-infra/contracts/gov-evidence/execution-attestation/v0.1/schema.json",
     "scripts/attestation/attest.py",
     "scripts/attestation/attest.sh",
-    "scripts/attestation/isolated_run.py",
+    "scripts/attestation/attestation_gate.py",
+    "scripts/attestation/check-release-hygiene-wiring.py",
+    "scripts/attestation/check-release-wiring.py",
     "scripts/attestation/isolated-run.sh",
+    "scripts/attestation/isolated_run.py",
+    "scripts/attestation/release-evidence.sh",
     "scripts/test-evidence-attestation-policy.sh",
     "scripts/test-evidence-isolation-policy.sh",
     "scripts/validate-execution-attestation-v0_1-fixtures.py"

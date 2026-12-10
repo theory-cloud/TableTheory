@@ -171,50 +171,23 @@ for entry in producers:
 PY
 )" || exit 1
 
-# The block of a top-level trigger, keyed by its name inside `on:`.
-trigger_block() {
-  awk -v key="$2" '
-    $0 ~ "^  " key ":[ \t]*$" { inside = 1; next }
-    inside && /^  [A-Za-z_]/ { inside = 0 }
-    inside { print }
-  ' "$1"
+# Semantic workflow analysis. Presence of a gate's path in the workflow text is
+# not evidence that the gate runs: a job can be one echo containing the words, and
+# every invocation can sit behind `true # ...`. semantic() asks the analyzer
+# whether the job really executes the command, on an enabled and reachable step.
+#
+# Exit 2 means the workflow shape is outside what the analyzer models. That is a
+# finding, never a pass: an unanalyzable workflow is an unverified one.
+semantics="${root}/scripts/lib/release_lane_semantics.py"
+
+semantic() {
+  local status=0
+  python3 "${semantics}" "$@" >/dev/null 2>&1 || status=$?
+  printf '%s\n' "${status}"
 }
 
-# The block of a job, keyed by its id.
-job_block() {
-  awk -v job="$2" '
-    $0 ~ "^  " job ":[ \t]*$" { inside = 1; print; next }
-    inside && /^  [A-Za-z_]/ { inside = 0 }
-    inside { print }
-  ' "$1"
-}
-
-# Whether a `branches:` list in the given block names the branch, in either the
-# inline (`branches: [a, b]`) or the block (`branches:` then `- a`) form.
-block_lists_branch() {
-  awk -v want="$2" '
-    function check(value,   parts, n, i) {
-      gsub(/[][,"\047]/, " ", value)
-      n = split(value, parts, /[ \t]+/)
-      for (i = 1; i <= n; i++) {
-        if (parts[i] == want) { found = 1 }
-      }
-    }
-    /^[ \t]+branches:/ {
-      value = $0
-      sub(/^[ \t]+branches:[ \t]*/, "", value)
-      if (value ~ /\[/) { check(value) } else { listing = 1 }
-      next
-    }
-    listing && /^[ \t]*-[ \t]*/ {
-      value = $0
-      sub(/^[ \t]*-[ \t]*/, "", value)
-      check(value)
-      next
-    }
-    listing && !/^[ \t]*-[ \t]*/ { listing = 0 }
-    END { exit(found ? 0 : 1) }
-  ' <<<"$1"
+semantic_reason() {
+  python3 "${semantics}" "$@" 2>&1 >/dev/null | tail -n 1
 }
 
 while IFS=$'\t' read -r kind a b c d; do
@@ -234,11 +207,27 @@ while IFS=$'\t' read -r kind a b c d; do
       if ! grep -Eq '^[[:space:]]+actions:[[:space:]]*write[[:space:]]*$' "${path}"; then
         report "${producer_workflow} dispatches the verifying workflow but does not declare actions: write"
       fi
-      if ! grep -Fq -- "--head-branch ${head}" "${path}"; then
-        report "${producer_workflow} does not run scripts/sync-release-pr-checks.sh for ${head}"
-      fi
-      if ! grep -Fq "scripts/sync-release-pr-checks.sh" "${path}"; then
+      producer_job="$(python3 - "${path}" "${root}/scripts/lib" <<'PY'
+import json
+import sys
+
+sys.path.insert(0, sys.argv[2])
+from pathlib import Path
+
+import release_lane_semantics as semantics
+
+workflow = semantics.load_workflow(Path(sys.argv[1]))
+for name, node in semantics.as_map(workflow.get("jobs")).items():
+    job = semantics.as_map(node)
+    if semantics.job_executes(job, "scripts/sync-release-pr-checks.sh", []):
+        print(name)
+        break
+PY
+)"
+      if [[ -z "${producer_job}" ]]; then
         report "${producer_workflow} does not run the release check lane for its generated pull request"
+      elif [[ "$(semantic executes --workflow "${path}" --job "${producer_job}" --script scripts/sync-release-pr-checks.sh --arg "--head-branch ${head}")" != "0" ]]; then
+        report "${producer_workflow} does not run scripts/sync-release-pr-checks.sh for ${head}"
       fi
       ;;
     context)
@@ -255,35 +244,38 @@ while IFS=$'\t' read -r kind a b c d; do
         report "required context ${context} must be the reporting job id, found ${job:-<empty>}"
         continue
       fi
-      if ! grep -Eq '^[[:space:]]+workflow_dispatch:[[:space:]]*($|#)' "${path}"; then
+      if [[ "$(semantic trigger --workflow "${path}" --event workflow_dispatch)" != "0" ]]; then
         report "${verifier_workflow} reports ${context} but has no workflow_dispatch path"
       fi
-      if ! grep -Eq '^[[:space:]]+release_pr_number:[[:space:]]*$' "${path}"; then
+      if [[ "$(semantic dispatch-input --workflow "${path}" --input release_pr_number)" != "0" ]]; then
         report "${verifier_workflow} has no release_pr_number dispatch input to bind the head"
       fi
-      if ! grep -Eq "^[[:space:]]{2}${job}:[[:space:]]*$" "${path}"; then
+      job_status="$(semantic job-exists --workflow "${path}" --job "${job}")"
+      if [[ "${job_status}" == "2" ]]; then
+        report "${verifier_workflow} cannot be analyzed, so ${context} is unverified"
+        continue
+      fi
+      if [[ "${job_status}" != "0" ]]; then
         report "${verifier_workflow} has no job named ${job}, so ${context} would never report"
         continue
       fi
-      block="$(job_block "${path}" "${job}")"
-      if grep -Eq '^[[:space:]]{4}name:' <<<"${block}"; then
+      if [[ "$(semantic job-name --workflow "${path}" --job "${job}")" != "0" ]]; then
         report "${verifier_workflow} job ${job} sets a name:, so it would not report the context ${context}"
       fi
-      # A job-level `if:` decides whether the job reports at all. One that keeps
-      # only the pull_request event would leave the eligible review run green and
-      # jobless, so the context would never arrive.
-      job_if="$(grep -E '^[[:space:]]{4}if:' <<<"${block}" || true)"
-      if [[ -n "${job_if}" ]] && grep -Fq "github.event_name" <<<"${job_if}" &&
-        ! grep -Fq "pull_request_review" <<<"${job_if}"; then
-        report "${verifier_workflow} job ${job} excludes the pull_request_review event through its if:"
+      # A job-level `if:` decides whether the job reports at all. One that admits
+      # the pull_request event but not a submitted review leaves the eligible
+      # review run green and jobless, so the context would never arrive. The
+      # condition is evaluated as a condition, not searched for as text.
+      if [[ "$(semantic admits-events --workflow "${path}" --job "${job}" --event pull_request --event pull_request_review)" != "0" ]]; then
+        report "${verifier_workflow} job ${job} excludes the pull_request_review event through its if: $(semantic_reason admits-events --workflow "${path}" --job "${job}" --event pull_request --event pull_request_review)"
       fi
-      if ! grep -Fq "scripts/resolve-release-pr-head.sh" "${path}"; then
-        report "${verifier_workflow} does not bind a dispatched run to the pull request head"
+      if [[ "$(semantic executes --workflow "${path}" --job "${job}" --script scripts/resolve-release-pr-head.sh)" != "0" ]]; then
+        report "${verifier_workflow} does not bind a dispatched run to the pull request head: scripts/resolve-release-pr-head.sh is never executed"
       fi
-      if ! grep -Fq "steps.context.outputs.head_sha" "${path}"; then
+      if [[ "$(semantic references --workflow "${path}" --job "${job}" --needle 'steps.context.outputs.head_sha')" != "0" ]]; then
         report "${verifier_workflow} does not consume the resolved pull request head"
       fi
-      if ! grep -Fq "git rev-parse HEAD" "${path}"; then
+      if [[ "$(semantic references --workflow "${path}" --job "${job}" --needle 'git rev-parse HEAD')" != "0" ]]; then
         report "${verifier_workflow} does not prove the checkout is the resolved pull request head"
       fi
       ;;
@@ -297,20 +289,19 @@ while IFS=$'\t' read -r kind a b c d; do
         report "required context ${context} names a missing workflow ${verifier_workflow}"
         continue
       fi
-      if ! grep -Eq "^  ${event}:[[:space:]]*($|#)" "${path}"; then
+      if [[ "$(semantic trigger --workflow "${path}" --event "${event}")" != "0" ]]; then
         report "${verifier_workflow} has no ${event} trigger, so a ${event} run can never make ${context} count on ${base}"
         continue
       fi
-      block="$(trigger_block "${path}" "${event}")"
-      if ! block_lists_branch "${block}" "${base}"; then
+      if [[ "$(semantic trigger --workflow "${path}" --event "${event}" --branch "${base}")" != "0" ]]; then
         report "${verifier_workflow} does not run ${event} for ${base}, so ${context} can never count there"
       fi
       if [[ "${event}" == "pull_request_review" ]]; then
-        if ! grep -Eq '^[[:space:]]+types:.*\bsubmitted\b' <<<"${block}"; then
+        if [[ "$(semantic trigger-type --workflow "${path}" --event "${event}" --arg submitted)" != "0" ]]; then
           report "${verifier_workflow} does not subscribe the pull_request_review trigger to submitted"
         fi
         # A review on a staging pull request must not become a release-lane run.
-        if block_lists_branch "${block}" "staging"; then
+        if [[ "$(semantic trigger-excludes-branch --workflow "${path}" --event "${event}" --branch staging)" != "0" ]]; then
           report "${verifier_workflow} also runs pull_request_review for staging, which gains no release-lane run"
         fi
       fi
@@ -392,6 +383,8 @@ run_self_test() {
     cp "${workflows}"/*.yml "${dir}/.github/workflows/"
     cp "${guard}" "${dir}/scripts/verify-release-pr-check-lane.sh"
     cp "${lane}" "${dir}/scripts/sync-release-pr-checks.sh"
+    mkdir -p "${dir}/scripts/lib"
+    cp "${root}/scripts/lib/release_lane_semantics.py" "${dir}/scripts/lib/"
     printf '%s\n' "${dir}"
   }
 
@@ -582,6 +575,126 @@ path.write_text(
 PY
   expect_fixture_failure "a job that renames its context fails" \
     "sets a name:" "${fixture}"
+
+  # THE-3780 row 11. The previous guard decided by searching the workflow text,
+  # so a workflow that mentions every gate but executes none of them passed.
+  #
+  # The bypasses are pinned below. Each is paired with a stable reproduction of
+  # that lexical rule - "does the file contain these strings?" - so "the lexical
+  # rule accepts it and this guard refuses it" is observed rather than asserted.
+  # A reproduction is used instead of an older commit because a later commit
+  # would silently turn the control into a comparison with itself.
+  lexical_rule() {
+    local workflow="$1"
+    local needle
+    for needle in \
+      "scripts/resolve-release-pr-head.sh" \
+      "steps.context.outputs.head_sha" \
+      "git rev-parse HEAD" \
+      "release_pr_number" \
+      "pull_request_review" \
+      "workflow_dispatch"; do
+      grep -Fq -- "${needle}" "${workflow}" || return 1
+    done
+    return 0
+  }
+
+  expect_lexical_rule_acceptance() {
+    local label="$1"
+    local fixture="$2"
+    local workflow="${fixture}/.github/workflows/release-hygiene.yml"
+    if lexical_rule "${workflow}"; then
+      echo "release-pr-check-lane self-test: PASS ${label}: the lexical rule accepts it and this guard refuses it"
+    else
+      echo "release-pr-check-lane self-test: FAIL (${label}; the lexical rule already refused this fixture, so it does not isolate the weakness)" >&2
+      exit 1
+    fi
+  }
+
+  # 12a. The whole verifying job replaced by one echo that contains every string
+  #      the old guard looked for.
+  fixture="$(new_fixture lane-job-replaced-by-echo)"
+  python3 - "${fixture}/.github/workflows/release-hygiene.yml" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines()
+out = []
+inserted = False
+for line in lines:
+    if re.match(r"^  hygiene:\s*$", line):
+        out.append(line)
+        out.append("    runs-on: ubuntu-latest")
+        out.append("    steps:")
+        out.append("      - run: |")
+        out.append("          echo \"scripts/resolve-release-pr-head.sh steps.context.outputs.head_sha git rev-parse HEAD release_pr_number pull_request_review\"")
+        inserted = True
+        continue
+    if inserted and re.match(r"^  \S", line):
+        inserted = False
+    if inserted:
+        continue
+    out.append(line)
+path.write_text("\n".join(out) + "\n", encoding="utf-8")
+PY
+  expect_fixture_failure "a verifying job replaced by an echo of the gate names fails" \
+    "does not bind a dispatched run to the pull request head" "${fixture}"
+  expect_lexical_rule_acceptance "a verifying job replaced by an echo of the gate names" "${fixture}"
+
+  # 12b. Every gate invocation neutralized behind `true # ...`, leaving the file's
+  #      text intact. This is the no-op release gate the row names.
+  fixture="$(new_fixture lane-invocations-neutralized)"
+  python3 - "${fixture}/.github/workflows/release-hygiene.yml" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines()
+out = []
+for line in lines:
+    stripped = line.strip()
+    if re.match(r"^(bash|sh) scripts/(verify|resolve)-[A-Za-z0-9-]+\.sh", stripped):
+        indent = line[: len(line) - len(line.lstrip())]
+        body = stripped.split("\\")[0]
+        out.append(f"{indent}true  # {body}")
+        continue
+    out.append(line)
+path.write_text("\n".join(out) + "\n", encoding="utf-8")
+PY
+  expect_fixture_failure "a verifying job whose gate invocations are all neutralized fails" \
+    "does not bind a dispatched run to the pull request head" "${fixture}"
+  expect_lexical_rule_acceptance "a verifying job whose gate invocations are all neutralized" "${fixture}"
+
+  # 12c. The head-binding step present but disabled by continue-on-error, which
+  #      leaves the words in place and the check unrun.
+  fixture="$(new_fixture lane-step-continue-on-error)"
+  python3 - "${fixture}/.github/workflows/release-hygiene.yml" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines()
+# Locate the step that actually invokes the resolver, walking up to the step
+# header rather than trusting the first textual mention (which may be a comment).
+target = None
+for index, line in enumerate(lines):
+    if line.strip().startswith("bash scripts/resolve-release-pr-head.sh"):
+        for back in range(index, -1, -1):
+            if re.match(r"^      - ", lines[back]):
+                target = back
+                break
+        break
+if target is None:
+    raise SystemExit("fixture could not find the resolver step")
+lines.insert(target + 1, "        continue-on-error: true")
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+  expect_fixture_failure "a head-binding step disabled by continue-on-error fails" \
+    "does not bind a dispatched run to the pull request head" "${fixture}"
 
   # 13. The lane counting a skipped context as green: a skipped check proves
   #     nothing about the tree.

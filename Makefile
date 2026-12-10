@@ -106,16 +106,20 @@ example-local: docker-up
 		DYNAMODB_ENDPOINT=$${DYNAMODB_ENDPOINT:-http://localhost:8000} \
 		go run ./examples/local-quickstart
 
-# Run every classified example against the checked-in local profile. The
-# harness starts a private compose stack (DynamoDB Local plus the pinned
-# KMS/STS/S3/SQS emulators) with a per-run project name and ephemeral ports,
-# owns the endpoint/credential environment, asserts each example's real
-# outcome, and fails on any skip or unclassified entrypoint.
-examples-local: examples-local-selftest
-	@python3 ./scripts/local/run_examples_local.py
+# Run every classified example against a declared local backend topology.
+#
+# A contained evidence run is handed that topology by the collector, which starts
+# the digest-pinned backends on an internal network; on a developer machine the
+# wrapper below provisions the checked-in compose profile and runs the same
+# commands inside the same toolchain image. The harness itself never starts a
+# container: the Lambda emulator it drives is a Linux binary from the pinned
+# runtime images, so there is one execution path and it is the contained one.
+examples-local:
+	@python3 ./scripts/local/examples_local_backends.py
 
-# Mutation self-tests for the harness: classification, profile validation and a
-# real two-instance concurrency isolation test (needs Docker).
+# Mutation self-tests for the harness: classification, profile validation, the
+# declared-topology rules, and - where a container runtime is available - a real
+# two-instance concurrency test of the provisioning wrapper.
 examples-local-selftest:
 	@python3 ./scripts/local/test_examples_local.py
 
@@ -132,7 +136,7 @@ examples-lint-selftest:
 
 # Remove leftover harness containers and networks from any run.
 examples-local-down:
-	@python3 ./scripts/local/run_examples_local.py --cleanup
+	@python3 ./scripts/local/examples_local_backends.py --cleanup
 
 # Generate and verify DMS-derived contract-runner model files.
 generate-contract-models:

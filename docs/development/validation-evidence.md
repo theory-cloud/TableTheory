@@ -57,17 +57,22 @@ narrative was not.
 
 | Gate | Proof profiles | Approved commands |
 |---|---|---|
-| `rubric` | `default` | `make rubric` (composes the recorded product gates) |
-| `unit` | `default` | `bash scripts/verify-unit-tests.sh` |
-| `integration` | `default` | `bash scripts/verify-integration-tests.sh` |
-| `coverage` | `default` | `make unit-cover`; `bash scripts/verify-coverage.sh` |
-| `format` | `default` | `bash scripts/verify-formatting.sh` |
-| `lint` | `default` | `bash scripts/verify-lint.sh` |
-| `builds` | `default` | `bash scripts/verify-builds.sh` |
-| `ts` | `default`, `floor-node22`, `floor-node26` | deps; `npm --prefix ts run check`; coverage; `test:integration`; `scripts/verify-consumer-install.sh --language ts` |
-| `py` | `default`, `floor-py3.12`, `floor-py3.15` | `uv sync`; `scripts/verify-python-static.sh`; coverage; integration; `scripts/verify-consumer-install.sh --language py` |
+| `rubric` | `linux-arm64` | `make rubric` (composes the recorded product gates) |
+| `unit` | `linux-arm64` | `bash scripts/verify-unit-tests.sh` |
+| `integration` | `linux-arm64` | `bash scripts/verify-integration-tests.sh` |
+| `coverage` | `linux-arm64` | `make unit-cover`; `bash scripts/verify-coverage.sh` |
+| `format` | `linux-arm64` | `bash scripts/verify-formatting.sh` |
+| `lint` | `linux-arm64` | `bash scripts/verify-lint.sh` |
+| `builds` | `linux-arm64` | `bash scripts/verify-builds.sh` |
+| `ts` | `linux-arm64`, `floor-node22`, `floor-node26` | deps; `npm --prefix ts run check`; coverage; `test:integration`; `scripts/verify-consumer-install.sh --language ts` |
+| `py` | `linux-arm64`, `floor-py3.12`, `floor-py3.15` | `uv sync`; `scripts/verify-python-static.sh`; coverage; integration; `scripts/verify-consumer-install.sh --language py` |
 | `go-integration` | `linux-arm64` | `bash scripts/verify-go-integration.sh` |
-| `examples-local` | `default` | `make examples-local` |
+| `examples-local` | `linux-arm64` | `make examples-local` |
+
+Every gate is produced by the digest-pinned image of its own profile, inside the
+contained runner. There is no `default` (host) profile and no gate that declares
+host execution: `runner: "isolated"` is the only accepted value, and
+`scripts/evidence/validation_evidence.py` refuses anything else by name.
 
 `rubric` is the catch-all: its scope is `**`, so any edit to tracked content —
 including the evidence tooling under `scripts/` and `gov-infra/` — stales the
@@ -117,11 +122,11 @@ a declared profile has none:
 
 | Step | Record | Path |
 |---|---|---|
-| `rubric` | `rubric/default` | direct |
-| `unit`, `integration`, `coverage`, `format`, `lint`, `builds` | `<gate>/default` | composed by the verified `rubric` record |
-| `ts` | `ts/default` | direct |
-| `py` | `py/default` | direct |
-| `examples-local` | `examples-local/default` | direct |
+| `rubric` | `rubric/linux-arm64` | direct |
+| `unit`, `integration`, `coverage`, `format`, `lint`, `builds` | `<gate>/linux-arm64` | composed by the verified `rubric` record |
+| `ts` | `ts/linux-arm64` | direct |
+| `py` | `py/linux-arm64` | direct |
+| `examples-local` | `examples-local/linux-arm64` | direct |
 | `ts` | `ts/floor-node22` | direct (Linux arm64 floor) |
 | `py` | `py/floor-py3.12` | direct (Linux arm64 floor) |
 | `ts` | `ts/floor-node26` | direct (Linux arm64 floor) |
@@ -150,49 +155,53 @@ fallback profile and a digest-pinned Linux producer.
 
 | Profile | Go | Node | Python | Platform | Produced by |
 |---|---|---|---|---|---|
-| `default` | go1.27.4 | 24 | 3.14 | darwin/arm64 | the approved macOS production host |
 | `floor-node22` | go1.27.4 | 22 | 3.14 | linux/arm64 | `node:22-bookworm@sha256:f796bda8…0ee3` |
 | `floor-node26` | go1.27.4 | 26 | 3.14 | linux/arm64 | `node:26-bookworm@sha256:893ea481…2255` |
 | `floor-py3.12` | go1.27.4 | 24 | 3.12 | linux/arm64 | `python:3.12-bookworm@sha256:3dc01f34…904e` |
 | `floor-py3.15` | go1.27.4 | 24 | 3.15 | linux/arm64 | `python:3.15-bookworm@sha256:2bf84838…d12` |
 | `linux-arm64` | go1.27.4 | 24 | 3.14 | linux/arm64 | `golang:1.27-bookworm@sha256:8d18482d…5da9` |
 
-Floor records are produced in a container and verified in CI under their own
-profile name, so a changed floor or a changed input invalidates only that proof.
-`scripts/evidence/floor-run.sh` runs the collector inside the digest-pinned
-container for a floor profile: no environment is ever asserted by hand.
-
-`collect.sh --all` covers every gate this host can produce, that is, every gate
-that declares a `default` profile. A gate that declares only a floor profile (the
-Linux Go integration floor) is skipped with the command that collects it, and CI
-verifies it explicitly, so skipping it never turns a missing floor record into a
-pass.
+Floor records are produced the same way as any other record — in the container
+of the profile they claim — and verified in CI under their own profile name, so a
+changed floor or a changed input invalidates only that proof.
 
 ## Producing and verifying
 
+The producing path is one script, and it is the same one the encoded CI producer
+runs: `contained-collect.sh` builds (or checks) the pinned toolchain family,
+captures the replay closure in a phase that may reach a declared origin, executes
+the gates in a phase that cannot reach anything but that closure, and then
+verifies every record it wrote against this checkout. Every gate and every floor
+is produced this way; there is no host producer and no `default` profile.
+
 ```bash
-# Produce every affected gate for the default profile (incremental).
-scripts/evidence/collect.sh --all
+# Produce a profile's records: capture, execute with no egress, verify.
+bash scripts/evidence/contained-collect.sh --profile linux-arm64
+bash scripts/evidence/contained-collect.sh --profile floor-py3.12 --run <dir>
+bash scripts/evidence/contained-collect.sh --profile floor-node22 --skip-toolchains
 
-# Produce one gate, on the approved production host.
-scripts/evidence/collect.sh --gate unit
-
-# Produce a floor record inside its digest-pinned Linux producer. Clean host
-# state is the default; --keep-host-state is the single explicit exception and
-# is printed in the run, so a record never claims a reuse it did not declare.
-scripts/evidence/floor-run.sh --profile floor-py3.12 --gate py
-scripts/evidence/floor-run.sh --profile floor-py3.15 --gate py
-scripts/evidence/floor-run.sh --profile floor-node22 --gate ts
-scripts/evidence/floor-run.sh --profile floor-node26 --gate ts
-scripts/evidence/floor-run.sh --profile linux-arm64 --gate go-integration \
-  --dynamodb-endpoint http://host.docker.internal:<port>
+# Inspect the phases without running a gate.
+python3 scripts/evidence/validation_evidence.py probe --profile floor-py3.12
 
 # Verify exactly what CI verifies, without executing anything.
-scripts/evidence/verify-gate.sh --gate rubric --profile default
+bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64
 ```
 
-`floor-run.sh` is written for Bash 3.2, the `/bin/bash` macOS ships, because the
-producing host is that machine and the shell `PATH` resolves must not decide
+The collector refuses a dirty working tree, a closure that was never pinned, an
+image built from a different lock, and a gate that is not produced by its own
+declared profile. A local run of `make examples-local` is a developer
+convenience, not a produced record: it runs the same gate inside the same image,
+but it writes no evidence and claims nothing.
+
+The older command surface still works and now forwards: `scripts/evidence/collect.sh`
+executes `validation_evidence.py collect` (which delegates every command to the
+contained runner and refuses a gate that declares anything else), and
+`scripts/evidence/floor-run.sh` forwards to `contained-collect.sh` in the floor
+profile's own image, refusing by name the host-state options that no longer mean
+anything.
+
+`floor-run.sh` is written for Bash 3.2, the `/bin/bash` macOS ships, because a
+steward may invoke it from that shell and the shell `PATH` resolves must not decide
 whether a floor proof can be collected. Two constructs are therefore banned in it,
 and `scripts/test-floor-clean-state-policy.sh` fails on the first and exercises the
 rest under the oldest bash on the host: a here-document inside a command
@@ -201,7 +210,7 @@ substitution ends early and the tail runs as host code), and a bare `"${arr[@]}"
 on an array that may be empty (`set -u` calls that unbound before 4.4). Optional
 argument groups use `${arr[@]+"${arr[@]}"}`.
 
-Collection is incremental. `collect.sh --all` enumerates the required coverage
+Collection is incremental. `--all` enumerates the required coverage
 and schedules only missing, failed, stale or affected gates; a second run over
 unchanged inputs executes **zero commands**. `--force` is the explicit
 re-execution override and is never the default. `--dry-run` prints the schedule
@@ -327,8 +336,8 @@ command logs beside the records stay untracked.
 ## When CI says "produce evidence locally"
 
 1. Check out the exact head the pull request carries.
-2. Run the printed command, or `scripts/evidence/collect.sh --all` for the
-   default profile plus the floor commands above for the floors that changed.
+2. Run the printed command, or `bash scripts/evidence/contained-collect.sh
+   --profile <profile>` for the profile whose record is missing or stale.
 3. Commit only the record files.
 4. Push the records-only commit. CI verifies again; nothing re-executes.
 

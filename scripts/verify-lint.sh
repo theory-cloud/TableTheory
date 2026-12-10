@@ -24,7 +24,11 @@ if [[ -f "py/pyproject.toml" ]]; then
   if [[ ! -d "py/.venv" ]]; then
     bash scripts/verify-python-deps.sh
   fi
-  uv --directory py run ruff check .
+  # The linter is a dev extra of the Python project, so the command that runs it
+  # asks for the extra: `uv run` would otherwise sync the project without it and
+  # fail to spawn `ruff` in a workspace whose environment was synced for the
+  # library alone.
+  uv --directory py run --all-extras ruff check .
 fi
 
 echo "lint: PASS"

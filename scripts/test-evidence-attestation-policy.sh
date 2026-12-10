@@ -19,8 +19,43 @@
 # operator-set environment variable.
 set -euo pipefail
 
+# These are offline controls, and they have to be able to exercise the offline
+# stand-ins even when the suite runs inside GitHub Actions: the stand-ins are how
+# the readback logic is proven without network or credentials. The production guard
+# is unaffected - it is proven by the control below that sets GITHUB_ACTIONS=true
+# explicitly and requires the refusal.
+unset GITHUB_ACTIONS
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
+
+# The migration boundary is proven against a real validation record, so the fixture
+# is the record the registry actually produces rather than a path remembered from a
+# retired producing profile. A registry entry whose record is absent still fails
+# closed here, by name, instead of quietly testing nothing.
+legacy_record="$(python3 - <<'LEGACY_RECORD'
+import json
+import sys
+from pathlib import Path
+
+registry = json.load(open("scripts/evidence/validation-gates.json", encoding="utf-8"))
+# The boundary is proven against a real committed validation record. Which one is
+# not the point of the control - record coverage has its own gate - so the fixture
+# is the first record the registry declares that is actually present, and unit is
+# preferred because it is the smallest. A tree with no record at all fails closed
+# here rather than testing nothing.
+preferred = ["unit"]
+order = preferred + [gate for gate in registry["gates"] if gate not in preferred]
+for gate in order:
+    for profile in registry["gates"][gate].get("profiles") or []:
+        candidate = Path(registry["evidenceDirectory"]) / gate / ("%s.json" % profile)
+        if candidate.is_file():
+            print(candidate)
+            raise SystemExit(0)
+print("no validation record is present in the evidence tree", file=sys.stderr)
+raise SystemExit(1)
+LEGACY_RECORD
+)"
 
 failures=0
 cases=0
@@ -105,14 +140,79 @@ expect_exit 0 "vendored contract fixtures validate offline (2 valid, 19 refused 
   python3 scripts/validate-execution-attestation-v0_1-fixtures.py
 
 # ---------------------------------------------------------------------------
-# 1. Ordinary valid execution succeeds.
+# 1. A self-declared claim is not a decision; an authenticated one is.
+#
+# `protected-eligible.json` is exactly the document ADV-TT926-F2 named: fully
+# contract-valid, every field internally consistent, backed by no run at all. The
+# pre-adoption consumer accepted it because it read `acceptance.merge_eligible`
+# and `verification.verified` as written. It is refused here until an
+# authoritative readback agrees with every field it claims, and the same document
+# is accepted as eligible once one does.
 # ---------------------------------------------------------------------------
-expect_exit 0 "ordinary protected execution is merge-eligible" \
+readback_fixtures="scripts/fixtures/evidence-attestation"
+
+expect_refusal "a fully forged contract-valid eligibility claim is refused" \
+  "unauthenticated-eligible-claim" \
   bash "${attest}" consume --attestation "${base}" \
   --candidate-head "${head}" --candidate-tree "${tree}" --require-merge-eligible
 
+expect_exit 1 "the forged document is refused even without an eligibility requirement" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}"
+
 expect_exit 0 "contract validator accepts the TableTheory protected fixture" \
   bash "${attest}" validate "${base}"
+
+# Every disagreement between the document and the run it claims is refused, and
+# each one names the field it disagreed on.
+expect_refusal "a readback for a different head is refused" "authenticated-head-mismatch" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-other-run.json" --offline-test \
+  --require-merge-eligible
+expect_refusal "a stale run attempt is refused" "authenticated-attempt-mismatch" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-stale-attempt.json" --offline-test \
+  --require-merge-eligible
+expect_refusal "a run that executed a different workflow is refused" \
+  "authenticated-workflow-mismatch" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-other-workflow.json" --offline-test \
+  --require-merge-eligible
+expect_refusal "a different artifact manifest is refused" "authenticated-manifest-mismatch" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-other-manifest.json" --offline-test \
+  --require-merge-eligible
+expect_refusal "a verifier outside the protected history is refused" \
+  "authenticated-ancestry-mismatch" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-not-ancestor.json" --offline-test \
+  --require-merge-eligible
+
+# The R0 attack: a forged document naming a run that does not exist. The readback
+# refuses before any field of the document is believed.
+expect_refusal "a forged document naming a nonexistent run is refused" \
+  "run-readback-unavailable" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-missing-run.json" --offline-test \
+  --require-merge-eligible
+
+expect_exit 0 "an ordinary protected execution is merge-eligible once authenticated" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test \
+  --require-merge-eligible
+
+expect_refusal "a readback stand-in is refused without --offline-test" \
+  "api-fixture-requires-offline-test" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json"
 
 # ---------------------------------------------------------------------------
 # 2. Mutants: each of these must be refused for its own reason.
@@ -223,14 +323,14 @@ expect_exit 1 "review-only evidence cannot satisfy a merge-eligibility requireme
 # which is why it could not be one.
 # ---------------------------------------------------------------------------
 expect_refusal "a legacy validation record is not an attestation" "legacy-evidence-not-an-attestation" \
-  bash "${attest}" consume --attestation gov-infra/evidence/validation/unit/default.json \
+  bash "${attest}" consume --attestation "${legacy_record}" \
   --candidate-head "${head}" --candidate-tree "${tree}"
 
-legacy_missing="$(python3 - <<'PY'
+legacy_missing="$(python3 - "${legacy_record}" <<'PY'
 import json
 import sys
 
-record = json.load(open("gov-infra/evidence/validation/unit/default.json"))
+record = json.load(open(sys.argv[1]))
 needed = {"headSha", "treeSha", "runId", "runAttempt"}
 sys.stdout.write(",".join(sorted(needed - set(record))) or "")
 PY
@@ -240,6 +340,40 @@ if [[ "${legacy_missing}" == "headSha,runAttempt,runId,treeSha" ]]; then
 else
   fail "the legacy record model unexpectedly carries binding fields (${legacy_missing})"
 fi
+
+
+# ---------------------------------------------------------------------------
+# 4b. The migration boundary as a lane: the consumer's legacy sweep refuses a
+# committed document that borrows attestation authority it does not have.
+# ---------------------------------------------------------------------------
+expect_exit 0 "the committed evidence tree carries no document that mixes the generations" \
+  python3 scripts/attestation/attestation_gate.py legacy --evidence-root gov-infra/evidence
+
+mkdir -p "${sandbox}/evidence-mixed"
+python3 - "${legacy_record}" "${sandbox}/evidence-mixed/mixed.json" <<'PY'
+import json
+import sys
+
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+record["acceptance"] = {"merge_eligible": True, "reason": "self-declared", "post_merge_recheck_required": False}
+json.dump(record, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+expect_refusal "a legacy record that claims attestation acceptance is refused by the sweep" \
+  "legacy record carries attestation acceptance fields" \
+  python3 scripts/attestation/attestation_gate.py legacy --evidence-root "${sandbox}/evidence-mixed"
+
+python3 - "${legacy_record}" "${sandbox}/evidence-mixed/mixed.json" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+document.pop("acceptance", None)
+document["contract"] = "theorycloud_execution_attestation.v0.1"
+json.dump(document, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+expect_refusal "a document that names the contract without satisfying it is refused" \
+  "claims the attestation contract but fails it" \
+  python3 scripts/attestation/attestation_gate.py legacy --evidence-root "${sandbox}/evidence-mixed"
 
 # ---------------------------------------------------------------------------
 # 5. Unreadable and hostile input.
@@ -275,10 +409,11 @@ make_verifier() { # make_verifier <dir> <consumer-enabled>
   cat >"${dir}/.keep" <<'TXT'
 verifier checkout
 TXT
-  mkdir -p "${dir}/scripts/attestation" "${dir}/.github/trust"
+  mkdir -p "${dir}/scripts/attestation" "${dir}/.github/trust" "${dir}/.github/workflows"
   cp scripts/attestation/attest.py "${dir}/scripts/attestation/attest.py"
   cp scripts/attestation/attest.sh "${dir}/scripts/attestation/attest.sh"
   cp .github/trust/verifier-pin.json "${dir}/.github/trust/verifier-pin.json"
+  cp .github/workflows/protected-evidence-attestation.yml "${dir}/.github/workflows/"
   mkdir -p "${dir}/gov-infra/contracts"
   cp -R gov-infra/contracts/gov-evidence "${dir}/gov-infra/contracts/"
   cp scripts/validate-execution-attestation-v0_1-fixtures.py "${dir}/scripts/"
@@ -289,8 +424,11 @@ import sys
 phase = json.load(open(".github/trust/attestation-phase.json"))
 phase["consumerEnabled"] = sys.argv[2] == "true"
 if phase["consumerEnabled"]:
-    phase["phase"] = "R3-3b-attested-adoption"
-    phase["reviewOnlyReason"] = "review-only: consumer enabled control"
+    phase["phase"] = "R3-3b-attested-adoption-control"
+    phase["reviewOnlyReason"] = "review-only: control phase that enables the consumer"
+else:
+    phase["phase"] = "R3-3a-bootstrap-control"
+    phase["reviewOnlyReason"] = "review-only: control phase that disables the consumer"
 json.dump(phase, open(sys.argv[1], "w", encoding="utf-8"), indent=2, sort_keys=True)
 open(sys.argv[1], "a", encoding="utf-8").write("\n")
 PY
@@ -303,6 +441,8 @@ make_candidate() { # make_candidate <dir> <pinned-change:true|false> <plant-enab
   local dir="$1" pinned="$2" plant="$3"
   git "${git_identity[@]}" -c init.defaultBranch=main init -q "${dir}"
   printf 'candidate note\n' >"${dir}/README.md"
+  mkdir -p "${dir}/.github/workflows"
+  cp .github/workflows/protected-evidence-attestation.yml "${dir}/.github/workflows/"
   if [[ "${plant}" == "true" ]]; then
     mkdir -p "${dir}/.github/trust"
     cat >"${dir}/.github/trust/attestation-phase.json" <<'JSON'
@@ -316,6 +456,9 @@ JSON
   fi
   git -C "${dir}" add -A
   git -C "${dir}" "${git_identity[@]}" commit -qm "candidate base"
+  # The producer derives its diff base from the candidate's own view of the
+  # protected branch, so that ref has to exist the way it does in the workflow.
+  git -C "${dir}" update-ref refs/remotes/origin/staging "$(git -C "${dir}" rev-parse HEAD)"
   if [[ "${pinned}" == "true" ]]; then
     mkdir -p "${dir}/scripts/attestation"
     printf '# candidate rewrite of the verifier\n' >"${dir}/scripts/attestation/attest.py"
@@ -375,7 +518,7 @@ produce() { # produce <verifier-root> <candidate-root> <readback> <out>
     PR_NUMBER=777 \
     bash "$1/scripts/attestation/attest.sh" produce \
     --candidate-root "$2" --verifier-root "$1" --readback "$3" --out "$4" \
-    --protected-ref refs/heads/staging
+    --protected-ref refs/heads/staging --offline-test
 }
 
 producer_field() { # producer_field <document> <python-expression on doc>
@@ -402,7 +545,8 @@ if [[ "${claim}" == "(True, False, 'PASS')" ]]; then
 else
   fail "the exact run's claim is ${claim}"
 fi
-expect_contains "the review-only reason names the bootstrap phase" "phase R3-3a" \
+expect_contains "the review-only reason names the control phase that disables the consumer" \
+  "control phase that disables the consumer" \
   "$(producer_field "${out_ok}" "doc['acceptance']['reason']")"
 expect_contains "the run is read back against the candidate head and tree" "${cand_head}" \
   "$(producer_field "${out_ok}" "doc['attestation']['verification']['run_readback']['head_sha']")"
@@ -423,6 +567,150 @@ expect_contains "a readback attempt mismatch is refused by the producer" "readba
 expect_contains "a candidate that changes its own verifier is refused by the producer" \
   "candidate-controlled verifier change" \
   "$(produce "${verifier}" "${candidate_pinned}" "${sandbox}/readback-ok.json" "${sandbox}/attestation-pinned.json" 2>&1 || true)"
+
+
+# ---------------------------------------------------------------------------
+# 6b. ADV-TT926-F1, part one: the diff base is derived, not accepted.
+#
+# The attack: run the producer with CANDIDATE_BASE_SHA set to the candidate head.
+# The old rule asked "does this pull request touch a pinned path?" and answered it
+# with `git diff <caller base>...<head>`, so a self-referential base produced an
+# empty diff and every pinned change became invisible. The reproduction below
+# states that old rule explicitly (an empty diff is what it would have relied on),
+# and the producer is shown refusing the base instead of silently using it.
+# ---------------------------------------------------------------------------
+lexical_base_rule() { # the pre-adoption rule: diff the caller-supplied base
+  git -C "$1" diff --name-only "$2...$3" | wc -l | tr -d ' '
+}
+suppressed="$(lexical_base_rule "${candidate_pinned}" "$(git -C "${candidate_pinned}" rev-parse HEAD)" "${candidate_pinned_head_placeholder:-$(git -C "${candidate_pinned}" rev-parse HEAD)}")"
+if [[ "${suppressed}" == "0" ]]; then
+  pass "the caller-chosen base reproduces the old rule: a self-referential base hides every change"
+else
+  fail "the self-referential base reproduction is not empty (${suppressed} paths), so it isolates nothing"
+fi
+
+candidate_pinned_head="$(git -C "${candidate_pinned}" rev-parse HEAD)"
+self_base_output=""
+status=0
+self_base_output="$(
+  env -u GH_TOKEN \
+    GITHUB_REPOSITORY=theory-cloud/TableTheory \
+    GITHUB_RUN_ID=424242 \
+    GITHUB_RUN_ATTEMPT=1 \
+    GITHUB_JOB=attest \
+    GITHUB_EVENT_NAME=pull_request \
+    GITHUB_WORKFLOW_REF="theory-cloud/TableTheory/.github/workflows/protected-evidence-attestation.yml@refs/heads/staging" \
+    GITHUB_SERVER_URL=https://github.com \
+    GITHUB_BASE_REF=staging \
+    CANDIDATE_HEAD_SHA="${candidate_pinned_head}" \
+    CANDIDATE_BASE_SHA="${candidate_pinned_head}" \
+    PR_NUMBER=777 \
+    bash "${verifier_open}/scripts/attestation/attest.sh" produce \
+    --candidate-root "${candidate_pinned}" --verifier-root "${verifier_open}" \
+    --readback "${sandbox}/readback-ok.json" --offline-test \
+    --out "${sandbox}/attestation-self-base.json" --protected-ref refs/heads/staging 2>&1
+)" || status=$?
+if [[ "${status}" -eq 1 && "${self_base_output}" == *"self-referential-base"* ]]; then
+  pass "a caller-supplied base equal to the candidate head is refused by name"
+else
+  fail "a self-referential base was not refused by name (exit ${status}: ${self_base_output})"
+fi
+
+# The protected verifier then judges the same pinned-path candidate without any
+# caller base at all: the derived base still sees the change, so the suppression
+# cannot be reintroduced by the caller.
+pinned_doc="${sandbox}/attestation-pinned.json"
+readback "${sandbox}/readback-pinned.json" \
+  "$(git -C "${candidate_pinned}" rev-parse HEAD)" \
+  "$(git -C "${candidate_pinned}" rev-parse 'HEAD^{tree}')" 1
+status=0
+env -u GH_TOKEN -u CANDIDATE_BASE_SHA \
+  GITHUB_REPOSITORY=theory-cloud/TableTheory \
+  GITHUB_RUN_ID=424242 \
+  GITHUB_RUN_ATTEMPT=1 \
+  GITHUB_JOB=attest \
+  GITHUB_EVENT_NAME=pull_request \
+  GITHUB_WORKFLOW_REF="theory-cloud/TableTheory/.github/workflows/protected-evidence-attestation.yml@refs/heads/staging" \
+  GITHUB_SERVER_URL=https://github.com \
+  GITHUB_BASE_REF=staging \
+  CANDIDATE_HEAD_SHA="$(git -C "${candidate_pinned}" rev-parse HEAD)" \
+  PR_NUMBER=777 \
+  bash "${verifier_open}/scripts/attestation/attest.sh" produce \
+  --candidate-root "${candidate_pinned}" --verifier-root "${verifier_open}" \
+  --readback "${sandbox}/readback-pinned.json" --offline-test \
+  --out "${pinned_doc}" --protected-ref refs/heads/staging >/dev/null 2>&1 || status=$?
+pinned_claim="$(producer_field "${pinned_doc}" "(doc['acceptance']['merge_eligible'], doc['acceptance']['reason'])" 2>/dev/null || echo missing)"
+if [[ "${status}" -eq 3 && "${pinned_claim}" == *"candidate-controlled verifier change"* ]]; then
+  pass "the derived base detects the pinned change without any caller-supplied base"
+else
+  fail "the derived base did not detect the pinned change (exit ${status}: ${pinned_claim})"
+fi
+
+# A review-only document for such a candidate must still be a truthful, valid
+# document: the refusal is the verdict, not a malformed artifact.
+expect_exit 0 "the review-only document for a pinned-path candidate satisfies the contract" \
+  bash "${attest}" validate "${pinned_doc}"
+expect_refusal "a pinned-path candidate's document is review-only and authenticatable, never eligible" \
+  "ineligible" \
+  python3 scripts/attestation/attestation_gate.py consume --attestation "${pinned_doc}" \
+  --candidate-head "$(git -C "${candidate_pinned}" rev-parse HEAD)" \
+  --candidate-tree "$(git -C "${candidate_pinned}" rev-parse 'HEAD^{tree}')" \
+  --api-fixture "${sandbox}/readback-pinned.json" --offline-test --require-merge-eligible
+
+# The producer's readback stand-in is an offline-test affordance: an ordinary
+# invocation cannot hand the producer the identity it is meant to verify.
+no_offline=""
+status=0
+no_offline="$(
+  env -u GH_TOKEN \
+    GITHUB_REPOSITORY=theory-cloud/TableTheory \
+    GITHUB_RUN_ID=424242 \
+    GITHUB_RUN_ATTEMPT=1 \
+    GITHUB_JOB=attest \
+    GITHUB_EVENT_NAME=pull_request \
+    GITHUB_WORKFLOW_REF="theory-cloud/TableTheory/.github/workflows/protected-evidence-attestation.yml@refs/heads/staging" \
+    GITHUB_SERVER_URL=https://github.com \
+    GITHUB_BASE_REF=staging \
+    CANDIDATE_HEAD_SHA="${cand_head}" \
+    CANDIDATE_BASE_SHA="${cand_base}" \
+    PR_NUMBER=777 \
+    bash "${verifier_open}/scripts/attestation/attest.sh" produce \
+    --candidate-root "${candidate}" --verifier-root "${verifier_open}" \
+    --readback "${sandbox}/readback-ok.json" \
+    --out "${sandbox}/attestation-no-offline.json" --protected-ref refs/heads/staging 2>&1
+)" || status=$?
+if [[ "${status}" -eq 1 && "${no_offline}" == *"readback-requires-offline-test"* ]]; then
+  pass "a supplied readback is refused unless the invocation declares itself an offline test"
+else
+  fail "a supplied readback was accepted from an ordinary invocation (exit ${status}: ${no_offline})"
+fi
+
+status=0
+hosted=""
+hosted="$(
+  env -u GH_TOKEN \
+    GITHUB_ACTIONS=true \
+    GITHUB_REPOSITORY=theory-cloud/TableTheory \
+    GITHUB_RUN_ID=424242 \
+    GITHUB_RUN_ATTEMPT=1 \
+    GITHUB_JOB=attest \
+    GITHUB_EVENT_NAME=pull_request \
+    GITHUB_WORKFLOW_REF="theory-cloud/TableTheory/.github/workflows/protected-evidence-attestation.yml@refs/heads/staging" \
+    GITHUB_SERVER_URL=https://github.com \
+    GITHUB_BASE_REF=staging \
+    CANDIDATE_HEAD_SHA="${cand_head}" \
+    CANDIDATE_BASE_SHA="${cand_base}" \
+    PR_NUMBER=777 \
+    bash "${verifier_open}/scripts/attestation/attest.sh" produce \
+    --candidate-root "${candidate}" --verifier-root "${verifier_open}" \
+    --readback "${sandbox}/readback-ok.json" --offline-test \
+    --out "${sandbox}/attestation-hosted.json" --protected-ref refs/heads/staging 2>&1
+)" || status=$?
+if [[ "${status}" -eq 1 && "${hosted}" == *"offline-readback-in-hosted-run"* ]]; then
+  pass "a hosted run refuses an offline readback and must read the run back from the API"
+else
+  fail "a hosted run accepted an offline readback (exit ${status}: ${hosted})"
+fi
 
 # The eligibility switch is a policy in the producer's own tree, so a candidate
 # that declares itself eligible cannot enable anything.
@@ -452,9 +740,38 @@ else
 fi
 expect_exit 0 "the eligible document satisfies the accepted contract" \
   bash "${attest}" validate "${out_open}"
-expect_exit 0 "an eligible document is accepted only for its exact candidate" \
+expect_refusal "an eligible document is refused while it cannot be authenticated" \
+  "unauthenticated-eligible-claim" \
   bash "${attest}" consume --attestation "${out_open}" \
   --candidate-head "${cand_head}" --candidate-tree "${cand_tree}" --require-merge-eligible
+
+readback_from_document() { # readback_from_document <document> <out>
+  python3 - "$1" "$2" <<'PY'
+import json
+import sys
+
+doc = json.load(open(sys.argv[1]))
+verification = doc["attestation"]["verification"]
+payload = {
+    "head_sha": doc["source"]["sha"],
+    "tree_sha": doc["source"]["tree"],
+    "run_attempt": doc["producer"]["run_attempt"],
+    "event": doc["source"]["event_name"],
+    "conclusion": "success",
+    "workflow_path": ".github/workflows/protected-evidence-attestation.yml",
+    "manifest_sha256": doc["inputs"]["manifest_sha256"],
+    "protected_head_sha": verification["protected_ref_readback"]["observed_head_sha"],
+    "verifier_ancestor": True,
+}
+json.dump(payload, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+}
+
+readback_from_document "${out_open}" "${sandbox}/readback-open.json"
+expect_exit 0 "an eligible document is accepted for its exact candidate once authenticated" \
+  bash "${attest}" consume --attestation "${out_open}" \
+  --candidate-head "${cand_head}" --candidate-tree "${cand_tree}" \
+  --api-fixture "${sandbox}/readback-open.json" --offline-test --require-merge-eligible
 expect_exit 1 "an eligible document is refused for a different candidate head" \
   bash "${attest}" consume --attestation "${out_open}" \
   --candidate-head "$(printf '7%.0s' {1..40})" --candidate-tree "${cand_tree}" --require-merge-eligible
@@ -485,9 +802,12 @@ for relative in paths:
         problems.append("missing:" + relative)
 for required in (
     "scripts/attestation/attest.py",
+    "scripts/attestation/attestation_gate.py",
     ".github/trust/attestation-phase.json",
     ".github/trust/isolation.json",
     ".github/workflows/protected-evidence-attestation.yml",
+    ".github/workflows/quality-gates.yml",
+    ".github/workflows/release-hygiene.yml",
 ):
     if required not in paths:
         problems.append("unpinned:" + required)
@@ -499,6 +819,111 @@ if [[ -z "${pin_check}" ]]; then
 else
   fail "protected verifier pin problems: ${pin_check}"
 fi
+
+# ---------------------------------------------------------------------------
+# 7b. ADV-TT926-F3: the enforcement surface that runs these controls is inside
+# the trust boundary, so a candidate cannot remove the check that judges it.
+#
+# Failing-first: the stripped copy is shown to still be a valid workflow that
+# simply no longer executes the trust tests - the mutation is silent - and the
+# pin is then shown refusing the change by name. The non-vacuity assertion above
+# (the real file still carries the step) keeps the pair honest.
+# ---------------------------------------------------------------------------
+stripped="${sandbox}/quality-gates-stripped.yml"
+python3 - "${stripped}" <<'PY'
+import sys
+
+source = open(".github/workflows/quality-gates.yml", encoding="utf-8").read()
+marker = "      - name: Execute the evidence-trust policy tests\n"
+start = source.find(marker)
+if start < 0:
+    raise SystemExit("the trust-test step is missing from quality-gates.yml")
+end = source.find("\n      - name:", start + len(marker))
+stripped = source[:start] + source[end + 1 :]
+open(sys.argv[1], "w", encoding="utf-8").write(stripped)
+PY
+if grep -Fq "test-evidence-attestation-policy.sh" "${stripped}"; then
+  fail "the stripped quality-gates fixture still runs the trust tests, so it isolates nothing"
+else
+  pass "the stripped quality-gates fixture silently stops executing the trust tests"
+fi
+if grep -Fq "test-evidence-attestation-policy.sh" .github/workflows/quality-gates.yml; then
+  pass "the real quality-gates workflow still executes the evidence-trust policy tests"
+else
+  fail "the real quality-gates workflow does not execute the evidence-trust policy tests"
+fi
+expect_exit 1 "a candidate that strips the trust tests from quality-gates is refused by the pin" \
+  bash scripts/verify-protected-verifier-pin.sh --changed-file .github/workflows/quality-gates.yml
+expect_exit 1 "a candidate that strips the trust tests from the isolation suite is refused by the pin" \
+  bash scripts/verify-protected-verifier-pin.sh --changed-file scripts/test-evidence-isolation-policy.sh
+expect_exit 1 "a candidate that changes the consumer is refused by the pin" \
+  bash scripts/verify-protected-verifier-pin.sh --changed-file scripts/attestation/attestation_gate.py
+expect_exit 0 "a candidate that touches no trust path is allowed" \
+  bash scripts/verify-protected-verifier-pin.sh --changed-file docs/development/execution-attestation.md
+
+# ---------------------------------------------------------------------------
+# 8. Release evidence is bound to the released content (row 12).
+#
+# A release note cites evidence, and a committed record describes a tree only by
+# label. The binding therefore requires the protected attestation to name the
+# released commit's own tree and to still read back, and it refuses a legacy
+# record, an unverified run and other content - each with its own reason.
+# ---------------------------------------------------------------------------
+expect_exit 0 "verified evidence bound to the released tree is accepted" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" --released-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
+
+expect_refusal "evidence describing other content cannot be released" \
+  "released-tree-mismatch" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" \
+  --released-tree "$(printf '5%.0s' {1..40})" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
+
+expect_refusal "a legacy record cannot describe a release" \
+  "legacy-evidence-not-an-attestation" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${legacy_record}" \
+  --released-head "${head}" --released-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
+
+expect_refusal "release evidence must be authenticated, not read" \
+  "release-evidence-unauthenticated" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" --released-tree "${tree}"
+
+expect_refusal "a run that cannot be read back cannot describe a release" \
+  "run-readback-unavailable" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" --released-tree "${tree}" \
+  --api-fixture "${readback_fixtures}/api-readback-missing-run.json" --offline-test
+
+# The lane wrapper refuses unusable input rather than guessing, and it refuses to
+# run offline without the attestation it is supposed to bind.
+expect_refusal "the release lane refuses an unknown commit" "release-commit-unknown" \
+  bash scripts/attestation/release-evidence.sh --release-commit "$(printf '0%.0s' {1..40})"
+
+expect_refusal "the release lane refuses an offline run with no attestation" \
+  "offline-test-needs-attestation" \
+  bash scripts/attestation/release-evidence.sh --release-commit "$(git rev-parse HEAD)" --offline-test
+
+expect_refusal "the release lane refuses a legacy record supplied as release evidence" \
+  "legacy-evidence-not-an-attestation" \
+  bash scripts/attestation/release-evidence.sh --release-commit "$(git rev-parse HEAD)" \
+  --attestation "${legacy_record}" \
+  --api-fixture "${readback_fixtures}/api-readback-ok.json" --offline-test
+
+# Both release workflows must actually call the lane, and only for a release they
+# created; the wiring is asserted here and the lane's own controls above prove
+# what it does when it runs.
+release_binding_wiring="$(python3 scripts/attestation/check-release-wiring.py)"
+if [[ -z "${release_binding_wiring}" ]]; then
+  pass "both release workflows bind release evidence to the released commit, before any release note is applied"
+else
+  fail "release-evidence wiring problems: ${release_binding_wiring}"
+fi
+
 
 if [[ "${failures}" -ne 0 ]]; then
   printf 'RESULT FAIL: %d of %d evidence-attestation control(s) failed\n' "${failures}" "${cases}"

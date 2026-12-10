@@ -124,9 +124,9 @@ PY
 )"
   rm -f "${argv_file}"
   if [[ "${mount_count}" == "1" ]]; then
-    pass "exactly one mount is requested"
+    pass "the plan mode requests exactly one mount: the fresh workspace"
   else
-    fail "the argument vector requests ${mount_count} mounts, not one"
+    fail "the plan-mode vector requests ${mount_count} mounts, not one"
   fi
   expect "the single mount is the fresh workspace, bound read-write" 'type=bind,source=' "${mount_argv}"
   expect "the mount target is the isolated workspace" ',target=/work' "${mount_argv}"
@@ -223,16 +223,37 @@ expect "every ambient credential variable is dropped" 'DROPPED=AWS_SECRET_ACCESS
 # ---------------------------------------------------------------------------
 restricted_plan="$(mktemp)"
 refusal_out="$(mktemp -d)/refusal.json"
-trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")"' EXIT
+shim_dir="$(mktemp -d)"
+trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")" "${shim_dir}"' EXIT
+
+# A network with the declared name that the runtime does not report as internal is
+# not an encoded restriction. The runtime is stubbed so the refusal is exercised
+# hermetically: the decision under test is the runner's, not a daemon's.
+cat >"${shim_dir}/docker" <<'SHIM'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "network ls") echo "tabletheory-evidence-internal"; echo "tabletheory-evidence-egress"; exit 0 ;;
+  "network inspect")
+    case "$*" in
+      *Internal*) echo "false"; exit 0 ;;
+      *) exit 0 ;;
+    esac
+    ;;
+  "network create") exit 0 ;;
+  *) exit 0 ;;
+esac
+SHIM
+chmod +x "${shim_dir}/docker"
+
 cat >"${restricted_plan}" <<'JSON'
 {"gates": [{"gate": "probe", "profile": "default", "network": "restricted", "argv": ["true"]}]}
 JSON
 status=0
-output="$(bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
-if [[ "${status}" -eq 1 && "${output}" == *"REFUSED"* ]]; then
-  pass "a restricted-egress gate is refused unless the declared network is a real internal network"
+output="$(PATH="${shim_dir}:${PATH}" bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+if [[ "${status}" -eq 1 && "${output}" == *"restricted-network-not-internal"* ]]; then
+  pass "a restricted-egress gate is refused when the declared network is not internal"
 else
-  fail "a restricted-egress gate was not refused (exit ${status}: ${output})"
+  fail "a non-internal restricted network was not refused (exit ${status}: ${output})"
 fi
 
 cat >"${restricted_plan}" <<'JSON'
@@ -255,6 +276,221 @@ if [[ "${status}" -eq 1 && "${output}" == *"plan-empty"* ]]; then
   pass "an empty command plan is refused"
 else
   fail "an empty command plan was not refused (exit ${status}: ${output})"
+fi
+
+# ---------------------------------------------------------------------------
+# Image identity binding. The encoded producer builds its toolchain family on the
+# runner, and a locally built image legitimately has no repository digest: the
+# classic image store reports no RepoDigests for one, while a containerd-backed
+# store does. A digest expression that assumed a `name@sha256` reference therefore
+# described the daemon rather than the image and raised a bare IndexError on the
+# producer - which is how the contained producer's own record failed. These
+# controls stub the *container client's answers* (not the decision) so both stores
+# are exercised hermetically, and they are failing-first: the expression this
+# replaced is evaluated beside the replacement.
+# ---------------------------------------------------------------------------
+image_shim_dir="$(mktemp -d)"
+trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")" "${shim_dir}" "${image_shim_dir}"' EXIT
+cat >"${image_shim_dir}/docker" <<'SHIM'
+#!/usr/bin/env bash
+# Answers only what the runner asks the image store, from the environment, so the
+# control decides which store is being simulated instead of the daemon on the host.
+joined="$*"
+if [[ "${joined}" == *"image inspect"* ]]; then
+  case "${joined}" in
+    *RepoDigests*) printf '%s' "${TT_SHIM_REPO_DIGESTS:-null}" ;;
+    *".Id}}|"*) printf '%s|%s' "${TT_SHIM_IMAGE_ID:-}" "${TT_SHIM_LABELS:-{\}}" ;;
+    *".Id"*) printf '%s' "${TT_SHIM_IMAGE_ID:-}" ;;
+    *) printf 'null' ;;
+  esac
+  exit 0
+fi
+case "${joined}" in
+  "network ls"*) printf 'tabletheory-evidence-internal\ntabletheory-evidence-egress\n' ;;
+  "network inspect"*) printf 'true\n' ;;
+  *) exit 0 ;;
+esac
+SHIM
+chmod +x "${image_shim_dir}/docker"
+
+lock_label="$(python3 -c "
+import hashlib
+print('sha256:' + hashlib.sha256(open('scripts/evidence/toolchain-lock.json','rb').read()).hexdigest())
+")"
+bound_digest="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='null' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+print(module.image_content_digest("tabletheory-evidence:local"))
+PY
+)"
+if [[ "${bound_digest}" == "sha256:1111111111111111111111111111111111111111111111111111111111111111" ]]; then
+  pass "a locally built image with no repository digest binds by its content id"
+else
+  fail "a locally built image was not bound by its content id: ${bound_digest}"
+fi
+
+# Failing-first: the expression this replacement exists for, evaluated on the same
+# reference. It is the reason the producer's record step raised IndexError.
+reference_expression="$(python3 - <<'PY'
+reference = "tabletheory-evidence:local"
+try:
+    reference.split("@", 1)[1]
+except IndexError as error:
+    print("IndexError: " + str(error))
+PY
+)"
+if [[ "${reference_expression}" == "IndexError:"* ]]; then
+  pass "the digest expression this replaced raises on a locally built image (old path fails)"
+else
+  fail "the replaced digest expression did not fail on a locally built image: ${reference_expression}"
+fi
+
+published_digest="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='["tabletheory-evidence:local@sha256:2222222222222222222222222222222222222222222222222222222222222222"]' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+print(module.image_content_digest("tabletheory-evidence:local"))
+PY
+)"
+if [[ "${published_digest}" == "sha256:2222222222222222222222222222222222222222222222222222222222222222" ]]; then
+  pass "a repository digest is preserved when the store reports one"
+else
+  fail "a repository digest was not preserved: ${published_digest}"
+fi
+
+unnameable="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='null' TT_SHIM_IMAGE_ID='' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+try:
+    print(module.image_content_digest("tabletheory-evidence:local"))
+except module.Refusal as error:
+    print("REFUSED " + error.reason)
+PY
+)"
+if [[ "${unnameable}" == "REFUSED image-unavailable" ]]; then
+  pass "an image with neither a digest nor a content id is refused by name"
+else
+  fail "an unnameable image was not refused by name: ${unnameable}"
+fi
+
+unlabelled="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='["tabletheory-evidence:local@sha256:2222222222222222222222222222222222222222222222222222222222222222"]' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  TT_SHIM_LABELS='{}' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+try:
+    print(module.image_binding("tabletheory-evidence:local")["contentDigest"])
+except module.Refusal as error:
+    print("REFUSED " + error.reason)
+PY
+)"
+if [[ "${unlabelled}" == "REFUSED image-not-declared" ]]; then
+  pass "an image carrying no toolchain lock label is refused by name, not bound unpinned"
+else
+  fail "an image with no toolchain lock label was not refused: ${unlabelled}"
+fi
+
+stale_lock="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='null' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  TT_SHIM_LABELS='{"tt.toolchain.lock":"sha256:0000000000000000000000000000000000000000000000000000000000000000","tt.toolchain.profile":"linux-arm64"}' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+try:
+    print(module.image_binding("tabletheory-evidence:local")["contentDigest"])
+except module.Refusal as error:
+    print("REFUSED " + error.reason)
+PY
+)"
+if [[ "${stale_lock}" == "REFUSED image-lock-mismatch" ]]; then
+  pass "an image built from a different toolchain lock is refused by name"
+else
+  fail "an image from a different toolchain lock was not refused: ${stale_lock}"
+fi
+
+# Ordinary success on the same path: a whole plan mode run against a locally built
+# image. It must complete, bind the record to the content id, and carry the lock the
+# image was built from - the three things the failing run had no chance to write.
+#
+# Plan mode materialises its workspace as a clone of this repository, and it places
+# that clone under the policy's scratch parent, which is `${HOME}/.tabletheory-isolated`.
+# A gate's home is a deliberately small tmpfs (64m), so a control that runs plan mode
+# from inside a contained gate has no room for the clone and saw `git checkout` fail on
+# the first larger file. The control therefore gives plan mode its own scratch home on
+# the temporary filesystem the container already declares (4g, exec) and leaves the
+# isolation policy alone: where scratch lives is not part of what this control proves,
+# and the policy's own parent stays the one the producer runs with.
+plan_root="$(mktemp -d)"
+plan_home="${plan_root}/home"
+mkdir -p "${plan_home}"
+plan_out="${plan_root}/isolated-local.json"
+status=0
+output="$(PATH="${image_shim_dir}:${PATH}" \
+  HOME="${plan_home}" \
+  TT_SHIM_REPO_DIGESTS='null' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  TT_SHIM_LABELS="{\"tt.toolchain.lock\":\"${lock_label}\",\"tt.toolchain.profile\":\"default\"}" \
+  bash scripts/attestation/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --out "${plan_out}" 2>&1)" || status=$?
+if [[ "${status}" -eq 0 ]]; then
+  pass "plan mode completes against a locally built image with no repository digest"
+else
+  fail "plan mode did not complete against a locally built image (exit ${status}: ${output:0:400})"
+fi
+if [[ -f "${plan_out}" ]]; then
+  bound="$(python3 - "${plan_out}" "${lock_label}" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+print(
+    document["execution"]["runner"]["image_sha256"],
+    document["acceptance"]["merge_eligible"],
+    document["records"][0]["status"],
+)
+PY
+)"
+  if [[ "${bound}" == "sha256:1111111111111111111111111111111111111111111111111111111111111111 False PASS" ]]; then
+    pass "the produced record binds the run to the image content id and stays review-only"
+  else
+    fail "the produced record is not bound to the image content id: ${bound}"
+  fi
+else
+  fail "plan mode wrote no record, so the produced binding cannot be read"
 fi
 
 # ---------------------------------------------------------------------------

@@ -94,6 +94,9 @@ if [[ "${self_test}" == "true" ]]; then
   check "a change to the isolation policy is refused" 1 --changed-file .github/trust/isolation.json
   check "a change to the phase policy that decides eligibility is refused" 1 --changed-file .github/trust/attestation-phase.json
   check "a change to the protected attestation workflow is refused" 1 --changed-file .github/workflows/protected-evidence-attestation.yml
+  check "a change to the required gate that executes the trust tests is refused" 1 --changed-file .github/workflows/quality-gates.yml
+  check "a change to the release-lane enforcement surface is refused" 1 --changed-file .github/workflows/release-hygiene.yml
+  check "a change to the attestation consumer is refused" 1 --changed-file scripts/attestation/attestation_gate.py
   check "a mixed change is refused" 1 --changed-file README.md --changed-file scripts/attestation/attest.py
   check "several pinned paths are all refused" 1 --changed-file scripts/attestation/attest.py --changed-file scripts/attestation/isolated_run.py
   if [[ "${failures}" -ne 0 ]]; then

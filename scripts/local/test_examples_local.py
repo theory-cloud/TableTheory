@@ -15,10 +15,10 @@ validation notices:
 They also pin the documented exclusions, so ``bin/app.ts`` stays visible while
 ``lib/``, ``test/`` and generated output stay out of the entrypoint set.
 
-``ConcurrencyIsolationTests`` starts two real profiles at once and proves the
-second run cannot recreate or remove the first run's containers: the container
-ids stay stable, the endpoints differ, and the first database still answers
-after the second stack is torn down.
+``BackendTopologyTests`` pins the rule that replaced the harness's own compose
+stack: a run is handed a declared topology, refuses to run without one or with a
+partial one, and — where a container runtime exists — two stacks started through
+the provisioning wrapper still cannot recreate, remove or answer for each other.
 """
 
 from __future__ import annotations
@@ -115,6 +115,17 @@ PROFILE = {
 
 GO_MAIN = "package main\n\nfunc main() {}\n"
 NOOP_RUNNERS = {"noop": lambda harness: "ok"}
+
+# The declared topology a run is handed, in the five AWS-standard overrides the
+# harness reads. A test that builds a profile supplies one; the harness has no
+# other way to learn where a backend is.
+ENDPOINTS = {
+    "dynamodb": "http://127.0.0.1:9001",
+    "kms": "http://127.0.0.1:9002",
+    "sts": "http://127.0.0.1:9002",
+    "s3": "http://127.0.0.1:9003",
+    "sqs": "http://127.0.0.1:9004",
+}
 
 
 def write(root: Path, relative: str, text: str = "", *, executable: bool = False) -> Path:
@@ -834,7 +845,7 @@ class LambdaImagePinTests(unittest.TestCase):
     """
 
     def profile(self) -> object:
-        return harness.build_profile(PROFILE, Path("/tmp/checkout"), "run-1")
+        return harness.build_profile(PROFILE, Path("/tmp/checkout"), "run-1", ENDPOINTS)
 
     def runtime(self, profile) -> lambda_runtime.LambdaRuntime:
         # The runtime proves its scratch tree at construction, so a test that
@@ -868,7 +879,7 @@ class LambdaImagePinTests(unittest.TestCase):
             listener.bind(("127.0.0.1", 0))
             listener.listen(4)
             port = listener.getsockname()[1]
-            state, detail = lambda_runtime.LambdaRuntime._rie_state(port)
+            state, detail = lambda_runtime.LambdaRuntime._rie_state("127.0.0.1", port)
             self.assertEqual(state, "starting", detail)
             self.assertIn("not an HTTP request", detail)
 
@@ -892,7 +903,9 @@ class LambdaImagePinTests(unittest.TestCase):
         thread.start()
         try:
             port = server.server_address[1]
-            state, detail = lambda_runtime.LambdaRuntime._rie_state(port)
+            state, detail = lambda_runtime.LambdaRuntime._rie_state(
+                "127.0.0.1", server.server_address[1]
+            )
             self.assertEqual(state, "ready", detail)
             self.assertIn("405", detail)
         finally:
@@ -925,7 +938,9 @@ class LambdaImagePinTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            state, detail = lambda_runtime.LambdaRuntime._rie_state(server.server_address[1])
+            state, detail = lambda_runtime.LambdaRuntime._rie_state(
+                "127.0.0.1", server.server_address[1]
+            )
             self.assertEqual(state, "ready", detail)
         finally:
             server.shutdown()
@@ -944,13 +959,18 @@ class LambdaImagePinTests(unittest.TestCase):
             profile = self.profile()
             runtime = self.runtime(profile)
 
-            class Harness:
-                def run(self, argv, timeout=0, check=False):
-                    return SimpleNamespace(stdout=f"127.0.0.1:{port}\n", returncode=0)
-
-            runtime.harness = Harness()
+            function = lambda_runtime.LambdaFunction(
+                runtime=runtime,
+                name="bounded",
+                address="127.0.0.8",
+                api_port=port,
+                container="bounded",
+                image=runtime.image_for("go"),
+                log_path=Path("/tmp/bounded.log"),
+                process=None,
+            )
             with self.assertRaises(lambda_runtime.LambdaFailure) as caught:
-                runtime._published_port("container", seconds=0.3)
+                runtime._await_ready(function, seconds=0.3)
             self.assertIn("did not become ready within 0.3s", str(caught.exception))
 
     def test_runtime_rejects_a_tag_only_pin(self) -> None:
@@ -971,10 +991,15 @@ class LambdaImagePinTests(unittest.TestCase):
         runtime.build_go = lambda name, package, cwd=None: Path("/tmp/task")
         runtime.build_node = lambda name, entry: Path("/tmp/task")
         runtime.build_python = lambda name, handler, requirements=None: Path("/tmp/task")
+        # The emulator tree is baked into the toolchain image (or provisioned from
+        # the pinned images on a host); a unit test supplies the path so the
+        # assertion is about *which image* each start names, not about the tree.
+        runtime._runtime_root = Path("/tmp/lambda")
+        runtime.runtime_dir = lambda name: Path("/tmp/lambda") / name
         images: dict[str, str] = {}
 
-        def fake_start(name, image, task_dir, handler_arg, extra_env):
-            images[name] = image
+        def fake_start(name, runtime_name, task_dir, command, extra_env):
+            images[name] = runtime.image_for(runtime_name)
 
         runtime._start = fake_start
         runtime.start_go("go-row", "./x")
@@ -1024,13 +1049,7 @@ class EnvironmentTests(unittest.TestCase):
             "KMS_KEY_ARN": "arn:aws:kms:us-east-1:1:key/leaked",
         }
 
-        profile = harness.build_profile(PROFILE, Path("/tmp/checkout"), "run-1")
-        profile.host_ports = {
-            "dynamodb-local": 9001,
-            "moto": 9002,
-            "s3proxy": 9003,
-            "elasticmq": 9004,
-        }
+        profile = harness.build_profile(PROFILE, Path("/tmp/checkout"), "run-1", ENDPOINTS)
         with unittest.mock.patch.dict(os.environ, injected):
             env = harness.build_env(profile)
 
@@ -1054,9 +1073,11 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(env["AWS_ENDPOINT_URL_SQS"], "http://127.0.0.1:9004")
 
     def test_kms_and_sts_share_the_moto_endpoint(self) -> None:
-        profile = harness.build_profile(PROFILE, Path("/tmp/checkout"), "run-1")
-        profile.host_ports = {"moto": 9002, "dynamodb-local": 9001, "s3proxy": 9003, "elasticmq": 9004}
+        profile = harness.build_profile(PROFILE, Path("/tmp/checkout"), "run-1", ENDPOINTS)
         self.assertEqual(profile.url("kms"), profile.url("sts"))
+        self.assertEqual(
+            profile.endpoints["kms"].container, profile.endpoints["sts"].container
+        )
 
 
 class ProjectIsolationTests(unittest.TestCase):
@@ -1072,58 +1093,108 @@ class ProjectIsolationTests(unittest.TestCase):
         self.assertTrue(a.startswith("tabletheory-examples-local-"))
 
 
-class ConcurrencyIsolationTests(unittest.TestCase):
-    """Two harness instances must not recreate, remove or share each other.
+class BackendTopologyTests(unittest.TestCase):
+    """A run can only reach the backends it was handed.
 
-    This is the regression test for the fixed-project/fixed-port failure: run B
-    starts while run A is live, and A's container id, endpoint and database must
-    survive B's startup and B's teardown.
+    The property this class protects used to be "two compose stacks cannot share a
+    container": the harness started its own stack and the risk was a fixed project
+    or a fixed port. The harness no longer starts anything, so the property is the
+    one that replaced it — a run is handed a declared topology, refuses to run
+    without one, refuses one that is unreachable, and cannot reach a service the
+    declaration does not name.
+
+    Both halves are asserted where they can be observed. When a container runtime
+    is available the two-stack control runs for real, through the same provisioning
+    wrapper ``make examples-local`` uses; inside the contained sandbox there is no
+    runtime to start, and the two controls that hold there are the declaration's
+    own semantics.
     """
 
-    def setUp(self) -> None:
+    def test_a_missing_override_is_refused_by_name(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(harness.HarnessFailure) as caught:
+                harness.declared_endpoints()
+        message = str(caught.exception)
+        for variable in (
+            "AWS_ENDPOINT_URL_DYNAMODB",
+            "AWS_ENDPOINT_URL_KMS",
+            "AWS_ENDPOINT_URL_STS",
+            "AWS_ENDPOINT_URL_S3",
+            "AWS_ENDPOINT_URL_SQS",
+        ):
+            self.assertIn(variable, message)
+
+    def test_a_partial_override_is_refused_by_name(self) -> None:
+        partial = {"AWS_ENDPOINT_URL_DYNAMODB": ENDPOINTS["dynamodb"]}
+        with unittest.mock.patch.dict(os.environ, partial, clear=True):
+            with self.assertRaises(harness.HarnessFailure) as caught:
+                harness.declared_endpoints()
+        message = str(caught.exception)
+        self.assertIn("AWS_ENDPOINT_URL_SQS", message)
+        self.assertNotIn("AWS_ENDPOINT_URL_DYNAMODB", message)
+
+    def test_a_declared_override_without_a_port_is_refused(self) -> None:
+        broken = dict(ENDPOINTS)
+        broken["s3"] = "http://127.0.0.1"
+        env = {
+            harness.STANDARD_ENDPOINT_ENV[service]: url for service, url in broken.items()
+        }
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(harness.HarnessFailure) as caught:
+                harness.declared_endpoints()
+        self.assertIn("does not name a host and a port", str(caught.exception))
+
+    def test_an_undeclared_service_has_no_url(self) -> None:
+        profile = harness.build_profile(PROFILE, Path("/tmp/checkout"), "run-1", ENDPOINTS)
+        self.assertEqual(profile.url("dynamodb"), ENDPOINTS["dynamodb"])
+        with self.assertRaises(harness.HarnessFailure):
+            profile.url("rds")
+
+    def test_two_stacks_do_not_collide(self) -> None:
+        """Two real backend stacks, through the provisioning wrapper.
+
+        The wrapper names each stack after the checkout and the run id and asks the
+        runtime for an ephemeral port per service, so a second run cannot recreate,
+        remove or answer for the first. This is the control that keeps the local
+        convenience path from regressing into a shared stack.
+        """
         probe = harness.Harness(env=dict(os.environ), ports={})
-        if not harness._docker_available(probe):
-            self.fail(
-                "Docker is required to prove harness concurrency isolation; start Colima/Docker first"
+        try:
+            has_runtime = (
+                probe.run(["docker", "info"], timeout=60, check=False).returncode == 0
             )
-        raw, _ = harness.load_manifest(harness.MANIFEST_PATH)
-        self.profile_a = harness.build_profile(raw, harness.ROOT, "selftest-a")
-        self.profile_b = harness.build_profile(raw, harness.ROOT, "selftest-b")
-        self.harness_a = harness.Harness(env=dict(os.environ), ports={})
-        self.harness_b = harness.Harness(env=dict(os.environ), ports={})
+        except harness.HarnessFailure:
+            # No container client at all is the same statement as no runtime.
+            has_runtime = False
+        if not has_runtime:
+            # No container runtime here: the declaration controls above are the
+            # ones that hold in a contained run, which is handed its topology.
+            self.skipTest(
+                "no container runtime in this environment: the two-stack control runs "
+                "where a stack can be started, and the declaration controls cover the "
+                "contained path"
+            )
+        import examples_local_backends as backends
 
-    def tearDown(self) -> None:
-        for hs, profile in ((self.harness_a, self.profile_a), (self.harness_b, self.profile_b)):
-            harness.stop_profile(hs, profile)
+        spec, _ = harness.load_manifest(harness.MANIFEST_PATH)
+        project_a = backends.project_name(str(spec["name"]), "selftest-a")
+        project_b = backends.project_name(str(spec["name"]), "selftest-b")
+        self.assertNotEqual(project_a, project_b)
 
-    def test_two_concurrent_profiles_do_not_collide(self) -> None:
-        self.assertNotEqual(self.profile_a.project, self.profile_b.project)
-
-        harness.start_profile(self.harness_a, self.profile_a)
-        container_a = harness.container_id(self.harness_a, self.profile_a, "dynamodb-local")
-        self.assertNotEqual(container_a, "")
-        harness.wait_for_dynamodb_local(self.harness_a, self.profile_a.url("dynamodb"))
-
-        harness.start_profile(self.harness_b, self.profile_b)
-        self.assertNotEqual(self.profile_a.url("dynamodb"), self.profile_b.url("dynamodb"))
-        self.assertNotEqual(self.profile_a.url("kms"), self.profile_b.url("kms"))
-
-        # B's startup must not have recreated A's container.
-        self.assertEqual(
-            harness.container_id(self.harness_a, self.profile_a, "dynamodb-local"), container_a
-        )
-        harness.wait_for_dynamodb_local(self.harness_a, self.profile_a.url("dynamodb"))
-
-        # B's teardown must not remove A's container or network.
-        harness.stop_profile(self.harness_b, self.profile_b)
-        self.assertEqual(
-            harness.compose(self.harness_b, self.profile_b, "ps", "-q", check=False).stdout.strip(),
-            "",
-        )
-        self.assertEqual(
-            harness.container_id(self.harness_a, self.profile_a, "dynamodb-local"), container_a
-        )
-        harness.wait_for_dynamodb_local(self.harness_a, self.profile_a.url("dynamodb"))
+        try:
+            endpoints_a = backends.start(spec, project_a)
+            try:
+                harness.wait_for_dynamodb_local(harness.Harness(env=dict(os.environ), ports={}), endpoints_a["dynamodb"])
+                endpoints_b = backends.start(spec, project_b)
+                self.assertNotEqual(endpoints_a["dynamodb"], endpoints_b["dynamodb"])
+                self.assertNotEqual(endpoints_a["kms"], endpoints_b["kms"])
+                # B's teardown must not remove A's stack, and A must still answer.
+                backends.stop(spec, project_b)
+                harness.wait_for_dynamodb_local(harness.Harness(env=dict(os.environ), ports={}), endpoints_a["dynamodb"])
+            finally:
+                backends.stop(spec, project_a)
+        except backends.BackendFailure as failure:
+            self.fail(f"the provisioning wrapper failed: {failure.message}\n{failure.output}")
 
 
 class CleanupSafetyTests(unittest.TestCase):
@@ -1224,7 +1295,7 @@ class CleanupSafetyTests(unittest.TestCase):
 
     def test_runtime_refuses_an_unowned_scratch_directory(self) -> None:
         sandbox, _, _ = self.case()
-        profile = harness.build_profile(PROFILE, harness.ROOT, "run-1")
+        profile = harness.build_profile(PROFILE, harness.ROOT, "run-1", ENDPOINTS)
 
         with self.assertRaises(cleanup_safety.UnsafeCleanup):
             lambda_runtime.LambdaRuntime(
@@ -1232,7 +1303,7 @@ class CleanupSafetyTests(unittest.TestCase):
             )
 
     def test_task_name_that_leaves_the_scratch_tree_is_refused(self) -> None:
-        profile = harness.build_profile(PROFILE, harness.ROOT, "run-1")
+        profile = harness.build_profile(PROFILE, harness.ROOT, "run-1", ENDPOINTS)
         runtime = lambda_runtime.LambdaRuntime(
             harness.Harness(env={}, ports={}),
             profile,

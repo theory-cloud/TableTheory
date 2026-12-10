@@ -139,13 +139,31 @@ expect_status PASS "digest-pinned tree"
 expect_message "pinned by digest" "digest-pinned tree"
 
 # 7. The loopback rule survives the digest rule: a runner that publishes the
-#    unauthenticated container on every interface is still rejected.
+#    unauthenticated container on every interface is still rejected, in the
+#    quoted and the bare form.
 begin_case
 mkdir -p "${case_dir}/examples/cdk-multilang/local"
 printf '#!/usr/bin/env bash\ndocker run -d -p "${PORT}:8000" %s\n' "${pinned}" >"${case_dir}/examples/cdk-multilang/local/run-local.sh"
 run_guard
 expect_status FAIL "runner publishes on all interfaces"
-expect_message "must publish DynamoDB Local on loopback" "runner publishes on all interfaces"
+expect_message "publishes DynamoDB Local on all interfaces" "runner publishes on all interfaces"
+
+begin_case
+mkdir -p "${case_dir}/examples/cdk-multilang/local"
+printf '#!/usr/bin/env bash\ndocker run -d -p 0.0.0.0:${PORT}:8000 %s\n' "${pinned}" >"${case_dir}/examples/cdk-multilang/local/run-local.sh"
+run_guard
+expect_status FAIL "runner publishes on a named wildcard host"
+expect_message "publishes DynamoDB Local on all interfaces" "runner publishes on a named wildcard host"
+
+# 7b. A runner that delegates its backend publishes nothing, so the rule has
+#     nothing to reject there - and the same tree is still scanned for an
+#     unpinned image reference, which is what keeps this half non-vacuous.
+begin_case
+mkdir -p "${case_dir}/examples/cdk-multilang/local"
+printf '#!/usr/bin/env bash\n# The backend is provided by whoever started the run.\n' >"${case_dir}/examples/cdk-multilang/local/run-local.sh"
+run_guard
+expect_status PASS "runner delegates its backend"
+expect_message "pinned by digest" "runner delegates its backend"
 
 # 8. The fixture marker is the only opt-out, and it is reviewable in the file it
 #    applies to: a marked file is skipped, and the unmarked tree stays clean.

@@ -1,0 +1,88 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "make",
+        "examples-local"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
+        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb",
+          "moto",
+          "s3proxy",
+          "elasticmq"
+        ],
+        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+      },
+      "durationSeconds": 75.265,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-10T15:30:29Z",
+      "id": "examples-harness",
+      "inputsDigest": "sha256:dc92e0492cd62c65959d7e764b9c4bb923559344a519b9ffd39fb528aac64dcc",
+      "logDigest": "sha256:9c7935ac1cfbac508fc3d623b623fe0eee65503ffb4322691ef24a8d354b3381",
+      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261210T152914Z-19333.log",
+      "reused": false,
+      "startedAt": "2026-12-10T15:29:22Z"
+    }
+  ],
+  "consumed": [],
+  "description": "Local examples harness: every classified example against the digest-pinned local backend topology, with Lambda handlers executed under the runtime interface emulator inside the contained toolchain image",
+  "environment": {
+    "go": "go1.27.4",
+    "node": "v24.23.0",
+    "platform": {
+      "arch": "aarch64",
+      "os": "linux"
+    },
+    "python": "3.14.11"
+  },
+  "gate": "examples-local",
+  "kind": "source",
+  "producer": {
+    "registry": "validation-gates.json",
+    "tool": "scripts/evidence/validation_evidence.py"
+  },
+  "profile": "linux-arm64",
+  "reason": "",
+  "recordedAt": "2026-12-10T15:30:30Z",
+  "releaseOnly": {
+    "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
+    "fileCount": 2,
+    "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
+    "version": "7.0.2"
+  },
+  "reviews": [],
+  "schemaVersion": 1,
+  "scope": {
+    "digest": "sha256:5379141fc57843d20806966390537a72c8b9c02d2533905e2e13c3858f9104d6",
+    "fileCount": 1017,
+    "paths": [
+      "examples/",
+      "scripts/local/",
+      "scripts/evidence/",
+      "Makefile",
+      "go.mod",
+      "go.sum",
+      "pkg/",
+      "internal/",
+      "cmd/",
+      "ts/",
+      "py/",
+      "contract-tests/"
+    ],
+    "version": 2
+  },
+  "source": {
+    "digest": "sha256:8e2d6e4bee45f70c4fca938bd57968a0a9338102abf37a4ad78d18f5a54a9361",
+    "fileCount": 1544
+  },
+  "verdict": "PASS"
+}

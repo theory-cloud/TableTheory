@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "description": "Encoded publication authority for the documentation site. A workflow may deploy GitHub Pages only from a ref this file authorizes, and only with the identity declared here. The policy gate reads this file instead of inferring authority from event reachability, so 'the workflow can be dispatched' is no longer the same as 'the published source was reviewed' (THE-3780 rows 14, 15, 29).",
+  "environment": "github-pages",
+  "requiredJobPermissions": {
+    "pages": "write",
+    "id-token": "write"
+  },
+  "lanes": [
+    {
+      "id": "release-tag-push",
+      "identity": "release",
+      "event": "push",
+      "ref": "refs/tags/v*",
+      "required": true,
+      "why": "A stable release tag publishes the versioned documentation."
+    },
+    {
+      "id": "release-tag-dispatch",
+      "identity": "release",
+      "event": "workflow_dispatch",
+      "ref": "refs/tags/v*",
+      "required": true,
+      "why": "The release workflow re-dispatches publication for the tag it just created. The ref must be the tag, never the branch the dispatch was started from."
+    },
+    {
+      "id": "integration-staging-push",
+      "identity": "integration",
+      "event": "push",
+      "ref": "refs/heads/staging",
+      "required": true,
+      "why": "The integration branch publishes the next documentation build. This is an explicit, reviewed decision, not an accident of event reachability: the published identity is 'integration', and a branch dispatch is still refused."
+    }
+  ],
+  "refusedEvents": ["pull_request", "pull_request_review"],
+  "notes": [
+    "A `workflow_dispatch` run's ref is chosen by the caller, so a dispatch lane is authorized only for a ref shape this file names.",
+    "Adding a lane is a publication-authority change and requires review of this file together with the workflow."
+  ]
+}

@@ -145,7 +145,10 @@ if [[ -f ".github/workflows/quality-gates.yml" ]]; then
   # used to provide (the oldest supported Node and Python lines, and the newest
   # ones) are verified here as tracked floor records, so a broken floor on any
   # supported line still blocks the merge.
-  require_fixed "bash scripts/evidence/verify-gate.sh --gate rubric --profile default" "${q}" \
+  # The product gates are produced inside the contained Linux arm64 toolchain, so
+  # the lane asks for the profile the record declares; `examples-local` keeps the
+  # host profile because it is the one gate that declares host execution.
+  require_fixed "bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64" "${q}" \
     "quality-gates must verify the recorded rubric"
   require_fixed "bash scripts/evidence/verify-gate.sh --gate py --profile floor-py3.12" "${q}" \
     "quality-gates must verify the recorded Python 3.12 floor"

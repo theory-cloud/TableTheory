@@ -84,7 +84,7 @@ path = Path(sys.argv[1])
 lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
 out = []
 for line in lines:
-    if "--gate examples-local --profile default" in line:
+    if "--gate examples-local --profile linux-arm64" in line:
         out.pop()  # the step name
         continue
     out.append(line)
@@ -92,7 +92,7 @@ path.write_text("".join(out), encoding="utf-8")
 PY
 run_checker --registry "${registry}" --workflow "${scratch}/without-examples.yml"
 expect_status FAIL "real workflow without the examples harness step"
-expect_message "gate 'examples-local' profile 'default' is producible but unverified" "real workflow without the examples harness step"
+expect_message "gate 'examples-local' profile 'linux-arm64' is producible but unverified" "real workflow without the examples harness step"
 
 # 5. Composition is what covers the rubric's dependencies: dropping the rubric
 #    dependency on a recorded gate exposes that gate's record.
@@ -119,7 +119,7 @@ expect_status FAIL "verification step names an undeclared profile"
 expect_message "names profile 'floor-node99' that gate 'ts' does not declare" "verification step names an undeclared profile"
 
 # 7. A step that names a gate the registry does not declare fails the policy.
-sed 's/--gate examples-local --profile default/--gate examples-locl --profile default/' "${workflow}" >"${scratch}/unknown-gate.yml"
+sed 's/--gate examples-local --profile linux-arm64/--gate examples-locl --profile linux-arm64/' "${workflow}" >"${scratch}/unknown-gate.yml"
 run_checker --registry "${registry}" --workflow "${scratch}/unknown-gate.yml"
 expect_status FAIL "verification step names an unknown gate"
 expect_message "names unknown gate 'examples-locl'" "verification step names an unknown gate"

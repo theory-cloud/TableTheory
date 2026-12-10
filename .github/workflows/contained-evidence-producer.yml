@@ -1,0 +1,116 @@
+# Purpose: produce TableTheory's evidence records from a workflow instead of a
+# steward's host, and publish the result for review.
+#
+# Row 01 of the R3-3b assignment requires the contained path to be reproducible by
+# an encoded producer, not only by the machine that adopted it. This job is that
+# producer: it builds the digest-pinned toolchain image family from
+# scripts/evidence/toolchain-lock.json, runs the declared capture phase, produces
+# every record from an execution that cannot reach anything but the pinned closure,
+# and verifies each record against this checkout. Its evidence is review-only by
+# construction - it produces records, never an eligibility claim - and the document
+# it uploads is an `isolated_local` attestation, whose contract class forbids
+# `acceptance.merge_eligible` from ever becoming true.
+#
+# No operator-set variable, no secret, no cloud credential and no stage-specific
+# branch: the job name, the profile list and the phase come from the tree. A missing
+# image, an unprovisioned request, a failed isolation probe or a record that does not
+# verify fails the job by name.
+name: Contained Evidence Producer
+
+on:
+  pull_request:
+    branches: ["staging"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contained-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  produce:
+    # The floor proofs declare linux/arm64, so the producer is an arm64 runner: a
+    # record may only claim the platform it actually ran on.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Build the digest-pinned toolchain image family
+        run: bash scripts/evidence/build-toolchains.sh
+
+      # A producer produces. `--force` is what makes that true on a tree that
+      # already carries applicable records: without it the collector would verify
+      # what is committed and record no execution, which is the verifier's job and
+      # not this job's. With it, every gate command is executed in this run and the
+      # record that comes out describes this execution.
+      - name: Produce the linux-arm64 records through the contained path
+        run: |
+          bash scripts/evidence/contained-collect.sh \
+            --profile linux-arm64 \
+            --run "${RUNNER_TEMP}/contained/linux-arm64" \
+            --skip-toolchains \
+            -- --force
+
+      - name: Produce the Node and Python floor records through the contained path
+        run: |
+          for profile in floor-node22 floor-node26 floor-py3.12 floor-py3.15; do
+            bash scripts/evidence/contained-collect.sh \
+              --profile "${profile}" \
+              --run "${RUNNER_TEMP}/contained/${profile}" \
+              --skip-toolchains \
+              -- --force
+          done
+
+      - name: Record a contained run of this producer
+        run: |
+          bash scripts/attestation/isolated-run.sh \
+            --plan scripts/fixtures/isolation/plan.json \
+            --out "${RUNNER_TEMP}/contained/isolated-producer.json"
+
+      # The producer's own reading of its evidence: a document that claims no
+      # eligibility, no verification by itself, and no surface it did not observe.
+      - name: Assert the produced attestation is review-only
+        run: |
+          python3 - "${RUNNER_TEMP}/contained/isolated-producer.json" <<'PY'
+          import json
+          import sys
+
+          document = json.load(open(sys.argv[1], encoding="utf-8"))
+          claim = (
+              document["acceptance"]["merge_eligible"],
+              document["producer"]["trust_class"],
+              document["execution"]["runner"]["host_home_mounted"],
+              document["execution"]["runner"]["host_socket_mounted"],
+              document["attestation"]["verification"]["verified"],
+              document["attestation"]["verification"]["verifier_checkout_sha"]
+              == document["source"]["sha"],
+          )
+          expected = (False, "isolated_local", False, False, False, False)
+          if claim != expected:
+              raise SystemExit(
+                  "contained-producer: FAIL (produced attestation claims more than it "
+                  f"observed: {claim})"
+              )
+          print(
+              "contained-producer: PASS (review-only, unverified, no host home or "
+              "socket, not its own verifier)"
+          )
+          PY
+
+      - name: Upload the produced records and closure manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contained-evidence-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            gov-infra/evidence/validation/**/*.json
+            ${{ runner.temp }}/contained/isolated-producer.json
+            ${{ runner.temp }}/contained/*/closure/mirror/manifest.json

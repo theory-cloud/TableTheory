@@ -1,4 +1,4 @@
-import { App } from 'aws-cdk-lib';
+import { App, Stage } from 'aws-cdk-lib';
 
 import { MultilangDemoStack } from '../lib/multilang-demo-stack';
 
@@ -13,5 +13,12 @@ const context =
 
 const app = new App({ context });
 
+// The demo is synthesized twice on purpose: once directly on the app and once
+// inside a Stage. A Stage makes CDK emit a nested cloud assembly
+// (cdk.out/assembly-<id>/...), which is the shape the post-synth runtime gate has
+// to discover. With only the direct stack, `cdk synth` produces a flat cdk.out and
+// the gate's nested-assembly traversal is never exercised by the real example.
 new MultilangDemoStack(app, 'TheorydbMultilangDemoStack');
 
+const stagedDemo = new Stage(app, 'ProdStage');
+new MultilangDemoStack(stagedDemo, 'TheorydbMultilangDemoStack');

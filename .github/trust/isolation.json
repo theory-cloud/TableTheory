@@ -1,25 +1,178 @@
 {
   "schemaVersion": 1,
-  "description": "Encoded isolation policy for TableTheory-local evidence execution. The runner refuses to start unless the run matches this declaration exactly, so 'isolated' is a checked property of the run rather than a claim in a document.",
-  "imageRef": "docker.io/library/debian:bookworm-slim",
+  "description": "Encoded isolation policy for TableTheory-local evidence execution. The runner refuses to start unless the run matches this declaration exactly, so 'isolated' is a checked property of the run rather than a claim in a document. A contained collection runs the gate in the profile's digest-pinned toolchain image with one mount (a fresh clone of the tree under test), no home, no container socket, no ambient credential and no route off the host. The only origins it can reach are the ones the replay authority serves, and the authority itself is attached to an egress network only during the declared capture phase.",
+  "imageRef": "tabletheory-evidence:go1.27.4-node24-py3.14",
+  "images": {
+    "default": "tabletheory-evidence:go1.27.4-node24-py3.14",
+    "linux-arm64": "tabletheory-evidence:go1.27.4-node24-py3.14",
+    "floor-node22": "tabletheory-evidence:go1.27.4-node22-py3.14",
+    "floor-node26": "tabletheory-evidence:go1.27.4-node26-py3.14",
+    "floor-py3.12": "tabletheory-evidence:go1.27.4-node24-py3.12",
+    "floor-py3.15": "tabletheory-evidence:go1.27.4-node24-py3.15"
+  },
   "network": {
     "default": "none",
-    "restrictedNetworkName": "tabletheory-evidence-egress",
-    "note": "A gate may only request 'restricted' by naming an existing docker network declared here; the runner verifies docker reports that network as internal (no route off the host)."
+    "restrictedNetworkName": "tabletheory-evidence-internal",
+    "egressNetworkName": "tabletheory-evidence-egress",
+    "note": "A gate runs only on restrictedNetworkName, which the runner creates and then requires docker to report as internal (no route off the host). egressNetworkName is attached to the replay authority container and only during the capture phase, so the execute phase has no container with a route off the host. dns is a closed address: the declared services are reached through the hosts entries the runner pins for them, so a name the run did not declare - including a real AWS endpoint - does not resolve at all.",
+    "dns": "127.0.0.2",
+    "hostnameProbe": "dynamodb.us-east-1.amazonaws.com"
   },
   "workspace": {
     "containerPath": "/work",
     "homePath": "/tmp/home",
     "writable": true,
     "parent": "${HOME}/.tabletheory-isolated",
-    "note": "parent is a scratch directory that the container runtime can bind-mount on hosts where the system temp directory is not shared with the daemon; only the leaf workspace directory is mounted, never the parent and never the home directory it lives under"
+    "note": "parent is a scratch directory that the container runtime can bind-mount on hosts where the system temp directory is not shared with the daemon; only the leaf workspace directory is mounted, never the parent and never the home directory it lives under. The workspace is a fresh clone of the repository checked out at the exact tree under test, so history-reading gates work while no host working checkout, cache or socket is present."
   },
   "docker": {
     "capDrop": "ALL",
     "readOnlyRoot": true,
     "noNewPrivileges": true,
     "pidsLimit": 512,
-    "memory": "4g"
+    "memory": "6g",
+    "tmpfsSize": "4g"
+  },
+  "services": {
+    "mirror": {
+      "host": "evidence-mirror",
+  "user": "invoking",
+  "sysctls": {
+   "net.ipv4.ip_unprivileged_port_start": "0"
+  },
+      "imageProfile": "default",
+      "argv": [
+        "python3",
+        "/provision/mirror/server.py",
+        "serve",
+        "--mode",
+        "{phase}",
+        "--data",
+        "/provision/mirror",
+        "--port",
+        "8731"
+      ],
+      "port": 8731,
+      "closurePath": "/provision",
+      "networks": {
+        "capture": [
+          "internal",
+          "egress"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "note": "The replay authority is the only process that can reach an origin, and only in the capture phase. In the execute phase it is attached to the internal network alone, so it can serve recorded bytes and nothing else. It also answers https on tlsPort, which is the port an absolute artifact URL's scheme implies: a lock file pins files.pythonhosted.org wheels by full URL, the name is pinned at this container, and the certificate is minted into the run's own closure on first use, so no key material is committed and every run gets its own. The client is told to trust this one host by name (UV_INSECURE_HOST), which narrows the exception to an origin the closure already contains.",
+      "tlsPort": 443
+    },
+    "dynamodb": {
+      "host": "evidence-dynamodb",
+      "image": "amazon/dynamodb-local:3.1.0@sha256:7ef4a2c45b58c2901e70a4f28e0953a422c2c631baaaf5e2c15e0805740c7752",
+      "argv": [
+        "-jar",
+        "DynamoDBLocal.jar",
+        "-inMemory",
+        "-sharedDb"
+      ],
+      "port": 8000,
+      "networks": {
+        "capture": [
+          "internal"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "note": "The pinned local backend the suites already use, started as a service on the internal network instead of by a docker call from inside the gate. It has no route off the host in either phase."
+    },
+    "moto": {
+      "host": "examples-moto",
+      "image": "motoserver/moto@sha256:59a1965d845249b04def37a0e2565f9cc6c44543cb89b68e90f28f344b3b0d1a",
+      "argv": [],
+      "port": 5000,
+      "networks": {
+        "capture": [
+          "internal"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "gates": [
+        "examples-local"
+      ],
+      "note": "KMS and STS for the examples gate. The examples harness routes both services to this one container, which is how the checked-in compose profile behaves on a host."
+    },
+    "s3proxy": {
+      "host": "examples-s3proxy",
+      "image": "andrewgaul/s3proxy@sha256:1f8915c2b4a8af22bf1fc191500f242974a458c457391b5788f9107544273dc3",
+      "argv": [],
+      "port": 80,
+      "environment": {
+        "S3PROXY_AUTHORIZATION": "aws-v2-or-v4",
+        "S3PROXY_IDENTITY": "dummy",
+        "S3PROXY_CREDENTIAL": "dummy"
+      },
+      "networks": {
+        "capture": [
+          "internal"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "gates": [
+        "examples-local"
+      ],
+      "note": "S3 for the examples gate. It enforces the same SigV4 the SDK sends, against the dummy identity the policy's serviceEnvironment declares."
+    },
+    "elasticmq": {
+      "host": "examples-elasticmq",
+      "image": "softwaremill/elasticmq-native@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c",
+      "argv": [],
+      "port": 9324,
+      "networks": {
+        "capture": [
+          "internal"
+        ],
+        "execute": [
+          "internal"
+        ]
+      },
+      "gates": [
+        "examples-local"
+      ],
+      "note": "SQS for the examples gate."
+    }
+  },
+  "environment": {
+    "GOPROXY": "http://{mirror}:8731/goproxy",
+    "GOFLAGS": "-mod=readonly",
+    "GOTOOLCHAIN": "local",
+    "GOVULNDB": "http://{mirror}:8731/vulndb",
+    "GOMODCACHE": "/var/cache/tt/gomodcache",
+    "GOCACHE": "/var/cache/tt/gocache",
+    "GOPATH": "/var/cache/tt/gopath",
+    "npm_config_registry": "http://{mirror}:8731/npm",
+    "npm_config_cache": "/var/cache/tt/npm",
+    "npm_config_fund": "false",
+    "UV_INDEX_URL": "http://{mirror}:8731/pypi/simple",
+    "UV_CACHE_DIR": "/var/cache/tt/uv",
+    "UV_INSECURE_HOST": "{mirror} {artifactHosts}",
+    "PIP_INDEX_URL": "http://{mirror}:8731/pypi/simple",
+    "PIP_TRUSTED_HOST": "{mirror}",
+    "PIP_AUDIT_OSV_URL": "http://{mirror}:8731/osv/v1/query",
+    "DYNAMODB_ENDPOINT": "http://{dynamodb}:8000",
+    "PIP_CACHE_DIR": "/var/cache/tt/pip",
+    "TABLE_THEORY_EVIDENCE_CONTAINED": "isolated",
+    "GOBIN": "/usr/local/bin"
+  },
+  "serviceEnvironment": {
+    "AWS_REGION": "us-east-1",
+    "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_ACCESS_KEY_ID": "dummy",
+    "AWS_SECRET_ACCESS_KEY": "dummy"
   },
   "forbiddenEnvPrefixes": [
     "AWS_",
@@ -37,7 +190,10 @@
     "TOKEN",
     "GIT_ASKPASS",
     "SSH_AUTH_SOCK",
-    "DYNAMODB_ENDPOINT"
+    "DYNAMODB_ENDPOINT",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY"
   ],
   "forbiddenHostPaths": [
     "/var/run/docker.sock",
@@ -55,5 +211,70 @@
     "home/.npmrc",
     "home/.docker/config.json",
     "socket/docker.sock"
-  ]
+  ],
+  "notes": {
+    "environment": "Declared, not inherited. Every value names a declared service or a workspace-local scratch path; no host value reaches the container.",
+    "serviceEnvironment": "The pinned local backend's documented dummy credentials. They are declared here so the probe can prove that an ambient credential of the same name cannot ride along: a credential-shaped variable present with any other value fails the probe.",
+    "phases": "The two phases run the same command set in the same topology; the only difference is that the capture phase may reach a declared origin and the execute phase may not. Neither phase is offline-by-flag: a tool is directed at the replay authority by the declared environment, so a request the closure does not hold fails closed instead of being answered from a tool-local cache the record never bound.",
+    "containedMarker": "The marker a gate can read to know it is running inside this sandbox. It grants nothing by itself: the only place it is consulted is the locality rule for the DynamoDB endpoint, where it turns 'loopback or container gateway' into 'loopback, container gateway, or a single-label service name on this run's internal network'.",
+    "gobin": "GOBIN points at the image's own binary directory so the lint gate's version guard finds the pinned linter instead of installing one at run time. The root filesystem is read-only, so a version mismatch fails closed rather than silently installing a different linter.",
+    "gateEnvironment": "Per-gate declared environment. A gate that runs the examples harness is handed the five AWS-standard endpoint overrides the harness reads its topology from, plus the legacy per-service names those examples still accept. The backend hosts are the declared service names, so a run reaches exactly the services its own topology declares.",
+    "gateServices": "A service may name the gates it belongs to. A service without a gates list is started for every gate; a service with one is started only for the gate that declares it, so a gate never pays for, or can reach, a backend it did not declare.",
+    "insecureHost": "UV_INSECURE_HOST names the authority itself and every host the authority serves an absolute artifact URL for, rendered from the upstream declaration in force ({artifactHosts}). uv accepts a space-separated list and does not split on commas. The exception is therefore no wider than the hosts whose bytes the closure already holds: the host is pinned at the authority's address and the authority can only replay what the capture phase recorded and hashed."
+  },
+  "phases": {
+    "capture": {
+      "description": "Provisioning phase. It may reach the declared origins (directly or through the replay authority, which is attached to the egress network) and it writes no record: its output is the closure and the package caches the execute phase is confined to.",
+      "gateNetworks": [
+        "internal",
+        "egress"
+      ],
+      "mirrorNetworks": [
+        "internal",
+        "egress"
+      ],
+      "environment": {}
+    },
+    "execute": {
+      "description": "Evidence phase. The gate has no route off the host in this phase, and the authority has none either: it can only replay the closure the capture phase pinned, and any unrecorded request fails closed.",
+      "gateNetworks": [
+        "internal"
+      ],
+      "mirrorNetworks": [
+        "internal"
+      ],
+      "environment": {}
+    }
+  },
+  "cache": {
+    "containerPath": "/var/cache/tt",
+    "directories": [
+      "npm",
+      "uv",
+      "gomodcache",
+      "gocache",
+      "pip",
+      "wheelhouse"
+    ],
+    "note": "Run-scoped package caches, materialized by the capture phase inside the closure and reused by the execute phase. They are scratch state created by this run, not a host cache: nothing under the host's home is mounted, and the directory is recreated for every collection."
+  },
+  "gateEnvironment": {
+    "examples-local": {
+      "AWS_ENDPOINT_URL_DYNAMODB": "http://{dynamodb}:8000",
+      "AWS_ENDPOINT_URL_KMS": "http://{moto}:5000",
+      "AWS_ENDPOINT_URL_STS": "http://{moto}:5000",
+      "AWS_ENDPOINT_URL_S3": "http://{s3proxy}:80",
+      "AWS_ENDPOINT_URL_SQS": "http://{elasticmq}:9324",
+      "DYNAMODB_ENDPOINT": "http://{dynamodb}:8000",
+      "KMS_ENDPOINT": "http://{moto}:5000",
+      "STS_ENDPOINT": "http://{moto}:5000",
+      "S3_ENDPOINT": "http://{s3proxy}:80",
+      "SQS_ENDPOINT": "http://{elasticmq}:9324",
+      "TABLETHEORY_LAMBDA_RUNTIMES": "/opt/lambda"
+    }
+  },
+  "replayAuthority": {
+    "upstreams": "scripts/evidence/mirror/upstreams.json",
+    "note": "The closed set of origins the replay authority may serve, in the declaration both the authority and the runner read. `serves` is the host name list the authority answers for: a request whose first path segment is a declared key names its origin that way, and a request that is only an absolute artifact path names its origin in its Host header, which the authority maps back onto the declared origin. The runner pins every served host at the authority's address in both phases, so a lock file's absolute wheel URL is captured and replayed without public name resolution. A host the list does not name is refused by name in both phases."
+  }
 }

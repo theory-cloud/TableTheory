@@ -94,6 +94,10 @@ def sha256_text(value: str) -> str:
     return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def sha256_bytes(value: bytes) -> str:
+    return "sha256:" + hashlib.sha256(value).hexdigest()
+
+
 def load_validator():
     """Load the vendored contract validator so contract rules have one source."""
     if not VALIDATOR_PATH.is_file():
@@ -246,14 +250,16 @@ def is_legacy_record(document: Any) -> bool:
     return any(marker in document for marker in LEGACY_MARKERS)
 
 
-def consume(
-    document: Any,
-    repo_slug: str,
-    candidate_head: str,
-    candidate_tree: str,
-    require_merge_eligible: bool,
+def document_consistency(
+    document: Any, repo_slug: str, candidate_head: str, candidate_tree: str
 ) -> Dict[str, Any]:
-    """Return a verdict or raise Refusal. Never returns a green by omission."""
+    """Check every claim the document makes about itself.
+
+    These checks are necessary and deliberately not sufficient: a document is a
+    claim, and a claim that is internally consistent is still just a claim. What
+    they do is make each individual field earn its place, so the independent
+    authentication below has a shape to compare against instead of a blob.
+    """
     if is_legacy_record(document):
         raise Refusal(
             "legacy-evidence-not-an-attestation",
@@ -267,29 +273,374 @@ def consume(
     source = document["source"]
     verification = document["attestation"]["verification"]
     producer = document["producer"]
-    acceptance = document["acceptance"]
+    readback = verification["run_readback"]
 
     if source["repo"] != repo_slug:
-        raise Refusal(
-            "source-repo-mismatch", "%s != %s" % (source["repo"], repo_slug)
-        )
+        raise Refusal("source-repo-mismatch", "%s != %s" % (source["repo"], repo_slug))
     if source["sha"] != candidate_head:
         raise Refusal("head-mismatch", "%s != %s" % (source["sha"], candidate_head))
     if source["tree"] != candidate_tree:
         raise Refusal("tree-mismatch", "%s != %s" % (source["tree"], candidate_tree))
-    if verification["run_readback"]["head_sha"] != candidate_head:
-        raise Refusal("run-readback-head-mismatch", verification["run_readback"]["head_sha"])
-    if verification["run_readback"]["tree_sha"] != candidate_tree:
-        raise Refusal("run-readback-tree-mismatch", verification["run_readback"]["tree_sha"])
+    if readback["head_sha"] != candidate_head:
+        raise Refusal("run-readback-head-mismatch", readback["head_sha"])
+    if readback["tree_sha"] != candidate_tree:
+        raise Refusal("run-readback-tree-mismatch", readback["tree_sha"])
+    if readback["run_attempt"] != producer["run_attempt"]:
+        raise Refusal(
+            "run-attempt-mismatch",
+            "readback attempt %s != producer attempt %s"
+            % (readback["run_attempt"], producer["run_attempt"]),
+        )
 
-    eligible = bool(acceptance["merge_eligible"])
-    if eligible:
+    claimed_verified = verification["verified"] is True
+    claimed_eligible = bool(document["acceptance"]["merge_eligible"])
+
+    # Eligibility-authorizing properties. A review-only document never had to
+    # satisfy these, and demanding them would refuse the review-only class the
+    # contract keeps usable for review; a document that claims eligibility must
+    # satisfy every one of them, or the claim is refused rather than softened.
+    if claimed_eligible:
+        if not claimed_verified:
+            raise Refusal(
+                "unverified-claimed-eligible",
+                "the document claims merge eligibility while its own verification is not true",
+            )
+        if source["event_name"] != "pull_request":
+            raise Refusal(
+                "event-not-merge-authorizing",
+                "%s evidence cannot authorize a merge; only pull_request evidence can"
+                % source["event_name"],
+            )
+        if not source["ref"].startswith("refs/pull/"):
+            raise Refusal(
+                "source-ref-not-pull-request",
+                "a pull_request attestation must name refs/pull/<number>/head, got %r"
+                % source["ref"],
+            )
+        if producer["trust_class"] == "isolated_local":
+            raise Refusal(
+                "isolated-local-not-merge-authorizing",
+                "isolated local evidence is review-only by construction",
+            )
         if producer["trust_class"] != "protected_attestation_workflow":
             raise Refusal("not-protected", producer["trust_class"])
-        if verification["verified"] is not True:
-            raise Refusal("unverified-claimed-eligible")
-        if source["event_name"] != "pull_request":
-            raise Refusal("event-not-merge-authorizing", source["event_name"])
+        if verification["verifier_checkout_sha"] == source["sha"]:
+            raise Refusal(
+                "candidate-cannot-verify-itself",
+                "the verifier checkout is the candidate head, so the candidate authored its own verdict",
+            )
+        if not verification["protected_ref_readback"]["verifier_checkout_ancestor"]:
+            raise Refusal(
+                "protected-ref-ancestry-unproven",
+                "the verifier checkout is not proven to be an ancestor of the protected ref",
+            )
+
+    return {
+        "claimed_verified": claimed_verified,
+        "claimed_eligible": claimed_eligible,
+        "run_id": producer["run_id"],
+        "run_attempt": producer["run_attempt"],
+        "verifier_checkout_sha": verification["verifier_checkout_sha"],
+        "protected_ref": verification["protected_ref"],
+    }
+
+
+def authenticate(
+    document: Any,
+    readback: Dict[str, Any],
+    repo_slug: str,
+    candidate_root: Optional[Path],
+) -> Dict[str, Any]:
+    """Re-read the run from an authoritative source and compare it field by field.
+
+    `readback` is either the live GitHub API readback or an explicit test
+    stand-in. Nothing in `document` is trusted for eligibility: the identity of
+    the run, the attempt, the head, the tree, the artifact manifest and the
+    workflow content that ran all come from outside the document, and the
+    candidate checkout - when it is present - is re-digested so the manifest is
+    recomputed rather than believed.
+
+    Returns the observed facts, or raises Refusal. There is no partial credit:
+    the first divergence refuses, naming the field.
+    """
+    source = document["source"]
+    verification = document["attestation"]["verification"]
+    if readback.get("error"):
+        raise Refusal("run-readback-unavailable", str(readback["error"]))
+    if readback.get("head_sha") != source["sha"]:
+        raise Refusal(
+            "authenticated-head-mismatch",
+            "the run's head is %s but the document claims %s"
+            % (readback.get("head_sha"), source["sha"]),
+        )
+    if readback.get("tree_sha") != source["tree"]:
+        raise Refusal(
+            "authenticated-tree-mismatch",
+            "the run's tree is %s but the document claims %s"
+            % (readback.get("tree_sha"), source["tree"]),
+        )
+    if int(readback.get("run_attempt") or 0) != int(document["producer"]["run_attempt"]):
+        raise Refusal(
+            "authenticated-attempt-mismatch",
+            "the run's attempt is %s but the document claims %s"
+            % (readback.get("run_attempt"), document["producer"]["run_attempt"]),
+        )
+    if readback.get("event") != "pull_request":
+        raise Refusal(
+            "authenticated-event-mismatch",
+            "the run's event is %r, which cannot authorize a merge" % (readback.get("event"),),
+        )
+    if readback.get("conclusion") not in (None, "success"):
+        raise Refusal(
+            "authenticated-run-not-successful",
+            "the run concluded %r" % (readback.get("conclusion"),),
+        )
+    workflow_path = str(load_pin()["attestationWorkflow"])
+    if readback.get("workflow_path") not in (None, workflow_path):
+        raise Refusal(
+            "authenticated-workflow-mismatch",
+            "the run executed %r, not the pinned attestation workflow %r"
+            % (readback.get("workflow_path"), workflow_path),
+        )
+    if readback.get("workflow_sha256") is not None:
+        pinned = sha256_file(REPO_ROOT / workflow_path)
+        if readback["workflow_sha256"] != pinned:
+            raise Refusal(
+                "authenticated-workflow-content-mismatch",
+                "the workflow content that ran is not the pinned protected workflow content",
+            )
+    if readback.get("manifest_sha256") is not None:
+        if readback["manifest_sha256"] != document["inputs"]["manifest_sha256"]:
+            raise Refusal(
+                "authenticated-manifest-mismatch",
+                "the run's artifact manifest is %s but the document claims %s"
+                % (readback["manifest_sha256"], document["inputs"]["manifest_sha256"]),
+            )
+    if candidate_root is not None:
+        root = Path(candidate_root)
+        checkout_head = git_object(root, "HEAD", "commit")
+        checkout_tree = git_object(root, "HEAD", "tree")
+        if checkout_head != source["sha"] or checkout_tree != source["tree"]:
+            raise Refusal(
+                "candidate-checkout-mismatch",
+                "the candidate checkout is %s/%s, not the attested %s/%s"
+                % (checkout_head, checkout_tree, source["sha"], source["tree"]),
+            )
+        manifest_digest, _, _ = tree_manifest(root)
+        if manifest_digest != document["inputs"]["manifest_sha256"]:
+            raise Refusal(
+                "candidate-manifest-mismatch",
+                "the candidate checkout digest %s is not the attested manifest %s"
+                % (manifest_digest, document["inputs"]["manifest_sha256"]),
+            )
+    if not verification["protected_ref_readback"]["verifier_checkout_ancestor"]:
+        raise Refusal(
+            "protected-ref-ancestry-unproven",
+            "the verifier checkout is not proven to be an ancestor of the protected ref",
+        )
+    ancestry = readback.get("verifier_ancestor")
+    if ancestry is not None:
+        if ancestry is not True:
+            raise Refusal(
+                "authenticated-ancestry-mismatch",
+                "the independent readback does not place the verifier checkout in the protected ref's history",
+            )
+        observed = readback.get("protected_head_sha")
+        if observed and observed != verification["protected_ref_readback"]["observed_head_sha"]:
+            raise Refusal(
+                "authenticated-protected-head-mismatch",
+                "the protected ref head is %s but the document claims %s"
+                % (observed, verification["protected_ref_readback"]["observed_head_sha"]),
+            )
+    return {
+        "head_sha": readback["head_sha"],
+        "tree_sha": readback["tree_sha"],
+        "run_attempt": int(readback["run_attempt"]),
+        "event": readback["event"],
+        "workflow_path": readback.get("workflow_path") or workflow_path,
+        "verifier_ancestor": ancestry,
+    }
+
+
+def consumer_readback(
+    repo_slug: str,
+    run_id: str,
+    protected_ref: str,
+    workflow_path: str,
+    pull_request_ref: str,
+    token_env: str = "GH_TOKEN",
+) -> Dict[str, Any]:
+    """Independently re-read everything an eligible claim depends on.
+
+    Read-only, and read from GitHub rather than from the document: the run's own
+    head/tree/attempt/event/conclusion, the workflow path it executed, the digest
+    of the workflow content at the pull request merge ref, that the verifier
+    checkout is in the protected ref's history, and the protected ref's head.
+    """
+    env = dict(os.environ)
+    if not env.get(token_env):
+        return {"error": "no %s in the environment, so the run cannot be read back" % token_env}
+
+    def api(path: str) -> Any:
+        completed = subprocess.run(
+            ["gh", "api", path], check=False, capture_output=True, text=True, env=env
+        )
+        if completed.returncode != 0:
+            return {"error": "gh api %s: %s" % (path, (completed.stderr or "").strip())}
+        try:
+            return json.loads(completed.stdout)
+        except ValueError as error:
+            return {"error": "gh api %s returned unreadable JSON: %s" % (path, error)}
+
+    run = api("repos/%s/actions/runs/%s" % (repo_slug, run_id))
+    if not isinstance(run, dict) or "error" in run:
+        return {"error": (run or {}).get("error", "run %s is not readable" % run_id)}
+    # A run id that does not exist must never authenticate anything.
+    if str(run.get("id") or "") != str(run_id):
+        return {"error": "the API does not know run %s" % run_id}
+
+    head_sha = str(run.get("head_sha") or "")
+    if not head_sha:
+        return {"error": "run %s carries no head_sha" % run_id}
+    commit = api("repos/%s/git/commits/%s" % (repo_slug, head_sha))
+    if not isinstance(commit, dict) or "error" in commit:
+        return {"error": (commit or {}).get("error", "commit %s is not readable" % head_sha)}
+    tree_sha = str((commit.get("tree") or {}).get("sha") or "")
+
+    workflow_sha = None
+    if pull_request_ref:
+        # The workflow definition a pull_request run executes comes from the
+        # merge of the pull request into its base, so that is what must equal the
+        # pinned content.
+        reference = pull_request_ref.replace("/head", "/merge")
+        content = api("repos/%s/contents/%s?ref=%s" % (repo_slug, workflow_path, reference))
+        if isinstance(content, dict) and not content.get("error"):
+            encoded = str(content.get("content") or "").replace("\n", "")
+            try:
+                workflow_sha = sha256_bytes(__import__("base64").b64decode(encoded))
+            except (ValueError, TypeError):
+                return {"error": "the workflow content returned for %s is unreadable" % reference}
+        else:
+            return {
+                "error": "the workflow content that ran (%s at %s) is not readable: %s"
+                % (workflow_path, reference, (content or {}).get("error", ""))
+            }
+
+    branch = protected_ref.split("/")[-1]
+    ref_payload = api("repos/%s/git/ref/heads/%s" % (repo_slug, branch))
+    protected_head = ""
+    if isinstance(ref_payload, dict) and not ref_payload.get("error"):
+        protected_head = str((ref_payload.get("object") or {}).get("sha") or "")
+
+    verifier = ""
+    comparison_status = None
+    return {
+        "head_sha": head_sha,
+        "tree_sha": tree_sha,
+        "run_attempt": int(run.get("run_attempt") or 0),
+        "event": str(run.get("event") or ""),
+        "conclusion": run.get("conclusion"),
+        "workflow_path": str(run.get("path") or ""),
+        "workflow_sha256": workflow_sha,
+        "protected_head_sha": protected_head,
+        "verifier_ancestor": comparison_status,
+        "verifier": verifier,
+    }
+
+
+def authenticated_readback(
+    document: Any,
+    repo_slug: str,
+    verifier_root: Path,
+    token_env: str = "GH_TOKEN",
+) -> Dict[str, Any]:
+    """Complete the consumer readback with the verifier-ancestry comparison."""
+    verification = document["attestation"]["verification"]
+    protected_ref = verification["protected_ref"]
+    readback = consumer_readback(
+        repo_slug,
+        str(document["producer"]["run_id"]),
+        protected_ref,
+        str(load_pin()["attestationWorkflow"]),
+        str(document["source"]["ref"]),
+        token_env,
+    )
+    if readback.get("error"):
+        return readback
+    verifier_sha = verification["verifier_checkout_sha"]
+    protected_head = readback.get("protected_head_sha") or ""
+    if not protected_head:
+        return {"error": "the protected ref %s head is not readable" % protected_ref}
+    compare = subprocess.run(
+        [
+            "gh",
+            "api",
+            "repos/%s/compare/%s...%s" % (repo_slug, verifier_sha, protected_head),
+            "--jq",
+            ".status",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=dict(os.environ),
+    )
+    if compare.returncode != 0:
+        return {
+            "error": "compare %s...%s unreadable: %s"
+            % (verifier_sha[:12], protected_head[:12], (compare.stderr or "").strip())
+        }
+    status = compare.stdout.strip()
+    readback["verifier_ancestor"] = status in ("ahead", "identical")
+    readback["verifier"] = verifier_sha
+    return readback
+
+
+def consume(
+    document: Any,
+    repo_slug: str,
+    candidate_head: str,
+    candidate_tree: str,
+    require_merge_eligible: bool,
+    readback: Optional[Dict[str, Any]] = None,
+    candidate_root: Optional[Path] = None,
+    authenticated: bool = False,
+) -> Dict[str, Any]:
+    """Return a verdict or raise Refusal. Never returns a green by omission.
+
+    Eligibility is decided here and only here, and only from an independently
+    read-back execution. A caller that supplies no authoritative readback gets a
+    review-only verdict at best: `attest.py` refuses to promote a self-declared
+    claim, which is what the pre-adoption consumer did when it trusted
+    `acceptance.merge_eligible` and `verification.verified` as written.
+    """
+    facts = document_consistency(document, repo_slug, candidate_head, candidate_tree)
+    producer = document["producer"]
+    verification = document["attestation"]["verification"]
+    acceptance = document["acceptance"]
+
+    if facts["claimed_eligible"]:
+        if not authenticated or readback is None:
+            raise Refusal(
+                "unauthenticated-eligible-claim",
+                "a merge-eligible claim must be authenticated against the run itself; "
+                "self-declared eligibility is refused rather than downgraded",
+            )
+        authenticate(document, readback, repo_slug, candidate_root)
+        eligible = True
+        verdict_reason = (
+            "merge-eligible: the run, attempt, head, tree, artifact manifest, workflow content "
+            "and protected-ref ancestry were read back independently by the consumer"
+        )
+    else:
+        if readback is not None and authenticated:
+            authenticate(document, readback, repo_slug, candidate_root)
+            verdict_reason = "review-only: independently authenticated, and the producer did not claim eligibility"
+        else:
+            verdict_reason = (
+                "review-only: no authoritative readback was supplied to the consumer, so this "
+                "document is a claim and cannot authorize anything"
+            )
+        eligible = False
 
     if require_merge_eligible and not eligible:
         raise Refusal("ineligible", acceptance["reason"])
@@ -301,7 +652,10 @@ def consume(
         "tree_sha": candidate_tree,
         "run_id": producer["run_id"],
         "run_attempt": producer["run_attempt"],
-        "reason": acceptance["reason"],
+        "authenticated": bool(authenticated),
+        "verifier_checkout_sha": verification["verifier_checkout_sha"],
+        "reason": verdict_reason[:256],
+        "producer_reason": acceptance["reason"],
     }
 
 
@@ -364,7 +718,25 @@ def produce(
     out_path: Path,
     readback_override: Optional[Path],
     protected_ref: Optional[str],
+    offline_test: bool = False,
 ) -> Dict[str, Any]:
+    # The readback stand-in exists so the controls can run without network or
+    # credentials. It is therefore an offline-test affordance and nothing else:
+    # accepting it from an ordinary invocation would let any caller hand the
+    # producer the identity it is supposed to verify, and accepting it inside
+    # GitHub Actions would let a workflow substitute a fabricated run.
+    if readback_override is not None:
+        if not offline_test:
+            raise Refusal(
+                "readback-requires-offline-test",
+                "a supplied readback is a test stand-in; pass --offline-test to accept one",
+            )
+        if os.environ.get("GITHUB_ACTIONS", "") == "true":
+            raise Refusal(
+                "offline-readback-in-hosted-run",
+                "a hosted workflow run must read the run identity back from the GitHub API",
+            )
+
     pin = load_pin()
     pinned = [str(path) for path in pin["pinnedPaths"]]
 
@@ -406,19 +778,80 @@ def produce(
     candidate_head_sha = candidate_head_sha or git_object(candidate_root, "HEAD", "commit")
 
     # 1. Does this candidate change the verifier that is judging it?
+    #
+    # The diff base is derived here, from the candidate checkout's own view of the
+    # protected branch, and never taken from the caller. A caller-chosen base is
+    # the difference between "does this pull request change the verifier?" and
+    # "can this pull request make the question go away": passing the candidate
+    # head as its own base empties the diff, so the answer would be no for every
+    # pull request. The supplied value is therefore only cross-checked, and a base
+    # that equals the candidate head is a named refusal.
     candidate_changed_pinned: List[str] = []
-    base_sha = os.environ.get("CANDIDATE_BASE_SHA", "")
-    if base_sha:
+    branch = ref.split("/")[-1] if ref else ""
+    merge_base = ""
+    if branch:
         try:
-            touched = set(changed_paths(candidate_root, base_sha, candidate_head_sha))
+            merge_base = git(
+                candidate_root, "merge-base", candidate_head_sha, "origin/" + branch
+            ).strip()
+        except Refusal as error:
+            problems.append(
+                "cannot derive the diff base from origin/%s: %s" % (branch, error.detail)
+            )
+    else:
+        problems.append("no protected ref to derive a diff base from")
+
+    caller_base = os.environ.get("CANDIDATE_BASE_SHA", "").strip()
+    if caller_base == candidate_head_sha and caller_base:
+        # Refused outright rather than recorded as a problem: a self-referential
+        # base is not a context detail, it is the shape of an attempt to make the
+        # verifier answer "this pull request changes nothing".
+        raise Refusal(
+            "self-referential-base",
+            "the caller-supplied base is the candidate head, so the diff would be empty and "
+            "every pinned-verifier change would be invisible",
+        )
+    if caller_base and not is_ancestor(candidate_root, caller_base, candidate_head_sha):
+        raise Refusal(
+            "caller-base-not-ancestor",
+            "the caller-supplied base %s is not an ancestor of the candidate head"
+            % caller_base[:12],
+        )
+
+    if merge_base:
+        try:
+            touched = set(changed_paths(candidate_root, merge_base, candidate_head_sha))
             candidate_changed_pinned = sorted(touched.intersection(pinned))
         except Refusal as error:
             problems.append("candidate diff unavailable: %s" % error.detail)
+        if merge_base == candidate_head_sha:
+            problems.append(
+                "the candidate head is the merge base, so the protected ref does not contain it"
+            )
     if candidate_changed_pinned:
         problems.append(
             "candidate changes its own pinned verifier set: %s"
             % ", ".join(candidate_changed_pinned[:4])
         )
+
+    # 1b. The workflow that ran must be the pinned workflow. The verifier compares
+    # the candidate's copy with its own, so a pull request cannot rewrite the
+    # pipeline whose verdict it wants; the consumer re-checks the content that
+    # actually ran against the GitHub API.
+    workflow_rel = str(pin["attestationWorkflow"])
+    verifier_workflow = verifier_root / workflow_rel
+    candidate_workflow = candidate_root / workflow_rel
+    workflow_digest = ""
+    if not verifier_workflow.is_file():
+        problems.append("the protected checkout does not carry %s" % workflow_rel)
+    else:
+        workflow_digest = sha256_file(verifier_workflow)
+        if not candidate_workflow.is_file():
+            problems.append("the candidate does not carry the pinned workflow %s" % workflow_rel)
+        elif sha256_file(candidate_workflow) != workflow_digest:
+            problems.append(
+                "candidate changes the protected attestation workflow that judges it"
+            )
 
     # 2. Is the verifier actually the protected copy, and is it an ancestor?
     verifier_checkout_sha = ""
@@ -472,6 +905,16 @@ def produce(
         )
     if readback.get("event") not in (None, event_name):
         problems.append("readback event %s != %s" % (readback.get("event"), event_name))
+
+    # `source_bound` states the narrow fact `proof` is allowed to assert: the run's
+    # readback named exactly the source this document describes. It does not mean
+    # the run was accepted - that is `verification.verified` - so a document that the
+    # verifier refused is still a truthful, contract-valid record of a bound run.
+    source_bound = bool(
+        readback_head == candidate_head_sha
+        and readback_tree == candidate_tree_sha
+        and str(readback_attempt) == str(run_attempt)
+    )
 
     now = utc_now()
     # `verified` is what this run observed. `merge_eligible` is a separate,
@@ -587,7 +1030,7 @@ def produce(
         },
         "proof": {
             "execution_observed": True,
-            "source_bound": bool(verified),
+            "source_bound": source_bound,
             "does_not_prove": list(NONCLAIMS),
         },
     }
@@ -624,6 +1067,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     consume_parser.add_argument("--repo-slug", default="theory-cloud/TableTheory")
     consume_parser.add_argument("--candidate-head", required=True)
     consume_parser.add_argument("--candidate-tree", required=True)
+    consume_parser.add_argument(
+        "--candidate-root",
+        help="the candidate checkout; when given, its tree and manifest are re-digested",
+    )
+    consume_parser.add_argument(
+        "--api-fixture",
+        help="offline stand-in for the GitHub API readback; requires --offline-test",
+    )
+    consume_parser.add_argument(
+        "--offline-test",
+        action="store_true",
+        help="permit an offline stand-in instead of the live GitHub API; refused in a hosted run",
+    )
     consume_parser.add_argument("--require-merge-eligible", action="store_true")
     consume_parser.add_argument("--json", action="store_true")
 
@@ -633,6 +1089,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     produce_parser.add_argument("--out", required=True)
     produce_parser.add_argument("--readback")
     produce_parser.add_argument("--protected-ref")
+    produce_parser.add_argument("--offline-test", action="store_true")
 
     args = parser.parse_args(argv)
 
@@ -648,19 +1105,52 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         if args.command == "consume":
             document = json.loads(Path(args.attestation).read_text(encoding="utf-8"))
+            readback: Optional[Dict[str, Any]] = None
+            authenticated = False
+            if args.api_fixture:
+                if not args.offline_test:
+                    raise Refusal(
+                        "api-fixture-requires-offline-test",
+                        "a supplied readback is a test stand-in; pass --offline-test to accept one",
+                    )
+                if os.environ.get("GITHUB_ACTIONS", "") == "true":
+                    raise Refusal(
+                        "offline-readback-in-hosted-run",
+                        "a hosted workflow run must read the run identity back from the GitHub API",
+                    )
+                readback = json.loads(Path(args.api_fixture).read_text(encoding="utf-8"))
+                authenticated = True
+            elif args.require_merge_eligible or document.get("acceptance", {}).get(
+                "merge_eligible"
+            ):
+                # Eligibility is only decided from a live readback. Without a token
+                # the consumer cannot authenticate, and an unauthenticated
+                # eligibility claim is refused rather than trusted.
+                if document.get("acceptance", {}).get("merge_eligible") is True:
+                    readback = authenticated_readback(document, args.repo_slug, REPO_ROOT)
+                    authenticated = readback.get("error") is None
             verdict = consume(
                 document,
                 args.repo_slug,
                 args.candidate_head,
                 args.candidate_tree,
                 args.require_merge_eligible,
+                readback=readback,
+                candidate_root=Path(args.candidate_root) if args.candidate_root else None,
+                authenticated=authenticated,
             )
             if args.json:
                 print(json.dumps(verdict, sort_keys=True))
             else:
                 print(
-                    "attestation-consume: %s (%s, run %s attempt %s)"
-                    % (verdict["verdict"], verdict["trust_class"], verdict["run_id"], verdict["run_attempt"])
+                    "attestation-consume: %s (%s, run %s attempt %s, authenticated=%s)"
+                    % (
+                        verdict["verdict"],
+                        verdict["trust_class"],
+                        verdict["run_id"],
+                        verdict["run_attempt"],
+                        verdict["authenticated"],
+                    )
                 )
             return EXIT_OK if verdict["verdict"] == "eligible" else EXIT_REVIEW_ONLY
 
@@ -671,6 +1161,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 Path(args.out),
                 Path(args.readback) if args.readback else None,
                 args.protected_ref,
+                offline_test=bool(args.offline_test),
             )
             accepted = document["acceptance"]["merge_eligible"]
             print(

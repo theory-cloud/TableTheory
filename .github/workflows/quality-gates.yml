@@ -70,29 +70,40 @@ jobs:
           bash scripts/verify-protected-verifier-pin.sh --self-test
           bash scripts/test-evidence-attestation-policy.sh
           bash scripts/test-evidence-isolation-policy.sh
+          bash scripts/test-contained-collection-policy.sh
+
+      # The migration boundary, enforced against the tree rather than described:
+      # a committed record keeps being verified by its own gate, and can never
+      # present itself as an execution attestation.
+      - name: Sweep the committed evidence tree for the migration boundary
+        run: python3 scripts/attestation/attestation_gate.py legacy --evidence-root gov-infra/evidence
 
       - name: Verify the recorded rubric
-        run: bash scripts/evidence/verify-gate.sh --gate rubric --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64
 
-      # The rubric composes the product gates it re-checks; these three records
-      # carry proofs it does not consume (the per-line package suites and the
-      # local examples harness), so they are verified here. check-policy.py fails
-      # when any declared gate profile has neither path, which is what keeps a
+      # The rubric composes the product gates it re-checks; these records carry
+      # proofs it does not consume (the per-line package suites and the local
+      # examples harness), so they are verified here. check-policy.py fails when any
+      # declared gate profile has neither path, which is what keeps a
       # produced-but-unverified record out of the tree.
+      #
+      # The profile names are the producing path, not a label of convenience: every
+      # gate is produced inside the contained Linux arm64 toolchain image, so every
+      # step names the profile that image produces. No gate runs on the host.
       - name: Verify the recorded TypeScript suite
-        run: bash scripts/evidence/verify-gate.sh --gate ts --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate ts --profile linux-arm64
 
       - name: Verify the recorded Python suite
-        run: bash scripts/evidence/verify-gate.sh --gate py --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate py --profile linux-arm64
 
       - name: Verify the recorded examples harness
-        run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile linux-arm64
 
-      # Floor records prove the supported runtimes the default host cannot: they
-      # are produced in digest-pinned Linux arm64 containers
-      # (scripts/evidence/floor-run.sh) and verified here under their own tracked
-      # profile name, so a changed floor or a changed input invalidates only that
-      # proof.
+      # Floor records prove the supported runtimes: each is produced in the floor
+      # profile's own digest-pinned toolchain image through the contained path
+      # (scripts/evidence/contained-collect.sh) and verified here under its own
+      # tracked profile name, so a changed floor or a changed input invalidates only
+      # that proof.
       - name: Verify the recorded Node 22 floor
         run: bash scripts/evidence/verify-gate.sh --gate ts --profile floor-node22
 

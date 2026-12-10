@@ -93,13 +93,48 @@ changes the pinned verifier set.
 workflow that is the protected base checkout — so a candidate can never enable its
 own eligibility, and a candidate-side copy of the policy is simply never read.
 
-- **R3-3a (this phase)** declares `consumerEnabled: false`. The workflow still runs
-  the whole protected verification and records exactly what it observed
-  (`verification.verified`, run/attempt/head/tree/manifest readback, verifier
-  ancestry), but the result is review-only and says which phase it belongs to.
-- **R3-3b** flips the policy and adds the consumer step, in a change judged by this
-  verifier. That is the only way to obtain an eligible attestation, and it is a
-  reviewed one-line policy change rather than an inference.
+- **R3-3a** declared `consumerEnabled: false`: the workflow ran the whole protected
+  verification and recorded exactly what it observed, but the result was review-only.
+- **R3-3b (this phase)** flips the policy and lands the consumer, in a change judged
+  by the verifier R3-3a established.
+
+Both phases are ordinary reviewed changes. Neither is a code path that infers its
+own authority, and a candidate-side copy of the policy is never read.
+
+## The consumer decides eligibility, and it authenticates rather than reads
+
+`attestation.verification.verified` and `acceptance.merge_eligible` are **claims**.
+A claim is only as good as the readback behind it, so the consumer re-derives
+everything it needs from outside the document:
+
+| what the consumer re-reads | from | refused reason on disagreement |
+| --- | --- | --- |
+| run head, tree, attempt, event, conclusion | `GET /repos/{repo}/actions/runs/{id}` | `authenticated-*-mismatch` |
+| the workflow that ran | `run.path` plus the workflow content at `refs/pull/<n>/merge` | `authenticated-workflow-mismatch`, `authenticated-workflow-content-mismatch` |
+| the artifact manifest | the candidate checkout's own tracked files, re-digested | `candidate-manifest-mismatch` |
+| verifier ancestry in the protected ref | `GET /repos/{repo}/compare/{verifier}...{protected}` | `authenticated-ancestry-mismatch` |
+| that the candidate checkout is the attested content | `git rev-parse HEAD` / `^{tree}` in the candidate checkout | `candidate-checkout-mismatch` |
+
+A document that claims eligibility and cannot be authenticated is **refused**, not
+downgraded: `unauthenticated-eligible-claim`. That is the difference between the
+pre-adoption consumer, which accepted a fully forged but contract-valid document,
+and this one.
+
+The offline stand-in (`--api-fixture`) exists for the controls only. It requires
+`--offline-test` and is refused when `GITHUB_ACTIONS=true`, exactly like the
+producer's `--readback`. A hosted run must read the run back from the API.
+
+## The producer derives its own diff base
+
+The producer needs one answer: *does this candidate change the verifier that is
+judging it?* Answering it with a caller-supplied base makes the answer controllable
+— passing the candidate head as its own base empties the diff, so every
+verifier-changing pull request would look unchanged. The base is therefore derived
+from the candidate checkout's own view of the protected branch (`git merge-base`
+against `origin/<base>`), and a caller-supplied base that equals the candidate head
+is refused by name (`self-referential-base`). The candidate's copy of the pinned
+workflow must also equal the protected copy, so the pipeline that produces the
+verdict cannot be rewritten by the pull request it judges.
 
 ### Bootstrap
 
@@ -120,10 +155,11 @@ judges it, so:
   decision;
 - `scripts/verify-protected-verifier-pin.sh` reports a pull request that changes any
   pinned path and names the two-step path (land the verifier change under the
-  current verifier, then let the next pull request run under the new one). In this
-  phase the guard ships with its self-test only; making it a lane is the adopting
-  phase's change, because a pull request that lands the guard necessarily touches
-  pinned paths and would otherwise refuse the bootstrap it protects;
+  current verifier, then let the next pull request run under the new one). It is a
+  lane in `release-hygiene.yml` (before the lane's own verdicts, comparing the pull
+  request base with its head) and its `--self-test` also refuses the enforcement
+  surfaces — `quality-gates.yml`, `release-hygiene.yml` and the consumer — so a
+  candidate cannot remove the check that judges it;
 - `isolated_run.py` records the pinned verifier *revision* in force rather than its
   own tree, because a candidate cannot verify itself.
 
@@ -144,12 +180,149 @@ python3 scripts/validate-execution-attestation-v0_1-fixtures.py
 bash scripts/attestation/attest.sh validate <attestation.json>
 
 # decide a candidate: exit 0 eligible, 3 review-only, 1 refused
-bash scripts/attestation/attest.sh consume --attestation <doc> \
-  --candidate-head <sha> --candidate-tree <sha> --require-merge-eligible
+# (`--api` authenticates against GitHub; without it an eligibility claim is refused)
+bash scripts/attestation/attestation_gate.py consume --attestation <doc> \
+  --candidate-head <sha> --candidate-tree <sha> --candidate-root <dir> \
+  --api --require-merge-eligible
 
 # report a candidate that changes the verifier judging it
 bash scripts/verify-protected-verifier-pin.sh --base <sha> --head <sha>
+
+# sweep the committed evidence tree for the migration boundary
+python3 scripts/attestation/attestation_gate.py legacy --evidence-root gov-infra/evidence
+
+# bind release evidence to the content being released (rows 12/13)
+bash scripts/attestation/release-evidence.sh --release-commit <sha>
 ```
+
+## Contained collection: what produces a validation record
+
+A validation record is only worth what its execution was worth, so the collector
+does not execute anything itself. `scripts/evidence/validation_evidence.py`
+delegates every approved command to `scripts/attestation/isolated_run.py`, and there
+is no host fallback: a caller with no runner is refused by name.
+
+The run is split into two declared phases that share one topology
+(`.github/trust/isolation.json`):
+
+| | capture (provisioning) | execute (evidence) |
+| --- | --- | --- |
+| gate network | internal + egress | **internal only** |
+| authority network | internal + egress | **internal only** |
+| writes a record | no | yes |
+
+A gate container is never attached to anything but the internal network it shares
+with the declared services, and the internal network has no route off the host. The
+only process that can reach an origin is the replay authority
+(`scripts/evidence/mirror/server.py`), and only during capture. That is how a gate
+set that installs packages and reads advisory data can execute with no egress:
+
+* **package traffic** — Go modules, npm packages and Python distributions are
+  fetched, during capture, either through the authority (Go modules, npm, PyPI) or
+  into run-scoped caches that the execute phase reuses. The authority serves a
+  closed set of six declared origins (`scripts/evidence/mirror/upstreams.json`) and
+  rewrites absolute artifact URLs onto itself, so a client that follows a wheel or
+  tarball link stays on the host it can reach.
+* **absolute URLs a lock file pins** — `py/uv.lock` names its artifacts by full
+  URL (`https://files.pythonhosted.org/...`), and `uv sync --frozen` follows the
+  lock rather than the index, so rewriting the served pages is not enough: the
+  request arrives with the bare artifact path and names its origin only in its
+  `Host` header. The authority maps that host onto the declared origin it serves
+  (`serves` in the upstream declaration), keys the request by that canonical
+  spelling so both ways of addressing one artifact are one closure entry, and the
+  runner pins every served host at the authority's address in both phases. The
+  name therefore resolves to the process that holds the closure, never to a public
+  answer, and the isolation probe asserts exactly that. Because the scheme decides
+  the port, the authority also answers https on the port the declaration names
+  (`tlsPort`), with a certificate it mints into the run's own closure on first use
+  — no key material is committed, every run gets its own — and the client is told
+  to trust that one host by name (`UV_INSECURE_HOST`). A host the declaration does
+  not name is refused by name in both phases.
+* **advisory traffic** — `npm audit`, `pip-audit` and `govulncheck` read the same
+  authority (`npm_config_registry`, `PIP_AUDIT_OSV_URL`, `GOVULNDB`), so their
+  data is captured in the provisioning phase and replayed, byte-identically, from
+  the checksum-pinned closure. A request the closure does not hold fails closed
+  rather than reaching the network.
+* **the closure stays closed while capturing** — the set of six declared origins
+  binds the capture phase, not just the replay phase, and that is a property of the
+  connection rather than of the request. The authority opens its upstream
+  connection to the origin the declaration names, so the only thing a request
+  contributes is the path it asked for; a remainder that spells a scheme or an
+  authority is refused by name (`request-address`) instead of being handed to a
+  connection. A redirect is followed by the authority rather than by the client,
+  and only onto another origin the same declaration names — an index handing its
+  artifacts to the file host it also declares is followed, and an answer that
+  points anywhere else is refused (`redirect-origin`) before anything is fetched.
+  Both rules are exercised by `scripts/test-contained-collection-policy.sh` against
+  a declared origin and one deliberately undeclared origin whose hit count has to
+  stay empty. The listener that serves https names a TLS 1.2 floor rather than
+  taking whatever a library default still permits.
+* **the backend** — DynamoDB Local runs as a service container on the internal
+  network, so a suite reaches it by name and never asks the gate for a socket.
+* **a service is reached by the pin, never by the runtime resolver** — a gate is
+  handed one hosts entry per declared name, pointing at the address the runner read
+  back from the runtime, and the closed resolver answers nothing else. Readiness is
+  observed the same way, from a container that carries the same pin, so "the
+  service is up" is a statement about the address the gate will use rather than
+  about a name service that happens to answer on one machine and not another.
+
+The closure is pinned: `mirror finalize` writes a manifest of every request it
+answered against the sha256 of the body it served, and an execute phase refuses a
+closure that was never finalized (`closure-not-provisioned`).
+
+The toolchain is pinned the same way (`scripts/evidence/toolchain-lock.json`):
+base images by index digest, the Go release the repository declares by sha256,
+Node and Python from their pinned images, `uv` and the linters at the versions the
+rubric pins. `scripts/evidence/build-toolchains.sh` builds one image per proof
+profile and stamps the lock's digest into a label; the runner refuses an image whose
+label is not the lock in force (`image-lock-mismatch`).
+
+Two consequences worth stating plainly:
+
+* the recorded `environment` is the **container's own probe**, so a record cannot
+  be produced for a platform it did not run on: every gate is produced by a
+  digest-pinned image of its own profile, and a floor cannot be relabelled by
+  asking for it on the wrong host;
+* **no gate declares host execution.** The last one that did, `examples-local`,
+  ran its harness as a child process of the trusted host and started a container
+  runtime from inside it. It is now an ordinary contained gate: the harness runs
+  in the toolchain image, its four backends are service containers on the run's
+  internal network, and the Lambda handlers execute under the runtime interface
+  emulator extracted from the pinned runtime images. `CONTAINED_RUNNERS` in
+  `scripts/evidence/validation_evidence.py` accepts only `isolated`, and a gate
+  that declares any other runner is refused by name rather than executed.
+
+Operator surface:
+
+```bash
+# build (or verify) the pinned toolchain family
+bash scripts/evidence/build-toolchains.sh
+bash scripts/evidence/build-toolchains.sh --check
+
+# produce a profile's records: capture, execute with no egress, verify
+bash scripts/evidence/contained-collect.sh --profile linux-arm64
+bash scripts/evidence/contained-collect.sh --profile floor-node22 --run <dir>
+
+# inspect the phases without running a gate
+python3 scripts/evidence/validation_evidence.py probe --profile floor-py3.12
+```
+
+Policy tests: `scripts/test-contained-collection-policy.sh` (encoded assertions
+always; runtime assertions against a stubbed or real runtime, reported by name) and
+`scripts/test-evidence-isolation-policy.sh` (39 controls over the container argument
+vector, the environment filter and the refusal paths).
+
+## Release evidence is bound to the released content
+
+A release note cites evidence, and a pre-attestation record describes a tree only by
+label. `release.yml` and `prerelease.yml` therefore bind the release to the
+protected attestation of the pull request that produced the released commit, and
+require that attestation to name the released commit's **tree** and to still read
+back (run, attempt, head, tree, manifest, ancestry). Merge eligibility is not the
+question there — a promotion head legitimately carries the verifier it is
+promoting, and demanding eligibility would deadlock every promotion. A legacy
+record, a missing artifact, a failed or unverified run, or evidence for other
+content refuses the release with its own reason.
 
 Policy tests: `scripts/test-evidence-attestation-policy.sh`,
 `scripts/test-evidence-isolation-policy.sh`, and

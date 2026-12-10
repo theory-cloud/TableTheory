@@ -29,7 +29,11 @@ fail() {
 
 # Positive control: the documented default keeps working, and the probe argument
 # is quoted so a shell would see one word.
-valid="$(make -n docker-up 2>&1)" || {
+# The variable is removed from the environment for this case: a contained run
+# declares DYNAMODB_ENDPOINT for the gate, and make prefers an environment value to
+# the Makefile's own default, which would test the declaration rather than the
+# default this control is about.
+valid="$(env -u DYNAMODB_ENDPOINT make -n docker-up 2>&1)" || {
   printf '%s\n' "${valid}"
   fail "the default endpoint must still expand"
 }
