@@ -795,6 +795,18 @@ expect_exit 1 "an eligible document is refused for a different candidate head" \
 #     the release lane all stay refusals, and the review-only refusal is the same
 #     reason it was.
 # ---------------------------------------------------------------------------
+# digest_of <path> -> the lowercase sha256 hex digest of a file, computed with the
+# same primitive the verifier uses so the controls add no tool dependency of their
+# own.
+digest_of() {
+  python3 - "$1" <<'PY_DIGEST'
+import hashlib
+import sys
+
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY_DIGEST
+}
+
 make_candidate_workflow() { # make_candidate_workflow <dir>
   local dir="$1"
   git "${git_identity[@]}" -c init.defaultBranch=main init -q "${dir}"
@@ -845,8 +857,8 @@ else
 fi
 # Non-vacuity: the candidate really does carry different workflow content, so the
 # attributability controls below cannot pass by accident.
-protected_workflow_digest="$(shasum -a 256 .github/workflows/protected-evidence-attestation.yml | cut -d' ' -f1)"
-candidate_workflow_digest="$(shasum -a 256 "${candidate_workflow}/.github/workflows/protected-evidence-attestation.yml" | cut -d' ' -f1)"
+protected_workflow_digest="$(digest_of .github/workflows/protected-evidence-attestation.yml)"
+candidate_workflow_digest="$(digest_of "${candidate_workflow}/.github/workflows/protected-evidence-attestation.yml")"
 if [[ "${protected_workflow_digest}" != "${candidate_workflow_digest}" ]]; then
   pass "the workflow-change control candidate carries different workflow content from the protected copy"
 else
