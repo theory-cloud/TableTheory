@@ -1213,6 +1213,101 @@ PY
     fail "runtime: the probe failed the runner's own topology (exit ${status}: ${output:0:300})"
   fi
   rm -f "${probe_path}"
+
+  # Readiness must be observed the way a gate observes a service.
+  #
+  # A gate never asks the runtime to resolve a service: it is handed one hosts
+  # entry per declared name. Readiness used to ask anyway - a bare name from a
+  # container on the internal network - and a hosted runner answered that
+  # differently from the machine the path was built on, so the CI producer refused
+  # its first command with "service-not-ready" while the same run passed locally.
+  # The control reproduces exactly that shape: a service container that is running
+  # and listening, under a name the runtime resolver does not answer.
+  readiness_name="tt-control-readiness-$$"
+  readiness_host="evidence-mirror"
+  docker run -d --name "${readiness_name}" --network "${internal_net}" \
+    --entrypoint python3 "${control_image}" \
+    -c 'import http.server,socketserver
+socketserver.TCPServer.allow_reuse_address = True
+socketserver.TCPServer(("0.0.0.0", 8731), http.server.SimpleHTTPRequestHandler).serve_forever()' \
+    >/dev/null
+  readiness_report="$(python3 - "${internal_net}" "${readiness_name}" "${readiness_host}" "${control_image}" <<'PY'
+import json
+import subprocess
+import sys
+
+network, container, host, image = sys.argv[1:5]
+sys.path.insert(0, "scripts/attestation")
+import isolated_run as module
+
+report = {"host": host}
+try:
+    policy = module.load_policy()
+    address = module.service_address(container, network)
+    report["address"] = address
+    argv = module.readiness_probe_argv(policy, host, address, 8731, network, image)
+    report["pin"] = argv[argv.index("--add-host") + 1]
+    report["dns"] = argv[argv.index("--dns") + 1] if "--dns" in argv else ""
+    pinned = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=120)
+    report["pinnedExit"] = pinned.returncode
+    report["pinnedError"] = (pinned.stderr or "").strip()[-200:]
+    bare = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            network,
+            "--entrypoint",
+            "python3",
+            image,
+            "-c",
+            "import socket,sys;"
+            "socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=2).close()",
+            host,
+            "8731",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    report["bareExit"] = bare.returncode
+    report["bareError"] = (bare.stderr or "").strip()[-200:]
+except Exception as error:  # noqa: BLE001 - the control reports what it saw
+    report["error"] = "%s: %s" % (type(error).__name__, error)
+print(json.dumps(report))
+PY
+)" || readiness_report=""
+  docker rm -f "${readiness_name}" >/dev/null 2>&1 || true
+
+  readiness_field() { # readiness_field <key>
+    python3 - "${readiness_report}" "$1" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("")
+    raise SystemExit(0)
+value = document.get(sys.argv[2], "")
+print(value if not isinstance(value, (dict, list)) else json.dumps(value))
+PY
+  }
+
+  if [[ "$(readiness_field bareExit)" != "0" ]]; then
+    pass "runtime: readiness by bare name fails here, which is the shape the hosted producer refused"
+  else
+    fail "runtime: a bare-name readiness probe succeeded, so the reproduction is vacuous"
+  fi
+  if [[ "$(readiness_field pinnedExit)" == "0" ]] \
+    && [[ "$(readiness_field pin)" == "${readiness_host}:"* ]] \
+    && [[ -n "$(readiness_field dns)" ]]; then
+    pass "runtime: readiness passes through the hosts entry the gate receives, at the address read back from the runtime"
+  else
+    fail "runtime: readiness did not pass through the gate pin ($(readiness_field pinnedExit)): $(readiness_field pinnedError)"
+  fi
 fi
 
 if [[ "${failures}" -ne 0 ]]; then

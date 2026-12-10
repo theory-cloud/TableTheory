@@ -259,6 +259,12 @@ set that installs packages and reads advisory data can execute with no egress:
   taking whatever a library default still permits.
 * **the backend** — DynamoDB Local runs as a service container on the internal
   network, so a suite reaches it by name and never asks the gate for a socket.
+* **a service is reached by the pin, never by the runtime resolver** — a gate is
+  handed one hosts entry per declared name, pointing at the address the runner read
+  back from the runtime, and the closed resolver answers nothing else. Readiness is
+  observed the same way, from a container that carries the same pin, so "the
+  service is up" is a statement about the address the gate will use rather than
+  about a name service that happens to answer on one machine and not another.
 
 The closure is pinned: `mirror finalize` writes a manifest of every request it
 answered against the sha256 of the body it served, and an execute phase refuses a

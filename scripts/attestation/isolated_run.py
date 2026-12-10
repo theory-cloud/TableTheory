@@ -913,22 +913,31 @@ def _service_names(state_id: str, name: str) -> str:
     return "tt-evidence-%s" % name
 
 
-def wait_for_service(
-    container: str, host: str, port: int, networks: Dict[str, str], image: str
-) -> None:
-    """Wait until the service accepts a TCP connection from the internal network.
+def readiness_probe_argv(
+    policy: Dict[str, Any],
+    host: str,
+    address: str,
+    port: int,
+    network: str,
+    image: str,
+) -> List[str]:
+    """The command that observes a service the way a gate will observe it.
 
-    Readiness is observed the way a gate will observe it: a connection from a
-    container on the internal network to the declared host name. The container
-    name is used only to tell "not ready yet" apart from "it exited".
+    A gate never resolves a service through the runtime's name service: it is given
+    one hosts entry per declared name (`resolution_argv`), so the name it uses is
+    answered by the address the runner read back from the runtime. Readiness has to
+    be observed the same way or it is proving a different fact - and on a hosted
+    runner it proved a weaker one, because the runtime's embedded resolver answered
+    a service name from the host while the gate would never have asked it. The probe
+    therefore carries the same pin the gate carries, over the same closed resolver.
     """
-    deadline = time.time() + READINESS_TIMEOUT_SECONDS
-    probe = [
-        "docker",
-        "run",
-        "--rm",
-        "--network",
-        networks["internal"],
+    argv: List[str] = ["docker", "run", "--rm", "--network", network]
+    dns = (policy.get("network") or {}).get("dns")
+    if dns:
+        argv += ["--dns", str(dns)]
+    argv += [
+        "--add-host",
+        "%s:%s" % (host, address),
         "--entrypoint",
         "python3",
         image,
@@ -940,6 +949,27 @@ def wait_for_service(
         host,
         str(port),
     ]
+    return argv
+
+
+def wait_for_service(
+    container: str,
+    host: str,
+    address: str,
+    port: int,
+    network: str,
+    image: str,
+    policy: Dict[str, Any],
+) -> None:
+    """Wait until the service accepts a TCP connection at the address the gate uses.
+
+    Readiness is observed the way a gate will observe it: a connection from a
+    container on the internal network to the declared host, resolved from the same
+    hosts entry the gate receives. The container name is used only to tell "not
+    ready yet" apart from "it exited".
+    """
+    deadline = time.time() + READINESS_TIMEOUT_SECONDS
+    probe = readiness_probe_argv(policy, host, address, port, network, image)
     last = ""
     while time.time() < deadline:
         completed = docker_cli(probe, timeout=30)
@@ -1055,12 +1085,17 @@ def _start_services(
         # Readiness is observed from a container that is guaranteed to have a
         # working resolver and client: the toolchain image, not the service's own
         # image (a service image is chosen for what it serves, not for its shell).
+        # The address is read back from the runtime, and the probe is given the
+        # same hosts entry the gate is given, so a hosted runner's name service is
+        # not part of the readiness claim.
         wait_for_service(
             container,
             str(service.get("host", name)),
+            service_address(container, networks["internal"]),
             port,
-            networks,
+            networks["internal"],
             profile_image(policy, "default"),
+            policy,
         )
         started.append(
             {
@@ -1076,39 +1111,42 @@ def _start_services(
     return started
 
 
-def service_addresses(services: List[Dict[str, Any]], network: str) -> Dict[str, str]:
-    """Read back each started service's address on the internal network.
+def service_address(container: str, network: str) -> str:
+    """Read one started service's address back from the runtime.
 
     The gate and the probe reach a service by name, and the name must resolve to
     an address on the network this run created and verified as internal. Reading
     it back from the runtime keeps that a fact about the run rather than an
     assumption about how the runtime names things.
     """
-    addresses: Dict[str, str] = {}
-    for entry in services:
-        inspected = docker_cli(
-            [
-                "docker",
-                "inspect",
-                "--format",
-                '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % network,
-                str(entry["container"]),
-            ]
+    inspected = docker_cli(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % network,
+            container,
+        ]
+    )
+    if inspected.returncode != 0:
+        raise Refusal(
+            "service-address-unreadable",
+            "%s: %s" % (container, (inspected.stderr or inspected.stdout or "").strip()),
         )
-        if inspected.returncode != 0:
-            raise Refusal(
-                "service-address-unreadable",
-                "%s: %s"
-                % (entry["container"], (inspected.stderr or inspected.stdout or "").strip()),
-            )
-        address = (inspected.stdout or "").strip()
-        if not address:
-            raise Refusal(
-                "service-address-missing",
-                "%s has no address on %s" % (entry["container"], network),
-            )
-        addresses[str(entry["host"])] = address
-    return addresses
+    address = (inspected.stdout or "").strip()
+    if not address:
+        raise Refusal(
+            "service-address-missing", "%s has no address on %s" % (container, network)
+        )
+    return address
+
+
+def service_addresses(services: List[Dict[str, Any]], network: str) -> Dict[str, str]:
+    """Read back each started service's address on the internal network."""
+    return {
+        str(entry["host"]): service_address(str(entry["container"]), network)
+        for entry in services
+    }
 
 
 def resolution_argv(policy: Dict[str, Any], addresses: Dict[str, str]) -> List[str]:
