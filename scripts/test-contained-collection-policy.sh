@@ -523,7 +523,11 @@ body = b"contained-evidence-wheel-body\n"
 digest = hashlib.sha256(body).hexdigest()
 (control / "objects" / digest).write_bytes(body)
 entry = {"sha256": digest, "status": 200, "contentType": "application/octet-stream", "bytes": len(body)}
-index = {"GET /" + canonical: entry}
+# A registry really spells the separator in a scoped package as an escape
+# (`/@scope%2fname`), so one entry is keyed that way as well: the canonicalisation
+# that refuses an address must not refuse a spelling a lock file actually contains.
+scoped = "npm/@scope%2fname"
+index = {"GET /" + canonical: entry, "GET /" + scoped: entry}
 (control / "index.json").write_text(json.dumps(index), encoding="utf-8")
 (control / "manifest.json").write_text(
     json.dumps({"schemaVersion": 1, "entryCount": 1, "digest": "sha256:" + "0" * 64, "entries": []}),
@@ -541,6 +545,7 @@ try:
     report["undeclaredBoth"] = call(port, "/undeclared/" + artifact, "evil.example")
     report["undeclaredKey"] = call(port, "/undeclared/" + artifact, "files.pythonhosted.org")
     report["unrecorded"] = call(port, "/packages/aa/bb/absent-9.9.9.whl", "files.pythonhosted.org")
+    report["scopedPackage"] = call(port, "/" + scoped, "registry.npmjs.org")
 finally:
     process.terminate()
     process.wait(timeout=20)
@@ -656,11 +661,22 @@ else
 fi
 
 # One artifact is one entry: the two spellings do not fork the closure, so a
-# capture phase that stores the URL-keyed request replays it under either.
-if [[ "$(authority_field indexKeys)" == '["GET /pypi-files/packages/aa/bb/example-1.0-py3-none-any.whl"]' ]]; then
+# capture phase that stores the URL-keyed request replays it under either. The
+# scoped-package entry is keyed by the escape the registry itself uses, so this is
+# also the assertion that an escaped separator is a key rather than an address.
+if [[ "$(authority_field indexKeys)" == '["GET /npm/@scope%2fname", "GET /pypi-files/packages/aa/bb/example-1.0-py3-none-any.whl"]' ]]; then
   pass "both spellings resolve to one canonical closure entry"
 else
   fail "the closure forked per spelling: $(authority_field indexKeys)"
+fi
+
+# The authorized ordinary case for an escaped separator: a real registry path
+# replays, so the refusal above narrowed nothing that a lock file contains.
+if [[ "$(authority_field scopedPackage.status)" == "200" ]] \
+  && [[ "$(authority_field scopedPackage.body)" == "$(authority_field expectedBody)" ]]; then
+  pass "an escaped separator a registry really uses replays from the closure"
+else
+  fail "a scoped-package escape stopped replaying ($(authority_field scopedPackage.status): $(authority_field scopedPackage.body))"
 fi
 
 if [[ "$(authority_field tlsStarted)" == "True" ]] \
@@ -726,6 +742,7 @@ answers = {
     "/ok": (200, "text/plain", b"alpha\n"),
     "/moved": (302, "/ok", b""),
     "/away": (302, "AWAY", b""),
+    "/proto": (302, "PROTO", b""),
     "/stolen": (200, "text/plain", b"beta\n"),
 }
 
@@ -750,6 +767,11 @@ def upstream(name: str, port: int) -> ThreadingHTTPServer:
             status, location, body = answers.get(self.path, (404, "", b"absent\n"))
             if location == "AWAY":
                 location = "https://127.0.0.1:%d/stolen" % stranger_port
+            elif location == "PROTO":
+                # Protocol-relative: the scheme is inherited from the declared
+                # origin, so only the authority in the header can move the fetch -
+                # and it names a host the run never declared.
+                location = "//127.0.0.1:%d/stolen" % stranger_port
             self.send_response(status)
             self.send_header("Content-Length", str(len(body)))
             if location:
@@ -906,6 +928,20 @@ try:
     # taken after a legitimate request to the same origin would prove nothing.
     report["hitsAfterRefusal"] = {name: list(paths) for name, paths in hits.items()}
     report["hostSpelling"] = call(port, "/stolen", "elsewhere.test")
+    # Hostile remainders the previous implementation forwarded to the origin as
+    # received. Each is a spelling that something between this authority and the
+    # origin could read as an address; each is refused here by name instead.
+    report["hostileEscapedBackslash"] = call(port, "/local/back%5Cslash", "local.test")
+    report["hostileTraversal"] = call(port, "/local/..%2F..%2Fstolen", "local.test")
+    report["hostileAbsolute"] = call(port, "/local/https:%2F%2Felsewhere.test%2Fstolen", "local.test")
+    # The authorized ordinary case for the same rule: the escaped separator a
+    # registry uses is a path on the declared origin, so it is forwarded and the
+    # answer it returns is what is recorded.
+    report["escapedSeparator"] = call(port, "/local/a%2Fb", "local.test")
+    # A redirect that names a stranger by a protocol-relative authority: refused,
+    # and the stranger records no hit.
+    report["protocolRelativeRedirect"] = call(port, "/local/proto", "local.test")
+    report["hitsAfterHostile"] = {name: list(paths) for name, paths in hits.items()}
 finally:
     process.terminate()
     process.wait(timeout=20)
@@ -982,6 +1018,72 @@ if [[ "$(capture_field hostSpelling.status)" == "200" ]] \
   pass "a declared host is still reachable through its own key, so the closure did not narrow"
 else
   fail "a declared origin stopped answering ($(capture_field hostSpelling.status): $(capture_field hostSpelling.body))"
+fi
+
+# The hostile remainders, in the capture phase where a request is actually
+# forwarded: each was forwarded as received before, and each is refused here.
+if [[ "$(capture_field hostileEscapedBackslash.status)" == "403" ]] \
+  && [[ "$(capture_field hostileEscapedBackslash.body)" == *"request-address"* ]]; then
+  pass "capture refuses an escaped backslash by name instead of forwarding it"
+else
+  fail "an escaped backslash was not refused in capture ($(capture_field hostileEscapedBackslash.status): $(capture_field hostileEscapedBackslash.body))"
+fi
+if [[ "$(capture_field hostileTraversal.status)" == "403" ]] \
+  && [[ "$(capture_field hostileTraversal.body)" == *"request-address"* ]]; then
+  pass "capture refuses a traversal spelled in escapes by name"
+else
+  fail "a traversal was not refused in capture ($(capture_field hostileTraversal.status): $(capture_field hostileTraversal.body))"
+fi
+if [[ "$(capture_field hostileAbsolute.status)" == "403" ]] \
+  && [[ "$(capture_field hostileAbsolute.body)" == *"request-address"* ]]; then
+  pass "capture refuses an encoded absolute URL in the remainder by name"
+else
+  fail "an encoded absolute URL was not refused in capture ($(capture_field hostileAbsolute.status): $(capture_field hostileAbsolute.body))"
+fi
+# The authorized ordinary case: the escaped separator a registry uses is a
+# resource path on the declared origin, so it is forwarded and its answer is what
+# the closure records.
+if [[ "$(capture_field escapedSeparator.status)" == "404" ]] \
+  && [[ "$(capture_field escapedSeparator.body)" == *"absent"* ]] \
+  && [[ "$(capture_field hitsAfterHostile.local)" == *"/a%2Fb"* ]]; then
+  pass "capture forwards an escaped separator a registry uses, and records its answer"
+else
+  fail "an escaped separator was not forwarded in capture ($(capture_field escapedSeparator.status): $(capture_field escapedSeparator.body) / $(capture_field hitsAfterHostile.local))"
+fi
+# A redirect that names a stranger by a protocol-relative authority is refused,
+# and the refusal is before the fetch: the stranger records nothing.
+if [[ "$(capture_field protocolRelativeRedirect.status)" == "403" ]] \
+  && [[ "$(capture_field protocolRelativeRedirect.body)" == *"redirect-origin"* ]] \
+  && [[ "$(capture_field hitsAfterHostile.stranger)" == "[]" ]]; then
+  pass "a protocol-relative redirect onto an undeclared origin is refused before the fetch"
+else
+  fail "a protocol-relative redirect was not refused ($(capture_field protocolRelativeRedirect.status): $(capture_field protocolRelativeRedirect.body) / $(capture_field hitsAfterHostile.stranger))"
+fi
+# The declared origins saw the ordinary requests and nothing else: no hostile
+# spelling reached any origin, which is the assertion that the refusal is not
+# merely something the client was told.
+hostile_reached="$(python3 - "${capture_report}" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("unreadable")
+    raise SystemExit(0)
+hits = document.get("hitsAfterHostile") or {}
+reached = []
+for name, paths in hits.items():
+    for path in paths:
+        if any(marker in path for marker in ("%5C", "%5c", "..", "https:", "//")):
+            reached.append("%s:%s" % (name, path))
+print("|".join(sorted(reached)))
+PY
+)"
+if [[ "${hostile_reached}" == "" ]]; then
+  pass "no origin declared by the run was asked for a hostile spelling"
+else
+  fail "a hostile spelling reached an origin: ${hostile_reached}"
 fi
 
 # The https listener names a protocol floor rather than taking whatever a library
@@ -1615,6 +1717,144 @@ PY
     fail "runtime: an exited service was reported as $(exited_field outcome) after $(exited_field seconds)s: $(exited_field detail)"
   fi
 fi
+
+# The request line is written by the authority, not by a URL client.
+#
+# The implementation this change replaces forwarded the client's remainder to
+# `HTTPConnection.request(method, path)`, so the request target travelled as the
+# client spelled it: a traversal, an escaped separator, a backslash and an
+# absolute URL all reached the origin unchanged, and anything between this
+# authority and the origin was free to read one of them as an address. The
+# remainder is now decomposed into segments, each decoded once and re-encoded
+# against a fixed safe set, and a spelling that cannot be a path on the declared
+# origin is refused by name.
+#
+# Both behaviours are evaluated below on the same remainders. The previous
+# implementation is kept verbatim as a control fixture, so this asserts what
+# changed rather than restating the new behaviour in isolation: a fixture that
+# accepted a hostile remainder and a production path that refuses it are the same
+# table, and the ordinary stay-unchanged cases sit beside them so the refusal is
+# not widened into "refuse everything".
+# ---------------------------------------------------------------------------
+remainder_report="$(python3 - <<'PY'
+import importlib.util
+import json
+import sys
+import urllib.parse
+
+spec = importlib.util.spec_from_file_location("mirror_server", "scripts/evidence/mirror/server.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["mirror_server"] = module
+spec.loader.exec_module(module)
+
+
+def previous_request_path(rest: str) -> str:
+    """The implementation this change replaced, kept verbatim as a fixture."""
+    if rest.startswith("/") or any(character in rest for character in ("\r", "\n", "\0")):
+        raise ValueError("request-address")
+    parsed = urllib.parse.urlsplit("/" + rest)
+    if parsed.scheme or parsed.netloc:
+        raise ValueError("request-address")
+    return parsed.path + ("?" + parsed.query if parsed.query else "")
+
+
+def refusal(function, rest):
+    try:
+        return {"target": function(rest)}
+    except Exception as error:  # noqa: BLE001 - the reason is what is compared
+        reason = str(error)
+        if reason.startswith("request-address"):
+            return {"refused": "request-address"}
+        return {"refused": reason.split(":", 1)[0]}
+
+
+table = {
+    "traversal": "..%2F..%2Fetc/passwd",
+    "escapedBackslash": "back%5Cslash",
+    "backslash": "back\\slash",
+    "absoluteUrl": "https://elsewhere.test/stolen",
+    "protocolRelative": "//elsewhere.test/stolen",
+    "escapedSeparator": "@scope%2fname",
+    "ordinary": "packages/aa/bb/example-1.0-py3-none-any.whl",
+    "query": "simple/example/?sha256=deadbeef&x=1",
+}
+report = {}
+for name, rest in table.items():
+    report[name] = {"rest": rest, "previous": refusal(previous_request_path, rest), "current": refusal(module.request_path, rest)}
+print(json.dumps(report))
+PY
+)"
+
+remainder_field() { # remainder_field <remainder> <previous|current> <target|refused>
+  python3 - "${remainder_report}" "$1" "$2" "$3" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("")
+    raise SystemExit(0)
+value = (document.get(sys.argv[2]) or {}).get(sys.argv[3]) or {}
+print(value.get(sys.argv[4], ""))
+PY
+}
+
+# The failing-first evidence: each of these was accepted by the previous
+# implementation as a request target and is now refused by name.
+if [[ "$(remainder_field traversal previous target)" == "/..%2F..%2Fetc/passwd" ]] \
+  && [[ "$(remainder_field traversal previous refused)" == "" ]] \
+  && [[ "$(remainder_field traversal current refused)" == "request-address" ]]; then
+  pass "a traversal spelled in escapes was forwarded before and is refused by name now"
+else
+  fail "the traversal control did not separate the two behaviours ($(remainder_field traversal previous target) / $(remainder_field traversal current refused))"
+fi
+if [[ "$(remainder_field escapedBackslash previous target)" == "/back%5Cslash" ]] \
+  && [[ "$(remainder_field escapedBackslash current refused)" == "request-address" ]]; then
+  pass "an escaped backslash was forwarded before and is refused by name now"
+else
+  fail "the escaped-backslash control did not separate the two behaviours ($(remainder_field escapedBackslash previous target) / $(remainder_field escapedBackslash current refused))"
+fi
+if [[ "$(remainder_field backslash previous target)" == '/back\slash' ]] \
+  && [[ "$(remainder_field backslash current refused)" == "request-address" ]]; then
+  pass "a literal backslash was forwarded before and is refused by name now"
+else
+  fail "the backslash control did not separate the two behaviours ($(remainder_field backslash previous target) / $(remainder_field backslash current refused))"
+fi
+if [[ "$(remainder_field absoluteUrl previous target)" == "/https://elsewhere.test/stolen" ]] \
+  && [[ "$(remainder_field absoluteUrl current refused)" == "request-address" ]]; then
+  pass "an absolute URL in the remainder was forwarded before and is refused by name now"
+else
+  fail "the absolute-URL control did not separate the two behaviours ($(remainder_field absoluteUrl previous target) / $(remainder_field absoluteUrl current refused))"
+fi
+if [[ "$(remainder_field protocolRelative previous refused)" == "request-address" ]] \
+  && [[ "$(remainder_field protocolRelative current refused)" == "request-address" ]]; then
+  pass "a protocol-relative remainder is refused by both implementations, and stays refused"
+else
+  fail "the protocol-relative remainder changed meaning ($(remainder_field protocolRelative current refused))"
+fi
+
+# The other direction: the canonicalisation must not narrow a real request. An
+# ordinary remainder, a query and the escaped separator a registry really uses all
+# survive, and the escaped separator survives as exactly one separator.
+if [[ "$(remainder_field ordinary current target)" == "/packages/aa/bb/example-1.0-py3-none-any.whl" ]] \
+  && [[ "$(remainder_field ordinary current target)" == "$(remainder_field ordinary previous target)" ]]; then
+  pass "an ordinary remainder is unchanged by the canonicalisation"
+else
+  fail "an ordinary remainder was rewritten ($(remainder_field ordinary current target))"
+fi
+if [[ "$(remainder_field query current target)" == "/simple/example/?sha256=deadbeef&x=1" ]]; then
+  pass "an ordinary query survives the canonicalisation unchanged"
+else
+  fail "an ordinary query was rewritten ($(remainder_field query current target))"
+fi
+if [[ "$(remainder_field escapedSeparator current target)" == "/@scope%2Fname" ]]; then
+  pass "an escaped separator a registry uses survives as one separator, re-encoded by the authority"
+else
+  fail "an escaped separator a registry uses was not preserved ($(remainder_field escapedSeparator current target))"
+fi
+
+# ---------------------------------------------------------------------------
 
 if [[ "${failures}" -ne 0 ]]; then
   printf 'RESULT FAIL: %d of %d contained-collection control(s) failed\n' "${failures}" "${cases}"

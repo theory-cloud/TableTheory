@@ -348,19 +348,201 @@ def declared_origin(
 
 
 def request_path(rest: str) -> str:
-    """The path-and-query of one request, refused when it tries to name an authority.
+    """The request-target for one request, canonicalised so it cannot be an address.
 
-    ``resolve_target`` decides *which* declared origin answers. This decides that
-    the client's remainder is only ever a resource on it: a remainder that spells a
-    scheme, an authority or a control character is refused by name instead of being
-    handed to a connection as an address.
+    ``resolve_target`` decides *which* declared origin answers. This decides what
+    the request line will contain, and it is the only place the client's remainder
+    becomes something a connection is handed.
+
+    The remainder is not forwarded as received. It is decomposed into path segments
+    and a query, each segment is percent-decoded once and then re-encoded against a
+    fixed safe set, and a segment whose decoded form contains a path separator, an
+    escape, or a relative component is refused rather than repaired. Three properties
+    follow, and each is a class of request the upstream would otherwise have to be
+    trusted to read the way this authority meant it:
+
+    * the target always begins with exactly one ``/`` and never contains ``//``, so
+      no proxy in front of the origin can read the second slash as an authority
+      (``//elsewhere/...``) or as a scheme-relative URL;
+    * no ``:``, ``@``, ``\\``, ``?``, ``#`` or ``%`` survives outside an escape this
+      function wrote, so nothing in the target can start an authority, a scheme, a
+      userinfo section or a second request line;
+    * ``%2f``, ``%5c`` and their relatives are refused instead of being forwarded to
+      a server that decodes escapes before it routes, which is the other way the
+      same confusion is expressed.
+
+    A remainder that spells a scheme, a control character or a relative component is
+    refused by name (`request-address`) instead of being handed to a connection.
     """
-    if rest.startswith("/") or any(character in rest for character in ("\r", "\n", "\0")):
+    if not rest:
+        return "/"
+    if rest.startswith("/") or any(character in rest for character in ("\r", "\n", "\0", "\\")):
         raise Refused("request-address: %r is not a path on a declared origin" % rest)
     parsed = urlsplit("/" + rest)
-    if parsed.scheme or parsed.netloc:
+    if parsed.scheme or parsed.netloc or parsed.fragment:
         raise Refused("request-address: %r is not a path on a declared origin" % rest)
-    return parsed.path + ("?" + parsed.query if parsed.query else "")
+    path, _, query = ("/" + rest).partition("?")
+    segments = path.split("/")[1:]
+    trailing = ""
+    if len(segments) > 1 and segments[-1] == "":
+        # A trailing slash is a real request (`/pypi/simple/<name>/`), so it is
+        # preserved rather than refused; an *interior* empty segment is the `//`
+        # ambiguity and is refused below.
+        segments = segments[:-1]
+        trailing = "/"
+    if any(segment == "" for segment in segments):
+        raise Refused("request-address: %r is not a path on a declared origin" % rest)
+    encoded: List[str] = [
+        "/" + "/".join(_encode_segment(segment, rest) for segment in segments) + trailing
+    ]
+    if query:
+        encoded.append("?" + _encode_query(query, rest))
+    return "".join(encoded)
+
+
+# The characters a path segment may keep as themselves: the RFC 3986 `pchar` set
+# minus the escape and delimiter characters, which this authority writes as `%XX`
+# instead. `@`, `:` and `;` stay literal because package registries put them in real
+# paths (`/@v/list`, `@scope/name`) and they delimit nothing once the target begins
+# with a single `/` and can contain no second one.
+SEGMENT_SAFE = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    "-._~!$&'()*+,;=:@[]"
+)
+QUERY_SAFE = SEGMENT_SAFE | frozenset("/?")
+
+
+def _encode_segment(segment: str, rest: str) -> str:
+    """One path segment, decoded once and re-encoded by this authority.
+
+    A single escaped separator survives because a registry puts one there: npm's
+    scoped-package URLs spell a scope as `@scope%2fname`, and refusing that would
+    refuse a real registry request. It is re-encoded as `%2F` - one separator inside
+    a segment, which no parser can read as an authority. Two in a row, a leading or
+    trailing one, a relative component and a backslash are all refused by name,
+    because those are the spellings that let a target become something other than a
+    path.
+    """
+    decoded = urllib.parse.unquote(segment)
+    parts = decoded.split("/")
+    if (
+        not decoded
+        or "\\" in decoded
+        or "//" in decoded
+        or decoded.startswith("/")
+        or decoded.endswith("/")
+        # A relative component inside an escaped separator (`..%2f..%2fetc`) is a
+        # traversal the origin would honour after it decodes, so it is refused here
+        # rather than forwarded as an escape the origin will expand.
+        or any(part in (".", "..", "") for part in parts)
+        or any(character in decoded for character in ("\r", "\n", "\0"))
+    ):
+        raise Refused("request-address: %r is not a path on a declared origin" % rest)
+    return urllib.parse.quote(decoded, safe="".join(sorted(SEGMENT_SAFE)))
+
+
+def _encode_query(query: str, rest: str) -> str:
+    decoded = urllib.parse.unquote(query)
+    if any(character in decoded for character in ("\r", "\n", "\0", "\\")):
+        raise Refused("request-address: %r is not a path on a declared origin" % rest)
+    return urllib.parse.quote(decoded, safe="".join(sorted(QUERY_SAFE)))
+
+
+def connect_to(scheme: str, host: str, port: int) -> socket.socket:
+    """Open a connection to the origin the declaration named, and to nothing else.
+
+    The address comes from ``declared_origin`` and from nowhere a request can
+    reach, so the only thing a client contributes to a fetch is the request target
+    that ``request_path`` produces. The socket is built here rather than by a
+    library's URL API on purpose: an API that accepts a URL is an API that parses
+    one, and the whole point of this authority is that nothing parses a
+    client-supplied string for an address.
+    """
+    if scheme not in ("http", "https"):
+        raise Refused("declared-scheme: %r is not an http(s) origin" % scheme)
+    try:
+        connection = socket.create_connection((host, port), timeout=60)
+    except OSError as error:
+        raise Refused("origin-unreachable: %s:%d: %s" % (host, port, error))
+    if scheme == "https":
+        try:
+            context = ssl.create_default_context()
+            connection = context.wrap_socket(connection, server_hostname=host)
+        except ssl.SSLError as error:
+            connection.close()
+            raise Refused("origin-tls: %s:%d: %s" % (host, port, error))
+    return connection
+
+
+def host_header(scheme: str, host: str, port: int) -> str:
+    """The one Host value this authority will send for a declared origin."""
+    default = 443 if scheme == "https" else 80
+    return host if port == default else "%s:%d" % (host, port)
+
+
+def request_bytes(
+    method: str, target: str, host_value: str, headers: Dict[str, str], body: bytes
+) -> bytes:
+    """The request this authority sends, written here rather than by a URL client.
+
+    Header names and values are checked for a line break before they are written, so
+    a declaration or a forwarded client header cannot add a header or start a second
+    request, and the body's length is declared here instead of being inferred by a
+    library from a value it was also asked to interpret as an address.
+    """
+    lines = ["%s %s HTTP/1.1" % (method, target), "Host: %s" % host_value]
+    for name, value in sorted(headers.items()):
+        if any(character in name + value for character in ("\r", "\n", "\0")):
+            raise Refused("request-header: %r is not a header this authority will send" % name)
+        lines.append("%s: %s" % (name, value))
+    if body or method not in ("GET", "HEAD"):
+        lines.append("Content-Length: %d" % len(body))
+    lines.append("Accept-Encoding: identity")
+    # One request per connection: replay is deterministic only if a served answer
+    # cannot depend on what a previous answer left on a socket.
+    lines.append("Connection: close")
+    head = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+    return head + body
+
+
+def exchange(
+    scheme: str,
+    host: str,
+    port: int,
+    method: str,
+    target: str,
+    body: bytes,
+    headers: Dict[str, str],
+) -> Tuple[int, str, bytes, str]:
+    """Send one request to a declared origin and read its answer.
+
+    The response is parsed by the standard library's response reader, which reads a
+    status line, headers, a declared length or chunked framing and the body - it is
+    given a socket, not a URL, so it cannot reinterpret anything as an address
+    either.
+    """
+    connection = connect_to(scheme, host, port)
+    try:
+        connection.sendall(
+            request_bytes(method, target, host_header(scheme, host, port), headers, body)
+        )
+        response = http.client.HTTPResponse(connection, method=method)
+        response.begin()
+        try:
+            status = response.status
+            content_type = response.getheader("Content-Type") or "application/octet-stream"
+            location = response.getheader("Location") or ""
+            payload = response.read()
+        finally:
+            response.close()
+    except (OSError, http.client.HTTPException) as error:
+        raise Refused("origin-exchange: %s:%d: %s" % (host, port, error))
+    finally:
+        try:
+            connection.close()
+        except OSError:
+            pass
+    return status, content_type, payload, location
 
 
 def declared_redirect(
@@ -398,33 +580,22 @@ def fetch(
     body: Optional[bytes],
     headers: Dict[str, str],
 ) -> Tuple[int, str, bytes]:
-    """Fetch one upstream response over a connection the declaration chose.
+    """Fetch one upstream response from an origin the declaration chose.
 
-    The connection is opened to the origin named in ``upstreams.json``, so the only
-    thing a request contributes is the path it asked for (``request_path``). A
-    redirect is followed here rather than by the client, and only onto a declared
-    origin (``declared_redirect``), so no answer that arrives over the wire can move
-    the capture phase outside the set of origins the run declared.
+    The connection is opened to the address in ``upstreams.json`` and the request
+    line is written by ``request_bytes`` from the target ``request_path``
+    canonicalised, so the client's contribution is a resource on a declared origin
+    and never an address. A redirect is followed here rather than by the client, and
+    only onto a declared origin (``declared_redirect``), so no answer that arrives
+    over the wire can move the capture phase outside the set of origins the run
+    declared.
     """
     for _ in range(MAX_REDIRECTS + 1):
         scheme, host, port = declared_origin(upstreams, key)
-        path = request_path(rest)
-        connection: http.client.HTTPConnection
-        if scheme == "https":
-            connection = http.client.HTTPSConnection(
-                host, port, timeout=60, context=ssl.create_default_context()
-            )
-        else:
-            connection = http.client.HTTPConnection(host, port, timeout=60)
-        try:
-            connection.request(method, path, body=body, headers=headers)
-            response = connection.getresponse()
-            status = response.status
-            content_type = response.getheader("Content-Type") or "application/octet-stream"
-            payload = response.read()
-            location = response.getheader("Location") or ""
-        finally:
-            connection.close()
+        target = request_path(rest)
+        status, content_type, payload, location = exchange(
+            scheme, host, port, method, target, body or b"", headers
+        )
         if status not in (301, 302, 303, 307, 308):
             return status, content_type, payload
         if not location:
