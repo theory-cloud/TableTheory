@@ -776,6 +776,251 @@ expect_exit 1 "an eligible document is refused for a different candidate head" \
   bash "${attest}" consume --attestation "${out_open}" \
   --candidate-head "$(printf '7%.0s' {1..40})" --candidate-tree "${cand_tree}" --require-merge-eligible
 
+# ---------------------------------------------------------------------------
+# 6c. A pull request that changes the protected attestation workflow is judged,
+# not refused.
+#
+# On a `pull_request` event the workflow definition that runs is the candidate's
+# own copy at the merge ref, and the consumer re-reads that content from GitHub.
+# Requiring it to equal the protected copy refused every honest pull request that
+# touched that one file - a dependency pin bump, a step fix - and refused nothing
+# a hostile candidate could not simply avoid by rewriting the file to delete the
+# consumer step. The class that must stay refused is the *eligibility claim*, so
+# these controls pin both sides of the line:
+#
+#   * an attributable candidate workflow change (the run executed exactly the
+#     candidate's own copy) is authenticated on every other field and returns
+#     review-only, naming the change;
+#   * eligibility, an unattributable difference, a missing candidate checkout and
+#     the release lane all stay refusals, and the review-only refusal is the same
+#     reason it was.
+# ---------------------------------------------------------------------------
+make_candidate_workflow() { # make_candidate_workflow <dir>
+  local dir="$1"
+  git "${git_identity[@]}" -c init.defaultBranch=main init -q "${dir}"
+  printf 'candidate note\n' >"${dir}/README.md"
+  mkdir -p "${dir}/.github/workflows"
+  cp .github/workflows/protected-evidence-attestation.yml "${dir}/.github/workflows/"
+  git -C "${dir}" add -A
+  git -C "${dir}" "${git_identity[@]}" commit -qm "candidate base"
+  # The producer derives its diff base from the candidate's own view of the
+  # protected branch, so that ref has to exist the way it does in the workflow.
+  git -C "${dir}" update-ref refs/remotes/origin/staging "$(git -C "${dir}" rev-parse HEAD)"
+  # One line, exactly like the dependency-pin bump that exposed this: the pull
+  # request edits the pinned attestation workflow it is judged by.
+  python3 - "${dir}/.github/workflows/protected-evidence-attestation.yml" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+source = path.read_text(encoding="utf-8")
+needle = "uses: actions/upload-artifact@"
+start = source.index(needle)
+end = source.index("\n", start)
+line = source[start:end]
+replacement = "uses: actions/upload-artifact@%s # workflow-change-control" % ("a" * 40)
+if line == replacement:
+    raise SystemExit("the workflow-change control does not change the workflow")
+path.write_text(source[:start] + replacement + source[end:], encoding="utf-8")
+PY
+  printf 'candidate change\n' >>"${dir}/README.md"
+  git -C "${dir}" add -A
+  git -C "${dir}" "${git_identity[@]}" commit -qm "candidate changes the attestation workflow"
+}
+
+candidate_workflow="${sandbox}/candidate-workflow"
+make_candidate_workflow "${candidate_workflow}"
+cw_head="$(git -C "${candidate_workflow}" rev-parse HEAD)"
+cw_tree="$(git -C "${candidate_workflow}" rev-parse 'HEAD^{tree}')"
+readback "${sandbox}/readback-workflow.json" "${cw_head}" "${cw_tree}" 1
+
+cw_doc="${sandbox}/attestation-workflow.json"
+status=0
+produce "${verifier}" "${candidate_workflow}" "${sandbox}/readback-workflow.json" "${cw_doc}" >/dev/null 2>&1 || status=$?
+cw_claim="$(producer_field "${cw_doc}" "(doc['attestation']['verification']['verified'], doc['acceptance']['merge_eligible'])" 2>/dev/null || echo missing)"
+if [[ "${status}" -eq 3 && "${cw_claim}" == "(False, False)" ]]; then
+  pass "a candidate that changes the attestation workflow is produced as review-only evidence (exit 3)"
+else
+  fail "a candidate that changes the attestation workflow was not classified review-only (exit ${status}: ${cw_claim})"
+fi
+# Non-vacuity: the candidate really does carry different workflow content, so the
+# attributability controls below cannot pass by accident.
+protected_workflow_digest="$(shasum -a 256 .github/workflows/protected-evidence-attestation.yml | cut -d' ' -f1)"
+candidate_workflow_digest="$(shasum -a 256 "${candidate_workflow}/.github/workflows/protected-evidence-attestation.yml" | cut -d' ' -f1)"
+if [[ "${protected_workflow_digest}" != "${candidate_workflow_digest}" ]]; then
+  pass "the workflow-change control candidate carries different workflow content from the protected copy"
+else
+  fail "the workflow-change control candidate carries the protected workflow content, so it isolates nothing"
+fi
+
+# The readback the live consumer composes for such a run: everything the run
+# reports, with the workflow content that actually executed - the candidate's own
+# copy at the merge ref.
+readback_from_document "${cw_doc}" "${sandbox}/readback-workflow-ran.json"
+python3 - "${sandbox}/readback-workflow-ran.json" "sha256:${candidate_workflow_digest}" <<'PY'
+import json
+import sys
+
+path, digest = sys.argv[1], sys.argv[2]
+payload = json.load(open(path, encoding="utf-8"))
+payload["workflow_sha256"] = digest
+json.dump(payload, open(path, "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+
+status=0
+cw_verdict="$(
+  python3 scripts/attestation/attestation_gate.py consume --attestation "${cw_doc}" \
+    --repo-slug theory-cloud/TableTheory \
+    --candidate-head "${cw_head}" --candidate-tree "${cw_tree}" \
+    --candidate-root "${candidate_workflow}" \
+    --api-fixture "${sandbox}/readback-workflow-ran.json" --offline-test 2>&1
+)" || status=$?
+if [[ "${status}" -eq 3 ]]; then
+  pass "review-only evidence for a candidate workflow change is authenticated and returned review-only (exit 3)"
+else
+  fail "review-only evidence for a candidate workflow change was not returned review-only (exit ${status}: ${cw_verdict})"
+fi
+expect_contains "the verdict names the workflow change" "workflow-changed=True" "${cw_verdict}"
+expect_contains "the verdict names the content that changed" \
+  "changes the protected attestation workflow" "${cw_verdict}"
+
+# The same run data, with the claim flipped to eligibility, must stay refused: the
+# tolerance above is for review-only evidence and never becomes a way to obtain a
+# merge decision from the verifier being edited.
+python3 - "${cw_doc}" "${sandbox}/attestation-workflow-eligible.json" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+document["records"][0]["status"] = "PASS"
+document["execution"]["commands"][0]["exit_code"] = 0
+document["attestation"]["verification"]["verified"] = True
+document["acceptance"]["merge_eligible"] = True
+document["acceptance"]["reason"] = "merge-eligible: self-declared by the control"
+json.dump(document, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+expect_exit 0 "the flipped workflow-change document is still a contract-valid claim" \
+  bash "${attest}" validate "${sandbox}/attestation-workflow-eligible.json"
+expect_refusal "a workflow-changing candidate cannot claim eligibility from the verifier it edits" \
+  "authenticated-workflow-content-mismatch" \
+  python3 scripts/attestation/attestation_gate.py consume \
+  --attestation "${sandbox}/attestation-workflow-eligible.json" \
+  --repo-slug theory-cloud/TableTheory \
+  --candidate-head "${cw_head}" --candidate-tree "${cw_tree}" \
+  --candidate-root "${candidate_workflow}" \
+  --api-fixture "${sandbox}/readback-workflow-ran.json" --offline-test --require-merge-eligible
+# ...and the same refusal for a genuinely produced eligible document: eligibility
+# is never decided from content that differs from the protected copy, even when the
+# candidate checkout would explain the difference.
+python3 - "${sandbox}/readback-open.json" "${sandbox}/readback-open-workflow.json" \
+  "sha256:${candidate_workflow_digest}" <<'PY'
+import json
+import sys
+
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+payload["workflow_sha256"] = sys.argv[3]
+json.dump(payload, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+status=0
+eligible_workflow_refusal="$(
+  python3 scripts/attestation/attestation_gate.py consume --attestation "${out_open}" \
+    --repo-slug theory-cloud/TableTheory \
+    --candidate-head "${cand_head}" --candidate-tree "${cand_tree}" \
+    --candidate-root "${candidate_workflow}" \
+    --api-fixture "${sandbox}/readback-open-workflow.json" --offline-test --require-merge-eligible 2>&1
+)" || status=$?
+if [[ "${status}" -eq 1 && "${eligible_workflow_refusal}" == *"authenticated-workflow-content-mismatch"* ]]; then
+  pass "an eligible document whose run executed other workflow content is refused (exit 1)"
+else
+  fail "an eligible document with mismatched workflow content was not refused (exit ${status}: ${eligible_workflow_refusal})"
+fi
+
+# An unexplained difference is not tolerated: the candidate checkout must carry
+# exactly the content the run executed. A digest that matches neither copy, or no
+# candidate checkout at all, stays a refusal.
+python3 - "${sandbox}/readback-workflow-ran.json" "${sandbox}/readback-workflow-unattributable.json" <<'PY'
+import json
+import sys
+
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+payload["workflow_sha256"] = "sha256:" + "b" * 64
+json.dump(payload, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+expect_refusal "an unattributable workflow content difference is still refused" \
+  "authenticated-workflow-content-mismatch" \
+  python3 scripts/attestation/attestation_gate.py consume --attestation "${cw_doc}" \
+  --repo-slug theory-cloud/TableTheory \
+  --candidate-head "${cw_head}" --candidate-tree "${cw_tree}" \
+  --candidate-root "${candidate_workflow}" \
+  --api-fixture "${sandbox}/readback-workflow-unattributable.json" --offline-test
+expect_refusal "a workflow content difference with no candidate checkout to attribute it to is refused" \
+  "authenticated-workflow-content-mismatch" \
+  python3 scripts/attestation/attestation_gate.py consume --attestation "${cw_doc}" \
+  --repo-slug theory-cloud/TableTheory \
+  --candidate-head "${cw_head}" --candidate-tree "${cw_tree}" \
+  --api-fixture "${sandbox}/readback-workflow-ran.json" --offline-test
+# The release lane keeps the strict comparison: a release cites evidence about
+# content that was verified, and an unverified run is refused before the workflow
+# comparison is even reached.
+expect_refusal "the release lane does not inherit the review-only workflow tolerance" \
+  "release-evidence-unverified" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${cw_doc}" --released-head "${cw_head}" --released-tree "${cw_tree}" \
+  --api-fixture "${sandbox}/readback-workflow-ran.json" --offline-test
+
+# Review-only evidence for a candidate that changes nothing keeps its existing
+# verdict and says the workflow did not change, so the hosted log states which
+# class a run was in rather than leaving a reviewer to infer it.
+readback_from_document "${out_ok}" "${sandbox}/readback-ok-ran.json"
+python3 - "${sandbox}/readback-ok-ran.json" "sha256:${protected_workflow_digest}" <<'PY'
+import json
+import sys
+
+path, digest = sys.argv[1], sys.argv[2]
+payload = json.load(open(path, encoding="utf-8"))
+payload["workflow_sha256"] = digest
+json.dump(payload, open(path, "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+status=0
+ok_verdict="$(
+  python3 scripts/attestation/attestation_gate.py consume --attestation "${out_ok}" \
+    --repo-slug theory-cloud/TableTheory \
+    --candidate-head "${cand_head}" --candidate-tree "${cand_tree}" \
+    --candidate-root "${candidate}" \
+    --api-fixture "${sandbox}/readback-ok-ran.json" --offline-test 2>&1
+)" || status=$?
+if [[ "${status}" -eq 3 ]]; then
+  pass "review-only evidence for an unchanged workflow is still authenticated (exit 3)"
+else
+  fail "review-only evidence for an unchanged workflow was not authenticated (exit ${status}: ${ok_verdict})"
+fi
+expect_contains "an unchanged workflow is reported as not changed" "workflow-changed=False" "${ok_verdict}"
+if [[ "${ok_verdict}" != *"changes the protected attestation workflow"* ]]; then
+  pass "an unchanged workflow is not reported as a workflow change"
+else
+  fail "an unchanged workflow was reported as a workflow change: ${ok_verdict}"
+fi
+
+# An unreadable API is a named refusal, not a quiet downgrade. Review-only is a
+# verdict about evidence the consumer could read and agree with; when the live
+# readback itself fails, the consumer must say so instead of returning the
+# no-readback review-only shape, which is green.
+expect_refusal "a live readback that cannot read the API is a named refusal, not review-only" \
+  "run-readback-unavailable" \
+  env -u GH_TOKEN python3 scripts/attestation/attestation_gate.py consume \
+  --attestation "${out_ok}" --repo-slug theory-cloud/TableTheory \
+  --candidate-head "${cand_head}" --candidate-tree "${cand_tree}" \
+  --candidate-root "${candidate}" --api
+
+# The lane itself must treat the review-only exit as a pass - otherwise the
+# consumer's exit 3 would be reclassified as a failure by the step that calls it.
+if grep -Fq 'review-only:3) echo "attestation-consume: review-only and authenticated"' \
+  .github/workflows/protected-evidence-attestation.yml; then
+  pass "the attestation lane accepts the review-only exit as a pass"
+else
+  fail "the attestation lane does not accept the review-only exit as a pass"
+fi
+
 # A producer that cannot read the phase policy must refuse rather than guess.
 mv "${verifier}/.github/trust/attestation-phase.json" "${sandbox}/phase-parked.json"
 status=0
