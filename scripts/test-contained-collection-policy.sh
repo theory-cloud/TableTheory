@@ -311,6 +311,16 @@ done
 control_root="${HOME}/.tabletheory-isolated/controls"
 mkdir -p "${control_root}"
 
+# Scratch data may live under the control root, but a program this suite executes
+# may not. A contained gate mounts its home as a small tmpfs without `exec` - the
+# encoded policy declares `exec` for the temporary filesystem alone - so a runner
+# stub written under ${control_root} cannot be executed from inside a contained
+# gate. The stub then fails to start, the runner refuses the topology by name
+# (`container-runtime-unavailable`), no call is recorded, and a `set -e` suite that
+# read the call log unconditionally exited with no message at all. Both halves of
+# that are controlled below; the placement fix is here, once.
+stub_root="${TMPDIR:-/tmp}"
+
 unpinned="$(cd "$(mktemp -d "${control_root}/unpinned.XXXXXX")" && pwd -P)/closure"
 mkdir -p "${unpinned}/mirror"
 state_dir="$(cd "$(mktemp -d "${control_root}/state.XXXXXX")" && pwd -P)"
@@ -1278,7 +1288,7 @@ PY
   # The runner must refuse the handover before the container exists. The runtime is
   # stubbed and every invocation is logged, so "no container was started" is a fact
   # about the calls the runner made rather than an inference from its message.
-  handover_shim="$(cd "$(mktemp -d "${control_root}/shim.XXXXXX")" && pwd -P)"
+  handover_shim="$(cd "$(mktemp -d "${stub_root}/tabletheory-stub.XXXXXX")" && pwd -P)"
   cat >"${handover_shim}/docker" <<'SHIM'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${TT_SHIM_LOG}"
@@ -1294,7 +1304,8 @@ SHIM
   chmod +x "${handover_shim}/docker"
 
   handover_report="$(PATH="${handover_shim}:${PATH}" TT_SHIM_LOG="${handover_shim}/calls.log" \
-    python3 - "${run_parent}" <<'PY' 2>&1
+    python3 - "${run_parent}" <<'PY'
+
 import json
 import os
 import sys
@@ -1319,7 +1330,12 @@ try:
 except module.Refusal as error:
     report["outcome"] = error.reason
     report["detail"] = error.detail or ""
-report["calls"] = Path(os.environ["TT_SHIM_LOG"]).read_text(encoding="utf-8")
+except Exception as error:  # noqa: BLE001 - the report names what happened
+    report["outcome"] = "raised:%s" % type(error).__name__
+    report["detail"] = str(error)[:300]
+log = Path(os.environ["TT_SHIM_LOG"])
+report["log"] = str(log)
+report["calls"] = log.read_text(encoding="utf-8") if log.exists() else ""
 print(json.dumps(report))
 PY
 )"
@@ -1372,6 +1388,94 @@ PY
     pass "closure handover: a run directory this user owns is handed over and its declared services start"
   else
     fail "closure handover: an owned run directory was not handed over: ${handover_ok}"
+  fi
+
+  # Where that refusal was proven from matters as much as the refusal itself. This
+  # file also runs inside a contained gate, whose home is a small tmpfs the policy
+  # mounts without `exec`, so a stub written there cannot be executed, the runner
+  # refuses with `container-runtime-unavailable` instead of naming the topology, and
+  # no call is recorded. A stub, unlike scratch data, therefore lives on the
+  # filesystem the policy declares executable.
+  resolved_stub_root="$(cd "${stub_root}" && pwd -P)"
+  if [[ "${handover_shim}" == "${resolved_stub_root}/"* && -x "${handover_shim}/docker" ]]; then
+    pass "the runner stub lives on the temporary filesystem the policy declares executable, not in the gate home"
+  else
+    fail "the runner stub is not executable where it was written: ${handover_shim}"
+  fi
+
+  # Failing-first for the defect that ended a whole gate run silently: the suite used
+  # to read the call log unconditionally and capture the report stderr into a
+  # variable, so a runtime call that could not execute aborted the file through
+  # `set -e` with nothing printed. The stub here is executable and reachable, and it
+  # still cannot run - the filesystem marks it unexecutable, as a gate's home tmpfs
+  # does - and the search that resolves the client is given nothing to fall through
+  # to, as a hosted gate has no client of its own. The report must come back as a
+  # named refusal with no call recorded, on a closure this user can write so nothing
+  # earlier can answer instead.
+  unrunnable_shim="$(cd "$(mktemp -d "${stub_root}/tabletheory-stub-unrunnable.XXXXXX")" && pwd -P)"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"${unrunnable_shim}/docker"
+  chmod 0644 "${unrunnable_shim}/docker"
+  # The client is resolved through PATH, and a search that falls through to another
+  # `docker` would prove nothing: a hosted gate has none, so the search here is given
+  # nothing but the stub, and the interpreter is named absolutely for the same reason.
+  python_bin="$(command -v python3)"
+  unrunnable_report="$(PATH="${unrunnable_shim}" TT_SHIM_LOG="${unrunnable_shim}/calls.log" \
+    "${python_bin}" - "${owned}" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "scripts/attestation")
+import isolated_run as module
+
+policy = module.load_policy()
+report = {}
+state = {
+    "id": "closure-unrunnable",
+    "profile": "linux-arm64",
+    "closure": sys.argv[1],
+    "image": {"ref": "tabletheory-evidence:control"},
+}
+networks = {"internal": "tabletheory-evidence-internal", "egress": "tabletheory-evidence-egress"}
+try:
+    services = module.start_services(policy, state, "capture", networks, "")
+    report["outcome"] = "started:%d" % len(services)
+except module.Refusal as error:
+    report["outcome"] = error.reason
+    report["detail"] = error.detail or ""
+except Exception as error:  # noqa: BLE001 - the report names what happened
+    report["outcome"] = "raised:%s" % type(error).__name__
+    report["detail"] = str(error)[:300]
+log = Path(os.environ["TT_SHIM_LOG"])
+report["calls"] = log.read_text(encoding="utf-8") if log.exists() else ""
+print(json.dumps(report))
+PY
+)"
+  unrunnable_outcome="$(python3 - "${unrunnable_report}" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("unreadable")
+    raise SystemExit(0)
+print(
+    "%s|%d|%s"
+    % (
+        document.get("outcome", "?"),
+        len(document.get("calls", "").splitlines()),
+        document.get("detail", "")[:160],
+    )
+)
+PY
+)"
+  if [[ "${unrunnable_outcome}" == container-runtime-unavailable\|0\|* ]] \
+    && [[ "${unrunnable_outcome}" == *"Permission denied"* ]]; then
+    pass "a runtime call that cannot execute is a named refusal with no call recorded, not a silent exit"
+  else
+    fail "an unrunnable runtime stub was not reported by name: ${unrunnable_outcome}"
   fi
 
   # And the authority itself, on that same owned directory, creates what it writes
