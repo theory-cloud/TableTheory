@@ -979,14 +979,36 @@ def wait_for_service(
         state = docker_cli(
             ["docker", "inspect", "--format", "{{.State.Running}}", container]
         )
-        if state.returncode != 0:
-            raise Refusal("service-exited", "%s is not running: %s" % (container, last))
+        # `docker inspect` exits 0 for a container that has exited, so the answer is
+        # the value it prints. Reading only the status reported a crash as "not
+        # ready yet" and spent the whole timeout before saying so, which is how a
+        # service that never started was first reported as a slow one.
+        if state.returncode != 0 or (state.stdout or "").strip().lower() != "true":
+            raise Refusal(
+                "service-exited",
+                "%s is not running: %s%s"
+                % (container, last, service_log_tail(container)),
+            )
         time.sleep(0.5)
     raise Refusal(
         "service-not-ready",
-        "%s (%s) did not accept a connection on %d within %ds: %s"
-        % (host, container, port, READINESS_TIMEOUT_SECONDS, last),
+        "%s (%s) did not accept a connection on %d within %ds: %s%s"
+        % (host, container, port, READINESS_TIMEOUT_SECONDS, last, service_log_tail(container)),
     )
+
+
+def service_log_tail(container: str, lines: int = 20) -> str:
+    """What the service itself said, for a refusal that has to be actionable.
+
+    A service that starts and then stops is the case this exists for: the runner
+    can only refuse by name, and the name is useless without the reason the
+    process gave before it went away.
+    """
+    tail = docker_cli(["docker", "logs", "--tail", str(lines), container], timeout=30)
+    body = ((tail.stdout or "") + (tail.stderr or "")).strip()
+    if tail.returncode != 0 or not body:
+        return ""
+    return "\n--- %s log ---\n%s" % (container, body)
 
 
 def start_services(

@@ -1308,6 +1308,67 @@ PY
   else
     fail "runtime: readiness did not pass through the gate pin ($(readiness_field pinnedExit)): $(readiness_field pinnedError)"
   fi
+
+  # A service that starts and then stops has to be refused as exited, with what it
+  # said. `docker inspect` exits 0 for an exited container, so reading only its
+  # status reported a crash as "not ready yet" and spent the whole timeout before
+  # saying so - which is how the producer's first refusal was misread as a slow
+  # service rather than a dead one.
+  exited_name="tt-control-exited-$$"
+  docker run -d --name "${exited_name}" --network "${internal_net}" \
+    --entrypoint python3 "${control_image}" \
+    -c 'import sys;sys.stderr.write("the authority refused to serve this run\n");sys.exit(3)' \
+    >/dev/null
+  sleep 2
+  exited_report="$(python3 - "${internal_net}" "${exited_name}" "${control_image}" <<'PY'
+import json
+import sys
+import time
+
+network, container, image = sys.argv[1:4]
+sys.path.insert(0, "scripts/attestation")
+import isolated_run as module
+
+report = {}
+started = time.time()
+try:
+    module.wait_for_service(
+        container, "evidence-mirror", "127.0.0.1", 8731, network, image, module.load_policy()
+    )
+    report["outcome"] = "accepted"
+except module.Refusal as error:
+    report["outcome"] = error.reason
+    report["detail"] = error.detail
+except Exception as error:  # noqa: BLE001 - the control reports what it saw
+    report["outcome"] = type(error).__name__
+    report["detail"] = str(error)
+report["seconds"] = round(time.time() - started, 1)
+print(json.dumps(report))
+PY
+)" || exited_report=""
+  docker rm -f "${exited_name}" >/dev/null 2>&1 || true
+
+  exited_field() { # exited_field <key>
+    python3 - "${exited_report}" "$1" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("")
+    raise SystemExit(0)
+value = document.get(sys.argv[2], "")
+print(value if not isinstance(value, (dict, list)) else json.dumps(value))
+PY
+  }
+
+  if [[ "$(exited_field outcome)" == "service-exited" ]] \
+    && [[ "$(exited_field detail)" == *"the authority refused to serve this run"* ]]; then
+    pass "runtime: a service that exits is refused as service-exited with its own log, not as a timeout"
+  else
+    fail "runtime: an exited service was reported as $(exited_field outcome) after $(exited_field seconds)s: $(exited_field detail)"
+  fi
 fi
 
 if [[ "${failures}" -ne 0 ]]; then
