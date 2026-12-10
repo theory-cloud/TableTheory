@@ -18,16 +18,16 @@
         ],
         "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
       },
-      "durationSeconds": 20.893,
+      "durationSeconds": 21.236,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-09T23:10:39Z",
+      "finishedAt": "2026-12-10T00:55:28Z",
       "id": "lint",
-      "inputsDigest": "sha256:71ee096c9572d91f3a808d17bc94fe3bcb688ca74bdd65df372f02cfc262df2f",
+      "inputsDigest": "sha256:e91c0f3c5861213bfe167de8cacf117c648915a5fcf5c2db905d979b3dbb0250",
       "logDigest": "sha256:f71b1d5fab1179c1e12c1804299d6623cec333d1be91d5379baae2c826bac453",
-      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261209T231018Z-59713.log",
+      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261210T005507Z-62768.log",
       "reused": false,
-      "startedAt": "2026-12-09T23:10:21Z"
+      "startedAt": "2026-12-10T00:55:10Z"
     }
   ],
   "consumed": [],
@@ -49,7 +49,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-09T23:10:39Z",
+  "recordedAt": "2026-12-10T00:55:28Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -59,7 +59,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:bac4b61a7dd4dbe2e63ae9724834fdd35c271ff581a723f622ce6c9a9384d630",
+    "digest": "sha256:fc1bd8d7238c0b7a3a50c552f6ed96631c6f933a97b7e84c93960f20309f045c",
     "fileCount": 869,
     "paths": [
       "*.go",
@@ -77,7 +77,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:c459ce1415748948286938d84dc3af37ee545cd17f1f656512590090c9ccc69b",
+    "digest": "sha256:80d44cdbb2df56849ac14c0048ac3d7e4679e65341fc93503fb0d1a5dd3d33c7",
     "fileCount": 1543
   },
   "verdict": "PASS"
