@@ -45,12 +45,18 @@ jobs:
       - name: Build the digest-pinned toolchain image family
         run: bash scripts/evidence/build-toolchains.sh
 
+      # A producer produces. `--force` is what makes that true on a tree that
+      # already carries applicable records: without it the collector would verify
+      # what is committed and record no execution, which is the verifier's job and
+      # not this job's. With it, every gate command is executed in this run and the
+      # record that comes out describes this execution.
       - name: Produce the linux-arm64 records through the contained path
         run: |
           bash scripts/evidence/contained-collect.sh \
             --profile linux-arm64 \
             --run "${RUNNER_TEMP}/contained/linux-arm64" \
-            --skip-toolchains
+            --skip-toolchains \
+            -- --force
 
       - name: Produce the Node and Python floor records through the contained path
         run: |
@@ -58,7 +64,8 @@ jobs:
             bash scripts/evidence/contained-collect.sh \
               --profile "${profile}" \
               --run "${RUNNER_TEMP}/contained/${profile}" \
-              --skip-toolchains
+              --skip-toolchains \
+              -- --force
           done
 
       - name: Record a contained run of this producer
