@@ -279,6 +279,208 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Image identity binding. The encoded producer builds its toolchain family on the
+# runner, and a locally built image legitimately has no repository digest: the
+# classic image store reports no RepoDigests for one, while a containerd-backed
+# store does. A digest expression that assumed a `name@sha256` reference therefore
+# described the daemon rather than the image and raised a bare IndexError on the
+# producer - which is how the contained producer's own record failed. These
+# controls stub the *container client's answers* (not the decision) so both stores
+# are exercised hermetically, and they are failing-first: the expression this
+# replaced is evaluated beside the replacement.
+# ---------------------------------------------------------------------------
+image_shim_dir="$(mktemp -d)"
+trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")" "${shim_dir}" "${image_shim_dir}"' EXIT
+cat >"${image_shim_dir}/docker" <<'SHIM'
+#!/usr/bin/env bash
+# Answers only what the runner asks the image store, from the environment, so the
+# control decides which store is being simulated instead of the daemon on the host.
+joined="$*"
+if [[ "${joined}" == *"image inspect"* ]]; then
+  case "${joined}" in
+    *RepoDigests*) printf '%s' "${TT_SHIM_REPO_DIGESTS:-null}" ;;
+    *".Id}}|"*) printf '%s|%s' "${TT_SHIM_IMAGE_ID:-}" "${TT_SHIM_LABELS:-{\}}" ;;
+    *".Id"*) printf '%s' "${TT_SHIM_IMAGE_ID:-}" ;;
+    *) printf 'null' ;;
+  esac
+  exit 0
+fi
+case "${joined}" in
+  "network ls"*) printf 'tabletheory-evidence-internal\ntabletheory-evidence-egress\n' ;;
+  "network inspect"*) printf 'true\n' ;;
+  *) exit 0 ;;
+esac
+SHIM
+chmod +x "${image_shim_dir}/docker"
+
+lock_label="$(python3 -c "
+import hashlib
+print('sha256:' + hashlib.sha256(open('scripts/evidence/toolchain-lock.json','rb').read()).hexdigest())
+")"
+bound_digest="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='null' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+print(module.image_content_digest("tabletheory-evidence:local"))
+PY
+)"
+if [[ "${bound_digest}" == "sha256:1111111111111111111111111111111111111111111111111111111111111111" ]]; then
+  pass "a locally built image with no repository digest binds by its content id"
+else
+  fail "a locally built image was not bound by its content id: ${bound_digest}"
+fi
+
+# Failing-first: the expression this replacement exists for, evaluated on the same
+# reference. It is the reason the producer's record step raised IndexError.
+reference_expression="$(python3 - <<'PY'
+reference = "tabletheory-evidence:local"
+try:
+    reference.split("@", 1)[1]
+except IndexError as error:
+    print("IndexError: " + str(error))
+PY
+)"
+if [[ "${reference_expression}" == "IndexError:"* ]]; then
+  pass "the digest expression this replaced raises on a locally built image (old path fails)"
+else
+  fail "the replaced digest expression did not fail on a locally built image: ${reference_expression}"
+fi
+
+published_digest="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='["tabletheory-evidence:local@sha256:2222222222222222222222222222222222222222222222222222222222222222"]' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+print(module.image_content_digest("tabletheory-evidence:local"))
+PY
+)"
+if [[ "${published_digest}" == "sha256:2222222222222222222222222222222222222222222222222222222222222222" ]]; then
+  pass "a repository digest is preserved when the store reports one"
+else
+  fail "a repository digest was not preserved: ${published_digest}"
+fi
+
+unnameable="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='null' TT_SHIM_IMAGE_ID='' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+try:
+    print(module.image_content_digest("tabletheory-evidence:local"))
+except module.Refusal as error:
+    print("REFUSED " + error.reason)
+PY
+)"
+if [[ "${unnameable}" == "REFUSED image-unavailable" ]]; then
+  pass "an image with neither a digest nor a content id is refused by name"
+else
+  fail "an unnameable image was not refused by name: ${unnameable}"
+fi
+
+unlabelled="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='["tabletheory-evidence:local@sha256:2222222222222222222222222222222222222222222222222222222222222222"]' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  TT_SHIM_LABELS='{}' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+try:
+    print(module.image_binding("tabletheory-evidence:local")["contentDigest"])
+except module.Refusal as error:
+    print("REFUSED " + error.reason)
+PY
+)"
+if [[ "${unlabelled}" == "REFUSED image-not-declared" ]]; then
+  pass "an image carrying no toolchain lock label is refused by name, not bound unpinned"
+else
+  fail "an image with no toolchain lock label was not refused: ${unlabelled}"
+fi
+
+stale_lock="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='null' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  TT_SHIM_LABELS='{"tt.toolchain.lock":"sha256:0000000000000000000000000000000000000000000000000000000000000000","tt.toolchain.profile":"linux-arm64"}' \
+  python3 - <<'PY' 2>&1
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["isolated_run"] = module
+spec.loader.exec_module(module)
+try:
+    print(module.image_binding("tabletheory-evidence:local")["contentDigest"])
+except module.Refusal as error:
+    print("REFUSED " + error.reason)
+PY
+)"
+if [[ "${stale_lock}" == "REFUSED image-lock-mismatch" ]]; then
+  pass "an image built from a different toolchain lock is refused by name"
+else
+  fail "an image from a different toolchain lock was not refused: ${stale_lock}"
+fi
+
+# Ordinary success on the same path: a whole plan mode run against a locally built
+# image. It must complete, bind the record to the content id, and carry the lock the
+# image was built from - the three things the failing run had no chance to write.
+plan_out="$(mktemp -d)/isolated-local.json"
+status=0
+output="$(PATH="${image_shim_dir}:${PATH}" \
+  TT_SHIM_REPO_DIGESTS='null' \
+  TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
+  TT_SHIM_LABELS="{\"tt.toolchain.lock\":\"${lock_label}\",\"tt.toolchain.profile\":\"default\"}" \
+  bash scripts/attestation/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --out "${plan_out}" 2>&1)" || status=$?
+if [[ "${status}" -eq 0 ]]; then
+  pass "plan mode completes against a locally built image with no repository digest"
+else
+  fail "plan mode did not complete against a locally built image (exit ${status}: ${output:0:400})"
+fi
+if [[ -f "${plan_out}" ]]; then
+  bound="$(python3 - "${plan_out}" "${lock_label}" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+print(
+    document["execution"]["runner"]["image_sha256"],
+    document["acceptance"]["merge_eligible"],
+    document["records"][0]["status"],
+)
+PY
+)"
+  if [[ "${bound}" == "sha256:1111111111111111111111111111111111111111111111111111111111111111 False PASS" ]]; then
+    pass "the produced record binds the run to the image content id and stays review-only"
+  else
+    fail "the produced record is not bound to the image content id: ${bound}"
+  fi
+else
+  fail "plan mode wrote no record, so the produced binding cannot be read"
+fi
+
+# ---------------------------------------------------------------------------
 # The committed record of the real contained run must stay review-only, must
 # satisfy the accepted contract, and must keep naming a verifier that is not the
 # tree under test - a local run cannot verify itself.

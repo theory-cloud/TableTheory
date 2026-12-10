@@ -738,6 +738,42 @@ def image_digest(ref: str) -> str:
     return ref
 
 
+def image_content_digest(ref: str, repo_digests: Any = None, image_id: str = "") -> str:
+    """The digest of the image content a run used.
+
+    A registry-pulled image answers with a repo digest. An image built on the host
+    has none on every runtime - the classic image store records no RepoDigests for a
+    local build, while a containerd-backed one does - so a digest that assumed one
+    described the machine rather than the image and raised on the other. The image id
+    is the content digest either way, and it is the same sha256 the toolchain lock
+    already records for the image. Nothing is invented: when neither is present the
+    run is refused (`image-unavailable`).
+    """
+    if repo_digests is None:
+        completed = docker_cli(
+            ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref]
+        )
+        if completed.returncode != 0:
+            raise Refusal("image-unavailable", (completed.stderr or "").strip())
+        try:
+            repo_digests = json.loads(completed.stdout or "null") or []
+        except ValueError:
+            repo_digests = []
+    for digest in repo_digests:
+        if "@sha256:" in str(digest):
+            return str(digest).split("@", 1)[1]
+    if not image_id:
+        completed = docker_cli(["docker", "image", "inspect", "--format", "{{.Id}}", ref])
+        if completed.returncode != 0:
+            raise Refusal("image-unavailable", (completed.stderr or "").strip())
+        image_id = (completed.stdout or "").strip()
+    if not image_id.startswith("sha256:"):
+        raise Refusal(
+            "image-unavailable", "%s has no digest and no image id to name it by" % ref
+        )
+    return image_id
+
+
 def image_record(ref: str) -> Dict[str, Any]:
     """Record the image's content identity without pretending it is reproducible.
 
@@ -762,6 +798,44 @@ def image_record(ref: str) -> Dict[str, Any]:
         "lockDigest": parsed.get("tt.toolchain.lock", ""),
         "profile": parsed.get("tt.toolchain.profile", ""),
     }
+
+
+def image_binding(ref: str) -> Dict[str, Any]:
+    """The image identity a run is bound to, refused when it cannot be named.
+
+    Three answers are recorded and each says something different:
+
+    * ``resolved`` is the reference the container is started from - ``name@sha256``
+      when the store knows a repository digest, otherwise the name itself, which is
+      what a locally built image legitimately is.
+    * ``contentDigest`` is the content the run executed, taken from that repository
+      digest when there is one and from the image id otherwise. Both are the same
+      sha256 the run's toolchain lock already records, and neither is invented: an
+      image with no digest and no id is refused by name.
+    * ``lockDigest`` is the toolchain lock the image was built from, baked in as a
+      label, and it must equal the policy in force. A missing or different lock is
+      refused here rather than surfacing as a traceback or, worse, as a run bound
+      to a toolchain no declaration in this tree describes.
+    """
+    record = image_record(ref)
+    expected = toolchain_lock_digest()
+    if not record["lockDigest"]:
+        raise Refusal(
+            "image-not-declared",
+            "%s carries no toolchain lock label; build it with scripts/evidence/build-toolchains.sh"
+            % ref,
+        )
+    if record["lockDigest"] != expected:
+        raise Refusal(
+            "image-lock-mismatch",
+            "%s was built from %s but the policy in force is %s"
+            % (ref, record["lockDigest"], expected),
+        )
+    record["resolved"] = record["digest"]
+    record["contentDigest"] = image_content_digest(
+        ref, repo_digests=[record["digest"]], image_id=record["id"]
+    )
+    return record
 
 
 def profile_image(policy: Dict[str, Any], profile: str) -> str:
@@ -1360,20 +1434,8 @@ def prepare(args: argparse.Namespace) -> int:
     if profile not in images and profile != "default":
         raise Refusal("profile-image-missing", "%r has no declared toolchain image" % profile)
     image = profile_image(policy, profile)
-    record = image_record(image)
-    lock_digest = toolchain_lock_digest()
-    if not record["lockDigest"]:
-        raise Refusal(
-            "image-not-declared",
-            "%s carries no toolchain lock label; build it with scripts/evidence/build-toolchains.sh"
-            % image,
-        )
-    if record["lockDigest"] != lock_digest:
-        raise Refusal(
-            "image-lock-mismatch",
-            "%s was built from %s but the policy in force is %s"
-            % (image, record["lockDigest"], lock_digest),
-        )
+    record = image_binding(image)
+    lock_digest = record["lockDigest"]
     state_dir = Path(args.state)
     if state_dir.exists():
         shutil.rmtree(state_dir, ignore_errors=True)
@@ -1618,7 +1680,14 @@ def plan_mode(args: argparse.Namespace) -> int:
         str(gate.get("network", "none")) == "restricted" for gate in plan["gates"]
     ) else {"internal": str(policy["network"]["restrictedNetworkName"]), "egress": ""}
 
-    resolved_image = image_digest(policy["imageRef"])
+    # The run is bound to the image's own identity, not to a name the store may
+    # or may not have suffixed with a digest: a locally built toolchain family
+    # has no repository digest on every runtime, and an expression that assumed
+    # one did not describe the image, it described the daemon and raised a bare
+    # IndexError on the other. `image_binding` is the one place that decides.
+    image = image_binding(policy["imageRef"])
+    resolved_image = image["resolved"]
+    resolved_content = image["contentDigest"]
 
     commands: List[Dict[str, Any]] = []
     records: List[Dict[str, Any]] = []
@@ -1716,14 +1785,14 @@ def plan_mode(args: argparse.Namespace) -> int:
         "inputs": {
             "manifest_sha256": _sha256_text(identity["tree"]),
             "command_plan_sha256": _sha256_text(json.dumps(plan, sort_keys=True)),
-            "toolchain_lock_sha256": _sha256_text(resolved_image),
+            "toolchain_lock_sha256": _sha256_text(resolved_content),
         },
         "execution": {
             "started_at": started_at,
             "completed_at": completed_at,
             "runner": {
                 "kind": "isolated_local_container",
-                "image_sha256": resolved_image.split("@", 1)[1],
+                "image_sha256": resolved_content,
                 "fresh_workspace": True,
                 "credentials": "none",
                 "network_egress": "none"
