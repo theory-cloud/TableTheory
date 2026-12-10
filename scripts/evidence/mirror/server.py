@@ -75,6 +75,40 @@ MAX_REDIRECTS = 5
 TEXTUAL = ("text/", "application/json", "application/xml", "application/xhtml", "application/vnd.pypi")
 
 
+class ClosureUnwritable(Exception):
+    """The run's own closure directory cannot be written by this process.
+
+    Raised by name rather than left to surface as a bare `PermissionError`: the
+    authority runs as a container process, and its failure mode in a topology the
+    run itself provisioned has to say which directory, which user and which errno
+    so the topology can be corrected instead of guessed at.
+    """
+
+
+def ensure_writable(directory: Path) -> None:
+    """Create a directory this process can write, or refuse by name.
+
+    `mkdir` succeeding is not proof: a bind mount can be present, owned by another
+    user and readable. The check is therefore a real write, created and removed in
+    the directory the closure will use.
+    """
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        probe = tempfile.NamedTemporaryFile("wb", dir=directory, prefix=".writable.", delete=False)
+        try:
+            probe.write(b"ok")
+            probe.flush()
+            os.fsync(probe.fileno())
+        finally:
+            probe.close()
+        os.unlink(probe.name)
+    except OSError as error:
+        raise ClosureUnwritable(
+            "%s is not writable by uid %d: %s"
+            % (directory, os.getuid(), error.strerror or error)
+        )
+
+
 class Closure:
     """The on-disk closure: content-addressed bodies plus the request index."""
 
@@ -85,7 +119,11 @@ class Closure:
         self.manifest_path = data / "manifest.json"
         self.misses_path = data / "misses.log"
         self._lock = threading.Lock()
-        self.objects.mkdir(parents=True, exist_ok=True)
+        # Both directories the closure writes are proven writable once, here, so a
+        # topology that hands the authority a mount it cannot write fails at startup
+        # by name instead of on the first recorded response.
+        ensure_writable(self.data)
+        ensure_writable(self.objects)
         self.index: Dict[str, Dict[str, Any]] = {}
         if self.index_path.is_file():
             self.index = json.loads(self.index_path.read_text(encoding="utf-8"))
@@ -684,14 +722,26 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "finalize":
-        document = Closure(Path(args.data)).finalize()
+        try:
+            document = Closure(Path(args.data)).finalize()
+        except ClosureUnwritable as error:
+            sys.stderr.write("mirror: closure-unwritable: %s\n" % error)
+            return 2
         print(json.dumps({"entries": document["entryCount"], "digest": document["digest"]}))
         return 0
     if args.command == "manifest":
         print((Path(args.data) / "manifest.json").read_text(encoding="utf-8"), end="")
         return 0
     if args.command == "serve" or (args.mode and args.data):
-        return serve(args)
+        # A closure this process cannot write is a refusal with a reason, not a
+        # traceback: the runner reports a service by its exit and its log tail, and
+        # whoever corrects the topology needs those two lines to say what was wrong
+        # (`/provision/mirror/objects` on a run directory owned by another user).
+        try:
+            return serve(args)
+        except ClosureUnwritable as error:
+            sys.stderr.write("mirror: closure-unwritable: %s\n" % error)
+            return 2
     parser.error("a command is required")
 
 

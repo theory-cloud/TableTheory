@@ -1148,6 +1148,11 @@ def _start_services(
         # started as root could not create it. Every other service keeps running as
         # its image intends.
         if str(service.get("user", "")) == "invoking":
+            if service.get("closurePath"):
+                # The handover is proven before the container exists, so a mount this
+                # user cannot write is a refusal by name instead of an authority that
+                # starts, dies and is reported as an exited container.
+                require_writable_handover(Path(state["closure"]))
             argv += ["--user", "%d:%d" % (os.getuid(), os.getgid())]
         # A declared sysctl travels with the service so a listener that needs a
         # privileged port on an unprivileged uid does not depend on a daemon
@@ -1255,6 +1260,49 @@ def service_addresses(services: List[Dict[str, Any]], network: str) -> Dict[str,
         str(entry["host"]): service_address(str(entry["container"]), network)
         for entry in services
     }
+
+
+def require_writable_handover(directory: Path) -> None:
+    """Prove a directory this run hands a service can be written by this user.
+
+    A service declared ``user: invoking`` runs as the collector's own uid so that it
+    owns the run's own artifacts. Handing it a mount it cannot write made the
+    authority die on `PermissionError: [Errno 13] ... /provision/mirror/objects`
+    after `docker run` had already succeeded, and the runner then reported a
+    container that exited instead of the topology that caused it. The handover is
+    therefore proven here, with a real write, before the container is started: a
+    directory owned by someone else is a refusal that names the path and the uid
+    rather than a container whose log has to be read to understand it.
+    """
+    if not directory.is_dir():
+        raise Refusal("closure-unwritable", "%s is not a directory" % directory)
+    # The mount is a tree, so the tree is what is proven: the directory itself and
+    # every subdirectory that already exists under it. A closure whose root this
+    # user can write but whose `mirror/` was created by another user is exactly the
+    # topology that failed, and checking only the root would have passed it.
+    targets = [directory] + sorted(path for path in directory.iterdir() if path.is_dir())
+    for target in targets:
+        probe = None
+        try:
+            probe = tempfile.NamedTemporaryFile(
+                "wb", dir=str(target), prefix=".handover.", delete=False
+            )
+            probe.write(b"ok")
+            probe.flush()
+            os.fsync(probe.fileno())
+        except OSError as error:
+            raise Refusal(
+                "closure-unwritable",
+                "%s is not writable by uid %d: %s"
+                % (target, os.getuid(), error.strerror or error),
+            )
+        finally:
+            if probe is not None:
+                probe.close()
+                try:
+                    os.unlink(probe.name)
+                except OSError:
+                    pass
 
 
 def resolution_argv(policy: Dict[str, Any], addresses: Dict[str, str]) -> List[str]:

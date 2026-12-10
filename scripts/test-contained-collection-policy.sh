@@ -1117,6 +1117,238 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# The authority's data directory in the topology the hosted producer builds.
+#
+# The producer's first refusal was `service-exited`: the replay authority died on
+# `PermissionError: [Errno 13] Permission denied: '/provision/mirror/objects'`,
+# because the run directory a hosted runner hands the collector belongs to the
+# collector's user and the authority was started as the image's own user. Two
+# halves are asserted here, failing-first: the bare directory creation raises the
+# error the producer saw, and the paths the producer actually uses turn that into a
+# refusal that names the directory and the uid - so a repeat of the topology tells
+# the reader which mount was wrong instead of leaving them a container log.
+# ---------------------------------------------------------------------------
+closure_control="$(cd "$(mktemp -d "${control_root}/closure.XXXXXX")" && pwd -P)"
+run_parent="${closure_control}/run"
+mkdir -p "${run_parent}/mirror"
+chmod 0555 "${run_parent}/mirror"
+
+if [[ "$(id -u)" -eq 0 ]]; then
+  skip "closure handover: running as root, so an unwritable directory is not unwritable (encoded refusal controls still hold)"
+else
+  observed="$(python3 - "${run_parent}" <<'PY'
+import sys
+from pathlib import Path
+
+try:
+    (Path(sys.argv[1]) / "mirror" / "objects").mkdir(parents=True, exist_ok=True)
+    print("created")
+except PermissionError as error:
+    print("%s: %s" % (type(error).__name__, error))
+PY
+)"
+  if [[ "${observed}" == PermissionError*"Permission denied"*"mirror/objects"* ]]; then
+    pass "closure handover: a data directory the run cannot write fails the way the hosted producer observed it (old path fails)"
+  else
+    fail "closure handover: the observed directory refusal was not reproduced: ${observed}"
+  fi
+
+  authority_status=0
+  authority_output="$(python3 scripts/evidence/mirror/server.py serve --mode replay \
+    --data "${run_parent}/mirror" --port 8741 2>&1)" || authority_status=$?
+  if [[ "${authority_status}" -eq 2 && "${authority_output}" == *"mirror: closure-unwritable:"* \
+    && "${authority_output}" == *"uid $(id -u)"* && "${authority_output}" != *"Traceback"* ]]; then
+    pass "closure handover: the authority refuses an unwritable closure by name, with the directory and the uid"
+  else
+    fail "closure handover: an unwritable closure was not refused by name (exit ${authority_status}: ${authority_output:0:300})"
+  fi
+
+  finalize_status=0
+  finalize_output="$(python3 scripts/evidence/mirror/server.py finalize \
+    --data "${run_parent}/mirror" 2>&1)" || finalize_status=$?
+  if [[ "${finalize_status}" -eq 2 && "${finalize_output}" == *"mirror: closure-unwritable:"* \
+    && "${finalize_output}" != *"Traceback"* ]]; then
+    pass "closure handover: pinning a closure the run cannot write is refused by name too"
+  else
+    fail "closure handover: finalize on an unwritable closure was not refused (exit ${finalize_status}: ${finalize_output:0:300})"
+  fi
+
+  # The runner must refuse the handover before the container exists. The runtime is
+  # stubbed and every invocation is logged, so "no container was started" is a fact
+  # about the calls the runner made rather than an inference from its message.
+  handover_shim="$(cd "$(mktemp -d "${control_root}/shim.XXXXXX")" && pwd -P)"
+  cat >"${handover_shim}/docker" <<'SHIM'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${TT_SHIM_LOG}"
+case "$*" in
+  "inspect --format {{(index"*) printf '172.20.0.9\n' ;;
+  "inspect --format {{.State.Running}}"*) printf 'true\n' ;;
+  "inspect"*) printf 'sha256:0000000000000000000000000000000000000000000000000000000000000000\n' ;;
+  "run"*) printf 'shim-container\n' ;;
+  *) : ;;
+esac
+exit 0
+SHIM
+  chmod +x "${handover_shim}/docker"
+
+  handover_report="$(PATH="${handover_shim}:${PATH}" TT_SHIM_LOG="${handover_shim}/calls.log" \
+    python3 - "${run_parent}" <<'PY' 2>&1
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "scripts/attestation")
+import isolated_run as module
+
+root = Path(sys.argv[1])
+policy = module.load_policy()
+report = {}
+state = {
+    "id": "closure-control",
+    "profile": "linux-arm64",
+    "closure": str(root),
+    "image": {"ref": "tabletheory-evidence:control"},
+}
+networks = {"internal": "tabletheory-evidence-internal", "egress": "tabletheory-evidence-egress"}
+try:
+    services = module.start_services(policy, state, "capture", networks, "")
+    report["outcome"] = "started:%d" % len(services)
+except module.Refusal as error:
+    report["outcome"] = error.reason
+    report["detail"] = error.detail or ""
+report["calls"] = Path(os.environ["TT_SHIM_LOG"]).read_text(encoding="utf-8")
+print(json.dumps(report))
+PY
+)"
+  handover_reason="$(python3 - "${handover_report}" <<'PY'
+import json
+import sys
+
+try:
+    document = json.loads(sys.argv[1])
+except ValueError:
+    print("unreadable")
+    raise SystemExit(0)
+runs = [line for line in document.get("calls", "").splitlines() if line.startswith("run ")]
+print("%s|%d|%s" % (document.get("outcome", "?"), len(runs), document.get("detail", "")[:120]))
+PY
+)"
+  if [[ "${handover_reason}" == closure-unwritable\|0\|* && "${handover_reason}" == *"uid $(id -u)"* ]]; then
+    pass "closure handover: the runner refuses a mount this user cannot write before starting any container"
+  else
+    fail "closure handover: the runner did not refuse the handover before starting a container: ${handover_reason}"
+  fi
+
+  # Ordinary success on the same path: the directory a hosted runner actually hands
+  # the collector is owned by the invoking user, so the handover succeeds and the
+  # authority it starts writes the objects and the index it provisions.
+  chmod 0755 "${run_parent}/mirror"
+  owned="${run_parent}/owned"
+  mkdir -p "${owned}/mirror"
+  handover_ok="$(PATH="${handover_shim}:${PATH}" TT_SHIM_LOG="${handover_shim}/owned.log" \
+    python3 - "${owned}" <<'PY' 2>&1
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "scripts/attestation")
+import isolated_run as module
+
+root = Path(sys.argv[1])
+policy = module.load_policy()
+state = {"id": "closure-owned", "profile": "linux-arm64", "closure": str(root), "image": {"ref": "control"}}
+networks = {"internal": "tabletheory-evidence-internal", "egress": "tabletheory-evidence-egress"}
+try:
+    services = module.start_services(policy, state, "capture", networks, "")
+    print("started:%d" % len(services))
+except module.Refusal as error:
+    print("refused:%s:%s" % (error.reason, error.detail or ""))
+PY
+)"
+  if [[ "${handover_ok}" == started:* ]]; then
+    pass "closure handover: a run directory this user owns is handed over and its declared services start"
+  else
+    fail "closure handover: an owned run directory was not handed over: ${handover_ok}"
+  fi
+
+  # And the authority itself, on that same owned directory, creates what it writes
+  # and answers: the listener, the object store and the /healthz the runner probes.
+  port_report="$(python3 - "${owned}/mirror" <<'PY' 2>&1
+import json
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+data = Path(sys.argv[1])
+probe = socket.socket()
+probe.bind(("127.0.0.1", 0))
+port = probe.getsockname()[1]
+probe.close()
+log = open(str(data.parent / "authority.log"), "wb")
+process = subprocess.Popen(
+    [
+        sys.executable,
+        "scripts/evidence/mirror/server.py",
+        "serve",
+        "--mode",
+        "replay",
+        "--data",
+        str(data),
+        "--port",
+        str(port),
+    ],
+    stdout=log,
+    stderr=subprocess.STDOUT,
+)
+report = {}
+try:
+    deadline = time.time() + 20
+    healthy = False
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d/healthz" % port, timeout=1) as answer:
+                healthy = answer.status == 200
+        except Exception:  # noqa: BLE001 - the control waits for the listener
+            healthy = False
+        if healthy:
+            break
+        time.sleep(0.05)
+    report["healthy"] = healthy
+    report["objects"] = (data / "objects").is_dir()
+    report["objectsOwner"] = (data / "objects").stat().st_uid == __import__("os").getuid()
+    try:
+        urllib.request.urlopen("http://127.0.0.1:%d/goproxy/unrecorded" % port, timeout=5)
+        report["unrecorded"] = "answered"
+    except Exception as error:  # noqa: BLE001 - a refusal is the expected outcome
+        report["unrecorded"] = getattr(error, "code", type(error).__name__)
+finally:
+    process.terminate()
+    process.wait(timeout=20)
+    log.close()
+print(json.dumps(report))
+PY
+)"
+  if [[ "${port_report}" == *'"healthy": true'* && "${port_report}" == *'"objects": true'* \
+    && "${port_report}" == *'"objectsOwner": true'* ]]; then
+    pass "closure handover: the authority creates the object store it writes, owns it, and answers /healthz"
+  else
+    fail "closure handover: the authority did not come up on an owned run directory: ${port_report:0:300}"
+  fi
+  if [[ "${port_report}" == *'"unrecorded": 502'* || "${port_report}" == *'"unrecorded": 404'* ]]; then
+    pass "closure handover: an unrecorded request is refused by the replaying authority instead of answered"
+  else
+    fail "closure handover: the replay authority did not refuse an unrecorded request: ${port_report:0:300}"
+  fi
+fi
+
+chmod 0755 "${run_parent}/mirror" 2>/dev/null || true
+rm -rf "${closure_control}"
+
+# ---------------------------------------------------------------------------
 # Runtime class
 # ---------------------------------------------------------------------------
 if ! command -v docker >/dev/null 2>&1; then
@@ -1231,6 +1463,19 @@ PY
 socketserver.TCPServer.allow_reuse_address = True
 socketserver.TCPServer(("0.0.0.0", 8731), http.server.SimpleHTTPRequestHandler).serve_forever()' \
     >/dev/null
+  # The control is about *how* readiness is observed, not about whether a container
+  # needs a moment to bind its socket: `docker run -d` returns as soon as the
+  # process is created, so the port is waited for here, from inside the container,
+  # exactly as the runner's own readiness loop would. Without this the assertion was
+  # a race - it passed or failed on how fast the interpreter started - and a control
+  # that reports a topology failure for a timing reason is worse than no control.
+  for _ in $(seq 1 200); do
+    if docker exec "${readiness_name}" python3 -c \
+      'import socket; socket.create_connection(("127.0.0.1", 8731), timeout=1).close()' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.1
+  done
   readiness_report="$(python3 - "${internal_net}" "${readiness_name}" "${readiness_host}" "${control_image}" <<'PY'
 import json
 import subprocess
