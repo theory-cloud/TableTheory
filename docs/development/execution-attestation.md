@@ -120,9 +120,25 @@ downgraded: `unauthenticated-eligible-claim`. That is the difference between the
 pre-adoption consumer, which accepted a fully forged but contract-valid document,
 and this one.
 
+The workflow-content row has exactly one review-only reading, because a
+`pull_request` run executes the candidate's own copy of the workflow definition. When
+the run executed *exactly* the candidate checkout's copy, the document is review-only
+evidence from the protected producer, and nothing in it claims eligibility, the
+consumer authenticates every other field, returns review-only, and names the change
+(`workflow-changed=True`). The difference is never tolerated for an eligibility
+claim, for a document the protected producer did not emit, or when the candidate
+checkout does not carry the content that ran — those stay
+`authenticated-workflow-content-mismatch`. Treating the difference as a refusal
+instead refused every honest pull request that touched that one file (a dependency
+pin bump, a step fix) while adding nothing against a candidate that rewrites the
+file, because such a candidate can simply delete the consumer step and be green.
+
 The offline stand-in (`--api-fixture`) exists for the controls only. It requires
 `--offline-test` and is refused when `GITHUB_ACTIONS=true`, exactly like the
-producer's `--readback`. A hosted run must read the run back from the API.
+producer's `--readback`. A hosted run must read the run back from the API, and a live
+readback that fails is a named refusal (`run-readback-unavailable`) rather than a
+downgrade: review-only is a verdict about evidence the consumer could read and agree
+with, so an unreadable API is never reported as review-only.
 
 ## The producer derives its own diff base
 
@@ -160,6 +176,11 @@ judges it, so:
   request base with its head) and its `--self-test` also refuses the enforcement
   surfaces — `quality-gates.yml`, `release-hygiene.yml` and the consumer — so a
   candidate cannot remove the check that judges it;
+- a pull request that changes a pinned path is not refused evidence. It is judged by
+  the protected verifier, its evidence is review-only, and the consumer says so —
+  including, for the one pinned path that is the workflow executing the run, which
+  content changed. What such a pull request cannot have is a merge decision for
+  itself;
 - `isolated_run.py` records the pinned verifier *revision* in force rather than its
   own tree, because a candidate cannot verify itself.
 
