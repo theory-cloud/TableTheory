@@ -220,6 +220,12 @@ class LambdaFunction:
         try:
             os.killpg(os.getpgid(process.pid), signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
+            # An intentional race, not a swallowed error: the group leader is started in
+            # its own session and can exit between `getpgid` and `killpg`, and a group
+            # this user may not signal is already outside its control. Neither case
+            # leaves anything to stop, and `wait` below stays the authority on whether
+            # the process ended - it still raises LambdaFailure with the log tail when
+            # the process outlives the timeout. Only these two errnos are tolerated.
             pass
         try:
             process.wait(timeout=15)
@@ -227,6 +233,11 @@ class LambdaFunction:
             try:
                 os.killpg(os.getpgid(process.pid), signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
+                # Same race as the SIGTERM above, and the same disposition: the leader
+                # that vanished between the timeout and this call has nothing left to
+                # kill, and the `wait` below still decides whether it stopped. A fault
+                # outside these two errnos is not tolerated, and the escape is reported
+                # by the LambdaFailure the second timeout raises.
                 pass
             try:
                 process.wait(timeout=10)

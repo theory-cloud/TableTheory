@@ -557,6 +557,10 @@ def exchange(
         try:
             connection.close()
         except OSError:
+            # Best effort, and deliberately narrow: the exchange already produced its
+            # answer (or its Refused), and a socket the origin half-closed must not turn
+            # that answer into an exception raised out of cleanup. Only OSError is
+            # tolerated here, so a programming fault still propagates.
             pass
     return status, content_type, payload, location
 
@@ -869,6 +873,10 @@ def serve(args: argparse.Namespace) -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        # Stopping this listener is an interrupt, not a failure: `serve_forever` raises
+        # KeyboardInterrupt out of its poll loop, and the `finally` below shuts both
+        # listeners down and joins the helper on every path. Only the interrupt is
+        # consumed, so an ordinary error still propagates with its traceback.
         pass
     finally:
         if secure is not None:
@@ -930,6 +938,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             sys.stderr.write("mirror: closure-unwritable: %s\n" % error)
             return 2
     parser.error("a command is required")
+    # `parser.error` writes the usage to stderr and exits 2; the explicit return keeps
+    # this function total (an int on every path) instead of falling off the end.
+    return 2
 
 
 if __name__ == "__main__":

@@ -34,8 +34,22 @@ from typing import Any, Dict, List, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import attest as trust  # noqa: E402  (local sibling module)
-from attest import Refusal, authenticate, contract_errors, is_legacy_record  # noqa: E402
+# The local sibling module is imported by name only: one style, and every symbol the
+# gate judges by (the contract string, the contract validator, the legacy markers, the
+# authenticated readback and the consumer) is named here rather than reached through a
+# module alias, so a rename in `attest` is a NameError at import instead of a silent
+# attribute miss at judge time.
+from attest import (  # noqa: E402  (local sibling module)
+    CONTRACT,
+    LEGACY_MARKERS,
+    REPO_ROOT,
+    Refusal,
+    authenticate,
+    authenticated_readback,
+    consume,
+    contract_errors,
+    is_legacy_record,
+)
 
 EVIDENCE_ROOT = Path("gov-infra/evidence")
 EXIT_OK = 0
@@ -59,8 +73,8 @@ def legacy_sweep(root: Path) -> List[str]:
             continue
         if not isinstance(document, dict):
             continue
-        if document.get("contract") == trust.CONTRACT:
-            errors = trust.contract_errors(document)
+        if document.get("contract") == CONTRACT:
+            errors = contract_errors(document)
             if errors:
                 problems.append(
                     "%s: claims the attestation contract but fails it (%s)" % (path, errors[0])
@@ -69,7 +83,7 @@ def legacy_sweep(root: Path) -> List[str]:
         if document.get("contract"):
             problems.append("%s: unknown evidence contract %r" % (path, document.get("contract")))
             continue
-        if any(marker in document for marker in trust.LEGACY_MARKERS):
+        if any(marker in document for marker in LEGACY_MARKERS):
             acceptance = document.get("acceptance")
             if isinstance(acceptance, dict) and "merge_eligible" in acceptance:
                 problems.append("%s: legacy record carries attestation acceptance fields" % path)
@@ -196,7 +210,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     )
                 readback = json.loads(Path(args.api_fixture).read_text(encoding="utf-8"))
             elif args.api:
-                readback = trust.authenticated_readback(document, args.repo_slug, trust.REPO_ROOT)
+                readback = authenticated_readback(document, args.repo_slug, REPO_ROOT)
                 if readback.get("error"):
                     raise Refusal("run-readback-unavailable", str(readback["error"]))
             verdict = release_binding(
@@ -245,21 +259,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         authenticated = False
         if args.api_fixture:
             if not args.offline_test:
-                raise trust.Refusal(
+                raise Refusal(
                     "api-fixture-requires-offline-test",
                     "a supplied readback is a test stand-in; pass --offline-test to accept one",
                 )
             if os.environ.get("GITHUB_ACTIONS", "") == "true":
-                raise trust.Refusal(
+                raise Refusal(
                     "offline-readback-in-hosted-run",
                     "a hosted workflow run must read the run identity back from the GitHub API",
                 )
             readback = json.loads(Path(args.api_fixture).read_text(encoding="utf-8"))
             authenticated = True
         elif args.api or args.require_merge_eligible:
-            readback = trust.authenticated_readback(document, args.repo_slug, trust.REPO_ROOT)
+            readback = authenticated_readback(document, args.repo_slug, REPO_ROOT)
             authenticated = readback.get("error") is None
-        verdict = trust.consume(
+        verdict = consume(
             document,
             args.repo_slug,
             args.candidate_head,
@@ -269,7 +283,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             candidate_root=Path(args.candidate_root) if args.candidate_root else None,
             authenticated=authenticated,
         )
-    except trust.Refusal as error:
+    except Refusal as error:
         print(
             "attestation-consume: REFUSED (%s)%s"
             % (error.reason, ": " + error.detail if error.detail else "")

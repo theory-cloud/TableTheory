@@ -48,7 +48,6 @@ import argparse
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -381,7 +380,8 @@ def declared_environment(
     overlay, and the gate overlay. Every layer is encoded data, so the result is
     a function of the declaration in force rather than of the surrounding host.
     """
-    services = gate_services(policy, gate) if gate else (policy.get("services") or {})
+    # Every declared service is substituted by name; the gate overlay (below) is what
+    # narrows a gate's topology, so no per-gate service selection is needed here.
     all_services = policy.get("services") or {}
     mirror = str(all_services.get(MIRROR_SERVICE, {}).get("host", "mirror"))
     substitutions = {"{mirror}": mirror, "{phase}": phase, "{profile}": profile}
@@ -1301,8 +1301,17 @@ def require_writable_handover(directory: Path) -> None:
                 probe.close()
                 try:
                     os.unlink(probe.name)
-                except OSError:
-                    pass
+                except OSError as error:
+                    # The probe is disposable and the verdict belongs to the write above,
+                    # so a cleanup failure is reported and disposed of rather than raised:
+                    # it must never replace the Refusal that names an unwritable directory,
+                    # nor turn a proven handover into a failure. The note goes to stderr so
+                    # the JSON result on stdout stays the only parseable output, and only
+                    # OSError is handled here, so any other fault still propagates.
+                    sys.stderr.write(
+                        "isolated-run: handover probe left behind (%s): %s\n"
+                        % (probe.name, error.strerror or error)
+                    )
 
 
 def resolution_argv(policy: Dict[str, Any], addresses: Dict[str, str]) -> List[str]:
