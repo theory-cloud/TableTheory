@@ -1318,6 +1318,203 @@ expect_success_contains \
     --published-baseline 1.10.1 \
     --dry-run
 
+# asgn_20261211_tt_daemon_selection / R10: the staging -> premain lane reads
+# every Release-As spelling release-please reads. Before this block the lane
+# derived its intent from a `Release-As:`-with-a-colon matcher, so a footer
+# written with the hash separator, delimited only by a lone CR, or continued on
+# an indented line was not read at all: it was neither RC-shape-checked nor
+# baseline-checked, and the lane passed on its release-eligible driver. #936
+# closed exactly that class on the premain -> main lane, and both lanes now read
+# footers through one reader (release_as_footers), so the separator, the line
+# boundaries, the casing and the continuation rule cannot drift apart again.
+#
+# Each control below passed on the driver at staging@f4685338 and is refused (or
+# made to name its effective footer) here.
+#
+# The hash separator is a footer, so the published baseline applies to it.
+expect_failure_contains \
+  "staging -> premain Release-As footer candidate 1.10.1-rc.1 must be strictly greater than the highest published release 1.10.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "Release-As #1.10.1-rc.1" \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The same footer above the baseline is the effective RC, named as such, exactly
+# as the colon-written form is.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "Release-As #1.10.2-rc.1" \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A stable-shaped version is not RC-shaped whichever separator states it, so a
+# hash-written stable footer is refused instead of being left to the driver.
+expect_failure_contains \
+  "X.Y.Z-rc or X.Y.Z-rc.N" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "Release-As #1.10.2" \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A continuation line decides the version release-please would read, so a footer
+# that is continued is refused rather than certified as the RC it begins with.
+expect_failure_contains \
+  "with no continuation line" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body $'Release-As: 1.10.2-rc.1\n  1.10.2' \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# An indented continuation after a blank line is the same folded value.
+expect_failure_contains \
+  "with no continuation line" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body $'Release-As: 1.10.2-rc.1\n\n\t1.10.2-rc.2' \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A lone CR is a line boundary to release-please, so a CR-delimited footer is
+# read: it is refused against a baseline it does not clear ...
+expect_failure_contains \
+  "staging -> premain Release-As footer candidate 1.10.1-rc.1 must be strictly greater than the highest published release 1.10.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body $'Promote staging to premain\r\rRelease-As: 1.10.1-rc.1' \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# ... and passes as the effective RC above a lower one.
+expect_success_contains \
+  "effective RC Release-As 1.10.1-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body $'Promote staging to premain\r\rRelease-As: 1.10.1-rc.1' \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.0 \
+      --dry-run
+
+# A commit message in the promotion range is read by the same reader under the
+# same newest-footer-wins rule, so each spelling above behaves the same there.
+expect_failure_contains \
+  "staging -> premain Release-As footer candidate 1.10.1-rc.1 must be strictly greater than the highest published release 1.10.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As #1.10.1-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_failure_contains \
+  "staging -> premain Release-As footer candidate 1.10.1-rc.1 must be strictly greater than the highest published release 1.10.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\r\rRelease-As: 1.10.1-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_failure_contains \
+  "X.Y.Z-rc or X.Y.Z-rc.N" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As #1.10.2' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A superseded older commit footer stays auditable and does not invalidate the
+# lane, which is the rule #936 pinned and this lane keeps.
+expect_success_contains \
+  "superseded older Release-As 1.10.1-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As #1.10.1-rc.1' \
+      --commit-message $'fix(harness): later repair\n\nRelease-As #1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The honest shapes keep passing: an RC footer above the baseline, a promotion
+# with a release-eligible driver and no footer, and -- so the block cannot pass
+# by refusing everything -- a promotion with neither, still refused by name.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "Release-As: 1.10.2-rc.1" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_success_contains \
+  "release-eligible driver" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --dry-run
+
+expect_failure_contains \
+  "staging -> premain promotion lacks a release-eligible conventional commit or RC-shaped Release-As footer" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message "chore(harness): no release intent here" \
+      --dry-run
+
 stable_manifest_fixture="$(mktemp -d)"
 tmpdirs+=("${stable_manifest_fixture}")
 cp -R "${pending_fixture}/." "${stable_manifest_fixture}/"
