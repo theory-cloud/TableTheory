@@ -582,16 +582,21 @@ def effective_premain_release_as(
         footers = commit_footers[index]
         if not footers:
             continue
-        effective = footers[0]
-        if effective.decorated:
-            refuse_decorated_footer(effective)
+        if footers[0].decorated:
+            refuse_decorated_footer(footers[0])
+        versions = commit_versions[index]
+        if not versions:
+            # A keyed footer with no value states no version, so it is not the
+            # effective footer either; an older commit's still is, exactly as
+            # before this change.
+            continue
         enforce_rc_release_as(commits[index])
         superseded = [
             version
             for older_versions in commit_versions[:index]
             for version in older_versions
         ]
-        return commit_versions[index], superseded
+        return versions, superseded
 
     return [], []
 
