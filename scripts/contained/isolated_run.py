@@ -1784,7 +1784,7 @@ def plan_mode(args: argparse.Namespace) -> int:
         "created_at": completed_at,
         "producer": {
             "repo": "theory-cloud/TableTheory",
-            "workflow": "scripts/attestation/isolated-run.sh",
+            "workflow": "scripts/contained/isolated-run.sh",
             "run_id": "1",
             "run_attempt": 1,
             "job_id": "isolated-local",

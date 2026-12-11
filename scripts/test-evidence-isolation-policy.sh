@@ -5,7 +5,7 @@
 # the container arguments built from it. They need no docker daemon and no
 # network, so they run in the rubric and in hosted CI. The real container
 # execution is a separate, explicitly recorded run of
-# scripts/attestation/isolated-run.sh; this file never claims that a container ran
+# scripts/contained/isolated-run.sh; this file never claims that a container ran
 # itself, it only requires that the committed record of a real run is still
 # review-only and still satisfies the accepted contract.
 set -euo pipefail
@@ -81,7 +81,7 @@ fi
 # ---------------------------------------------------------------------------
 # The container argument vector must contain no ambient authority.
 # ---------------------------------------------------------------------------
-argv="$(bash scripts/attestation/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --print-docker-argv 2>/dev/null || true)"
+argv="$(bash scripts/contained/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --print-docker-argv 2>/dev/null || true)"
 if [[ -z "${argv}" ]]; then
   fail "isolated-run.sh could not print its container argument vector"
 else
@@ -148,7 +148,7 @@ import json
 import sys
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -170,7 +170,7 @@ probe="$(python3 - <<'PY'
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -192,7 +192,7 @@ env_out="$(python3 - <<'PY'
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -249,7 +249,7 @@ cat >"${restricted_plan}" <<'JSON'
 {"gates": [{"gate": "probe", "profile": "default", "network": "restricted", "argv": ["true"]}]}
 JSON
 status=0
-output="$(PATH="${shim_dir}:${PATH}" bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+output="$(PATH="${shim_dir}:${PATH}" bash scripts/contained/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && "${output}" == *"restricted-network-not-internal"* ]]; then
   pass "a restricted-egress gate is refused when the declared network is not internal"
 else
@@ -260,7 +260,7 @@ cat >"${restricted_plan}" <<'JSON'
 {"gates": [{"gate": "probe", "profile": "default", "argv": ["true"], "network": "bridge"}]}
 JSON
 status=0
-output="$(bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+output="$(bash scripts/contained/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && "${output}" == *"plan-invalid"* ]]; then
   pass "an unencoded network mode is refused at plan load"
 else
@@ -271,7 +271,7 @@ cat >"${restricted_plan}" <<'JSON'
 {"gates": []}
 JSON
 status=0
-output="$(bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+output="$(bash scripts/contained/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && "${output}" == *"plan-empty"* ]]; then
   pass "an empty command plan is refused"
 else
@@ -324,7 +324,7 @@ bound_digest="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -360,7 +360,7 @@ published_digest="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -379,7 +379,7 @@ unnameable="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -403,7 +403,7 @@ unlabelled="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -427,7 +427,7 @@ stale_lock="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -465,7 +465,7 @@ output="$(PATH="${image_shim_dir}:${PATH}" \
   TT_SHIM_REPO_DIGESTS='null' \
   TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
   TT_SHIM_LABELS="{\"tt.toolchain.lock\":\"${lock_label}\",\"tt.toolchain.profile\":\"default\"}" \
-  bash scripts/attestation/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --out "${plan_out}" 2>&1)" || status=$?
+  bash scripts/contained/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --out "${plan_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 0 ]]; then
   pass "plan mode completes against a locally built image with no repository digest"
 else

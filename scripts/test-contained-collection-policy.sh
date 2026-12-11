@@ -164,7 +164,7 @@ import importlib.util
 import json
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -208,7 +208,7 @@ import importlib.util
 import json
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -243,7 +243,7 @@ unit_env="$(python3 - <<'PY'
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -262,7 +262,7 @@ resolver_probe="$(python3 - <<'PY'
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -282,7 +282,7 @@ probe="$(python3 - <<'PY'
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -339,7 +339,7 @@ state.write_text(json.dumps({
 }, indent=2), encoding="utf-8")
 PY
 status=0
-output="$(python3 scripts/attestation/isolated_run.py exec --state "${state_dir}" --gate control \
+output="$(python3 scripts/contained/isolated_run.py exec --state "${state_dir}" --gate control \
   --phase execute --argv '["true"]' 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && "${output}" == *"closure-not-provisioned"* ]]; then
   pass "an execute phase refuses to run from a closure that was never pinned"
@@ -350,8 +350,8 @@ rm -rf "${state_dir}" "$(dirname "${unpinned}")"
 
 # An image built from other inputs must be refused rather than used.
 scratch="$(cd "$(mktemp -d "${control_root}/scratch.XXXXXX")" && pwd -P)"
-mkdir -p "${scratch}/scripts/attestation" "${scratch}/scripts/evidence" "${scratch}/.github/trust"
-cp scripts/attestation/isolated_run.py "${scratch}/scripts/attestation/isolated_run.py"
+mkdir -p "${scratch}/scripts/contained" "${scratch}/scripts/evidence" "${scratch}/.github/trust"
+cp scripts/contained/isolated_run.py "${scratch}/scripts/contained/isolated_run.py"
 cp scripts/evidence/toolchain-lock.json "${scratch}/scripts/evidence/toolchain-lock.json"
 python3 - "${scratch}" <<'PY'
 import importlib.util
@@ -370,7 +370,7 @@ lock["pinnedNote"] = "a lock the built image was not stamped with"
 (scratch / ".github/trust/isolation.json").write_text(json.dumps(policy), encoding="utf-8")
 PY
 status=0
-output="$(python3 "${scratch}/scripts/attestation/isolated_run.py" prepare --profile linux-arm64 \
+output="$(python3 "${scratch}/scripts/contained/isolated_run.py" prepare --profile linux-arm64 \
   --state "${scratch}/state" 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && ( "${output}" == *"image-lock-mismatch"* || "${output}" == *"image-not-declared"* || "${output}" == *"image-unavailable"* || "${output}" == *"container-runtime-unavailable"* ) ]]; then
   # Inside a contained gate there is no container runtime to interrogate, so the
@@ -393,7 +393,7 @@ import importlib.util
 import json
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -1200,7 +1200,7 @@ import importlib.util
 import json
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -1370,7 +1370,7 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "scripts/attestation")
+sys.path.insert(0, "scripts/contained")
 import isolated_run as module
 
 root = Path(sys.argv[1])
@@ -1429,7 +1429,7 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "scripts/attestation")
+sys.path.insert(0, "scripts/contained")
 import isolated_run as module
 
 root = Path(sys.argv[1])
@@ -1485,7 +1485,7 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "scripts/attestation")
+sys.path.insert(0, "scripts/contained")
 import isolated_run as module
 
 policy = module.load_policy()
@@ -1655,7 +1655,7 @@ else
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -1747,7 +1747,7 @@ import subprocess
 import sys
 
 network, container, host, image = sys.argv[1:5]
-sys.path.insert(0, "scripts/attestation")
+sys.path.insert(0, "scripts/contained")
 import isolated_run as module
 
 report = {"host": host}
@@ -1836,7 +1836,7 @@ import sys
 import time
 
 network, container, image = sys.argv[1:4]
-sys.path.insert(0, "scripts/attestation")
+sys.path.insert(0, "scripts/contained")
 import isolated_run as module
 
 report = {}

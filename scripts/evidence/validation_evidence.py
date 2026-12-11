@@ -1300,7 +1300,7 @@ class ContainedRunner:
     The collector used to start gate commands as child processes of the trusted
     host: the steward's environment, real ``$HOME``, a reachable container socket
     and unrestricted egress. It now delegates to
-    ``scripts/attestation/isolated_run.py``, so
+    ``scripts/contained/isolated_run.py``, so
 
     * the command runs in the profile's digest-pinned toolchain image;
     * the container is attached to the encoded internal network only, and the
@@ -2860,7 +2860,7 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument(
         "--runner",
         type=Path,
-        help="contained runner program (default: scripts/attestation/isolated_run.py; a test double is allowed here)",
+        help="contained runner program (default: scripts/contained/isolated_run.py; a test double is allowed here)",
     )
     collect_parser.add_argument("--state-dir", help="contained run state directory (default: a fresh one)")
     collect_parser.add_argument("--closure", help="replay closure directory (default: <state-dir>/closure)")

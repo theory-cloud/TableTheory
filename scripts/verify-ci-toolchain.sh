@@ -136,8 +136,8 @@ evidence_producers=(
   "scripts/evidence/collect.sh"
   "scripts/evidence/floor-run.sh"
   "scripts/evidence/build-toolchains.sh"
-  "scripts/attestation/isolated-run.sh"
-  "scripts/attestation/isolated_run.py"
+  "scripts/contained/isolated-run.sh"
+  "scripts/contained/isolated_run.py"
 )
 
 is_exempt() {
