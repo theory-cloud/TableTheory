@@ -125,19 +125,40 @@ publish_push_workflows=(
   ".github/workflows/theorycloud-tabletheory-publish.yml"
 )
 
-# The scripts that execute gates rather than verify a record: each one builds the
-# digest-pinned toolchain image family, captures the closure and runs every
-# approved command. A workflow that names one is a producer, and a producer is a
-# regression however it is triggered: the record would be written by the run that
-# exists to read it, locally produced evidence would no longer be the source, and
-# the job could not finish in minutes.
+# The entry points that execute gates and write a record rather than verify one:
+# each one builds the digest-pinned toolchain image family, captures the closure
+# and runs every approved command. A workflow that names one is a producer, and a
+# producer is a regression however it is triggered: the record would be written by
+# the run that exists to read it, locally produced evidence would no longer be the
+# source, and the job could not finish in minutes.
+#
+# Each entry is `needle|entry point`, and the list is closed over the whole
+# producing surface, not over the two wrappers the removed producer workflow
+# happened to call:
+#   - one record writer exists, scripts/evidence/validation_evidence.py, whose
+#     `collect`, `run` and `finalize` subcommands call write_record. Its needle is
+#     the module name: that one token refuses the path form, `python3 -m
+#     validation_evidence`, and an inline import or runpy call, none of which name
+#     the file a path-shaped needle would look for;
+#   - every wrapper that reaches it is listed by basename rather than by path, so
+#     `./scripts/evidence/...` is refused as well: collect.sh (host collector),
+#     contained-collect.sh (the producing path), floor-run.sh (the floor
+#     compatibility surface), build-toolchains.sh (the image family a contained run
+#     requires before it can execute), and the contained runner in both spellings,
+#     isolated_run by module name for the same reason.
+# Verification entry points are deliberately absent: verify-gate.sh, verify.sh,
+# reuse-if-recorded.sh and check-policy.py read a record, execute no recorded
+# command and write none, and quality-gates.yml runs them on every pull request to
+# staging. Nothing else in the repository writes a record: no Makefile target
+# reaches a producer, and the policy tests write only into their own scratch trees.
 evidence_producers=(
-  "scripts/evidence/contained-collect.sh"
-  "scripts/evidence/collect.sh"
-  "scripts/evidence/floor-run.sh"
-  "scripts/evidence/build-toolchains.sh"
-  "scripts/contained/isolated-run.sh"
-  "scripts/contained/isolated_run.py"
+  "validation_evidence|scripts/evidence/validation_evidence.py"
+  "contained-collect.sh|scripts/evidence/contained-collect.sh"
+  "collect.sh|scripts/evidence/collect.sh"
+  "floor-run.sh|scripts/evidence/floor-run.sh"
+  "build-toolchains.sh|scripts/evidence/build-toolchains.sh"
+  "isolated-run.sh|scripts/contained/isolated-run.sh"
+  "isolated_run|scripts/contained/isolated_run.py"
 )
 
 is_exempt() {
@@ -279,8 +300,10 @@ PY
 # The verify-only CI shape. Four properties, each failing closed:
 #   1. a push trigger is allowed only on a publish workflow;
 #   2. no workflow executes a gate command from the tracked registry;
-#   3. no workflow runs an evidence producer, which would execute the gates the
-#      registry names without writing one of those command lines;
+#   3. no workflow runs an entry point that writes a record, in any spelling: the
+#      producing wrappers, and the validation_evidence module behind them, which
+#      would execute the gates the registry names without writing one of those
+#      command lines;
 #   4. a workflow that verifies the record runs on pull requests to staging and
 #      never on a promotion pull request, where release hygiene is the only
 #      allowed class.
@@ -320,13 +343,27 @@ check_verify_only_trigger_shape() {
       fi
     fi
 
-    local producer
-    for producer in "${evidence_producers[@]}"; do
-      if printf '%s\n' "${runs}" | grep -Fq -- "${producer}"; then
-        echo "${wf}: produces evidence in CI by running ${producer}; evidence is produced locally through the contained path and CI verifies only"
+    local entry needle point line matched_needle matched_point
+    while IFS= read -r line; do
+      [[ -n "${line}" ]] || continue
+      # A line can satisfy several needles (collect.sh is a suffix of
+      # contained-collect.sh). Report the longest match once, because that is the
+      # most specific entry point the line names.
+      matched_needle=""
+      matched_point=""
+      for entry in "${evidence_producers[@]}"; do
+        needle="${entry%%|*}"
+        point="${entry#*|}"
+        if [[ "${line}" == *"${needle}"* ]] && (( ${#needle} > ${#matched_needle} )); then
+          matched_needle="${needle}"
+          matched_point="${point}"
+        fi
+      done
+      if [[ -n "${matched_point}" ]]; then
+        echo "${wf}: produces evidence in CI by running ${matched_point}; evidence is produced locally through the contained path and CI verifies only"
         failures=$((failures + 1))
       fi
-    done
+    done <<< "${runs}"
   done <<< "${workflows}"
 
   if [[ "${failures}" -eq "${failed_before}" ]]; then
