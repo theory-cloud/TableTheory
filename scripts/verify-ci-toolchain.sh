@@ -125,6 +125,21 @@ publish_push_workflows=(
   ".github/workflows/theorycloud-tabletheory-publish.yml"
 )
 
+# The scripts that execute gates rather than verify a record: each one builds the
+# digest-pinned toolchain image family, captures the closure and runs every
+# approved command. A workflow that names one is a producer, and a producer is a
+# regression however it is triggered: the record would be written by the run that
+# exists to read it, locally produced evidence would no longer be the source, and
+# the job could not finish in minutes.
+evidence_producers=(
+  "scripts/evidence/contained-collect.sh"
+  "scripts/evidence/collect.sh"
+  "scripts/evidence/floor-run.sh"
+  "scripts/evidence/build-toolchains.sh"
+  "scripts/attestation/isolated-run.sh"
+  "scripts/attestation/isolated_run.py"
+)
+
 is_exempt() {
   local candidate="$1"
   shift
@@ -261,10 +276,12 @@ for needle in dict.fromkeys(needles):
 PY
 }
 
-# The verify-only CI shape. Three properties, each failing closed:
+# The verify-only CI shape. Four properties, each failing closed:
 #   1. a push trigger is allowed only on a publish workflow;
 #   2. no workflow executes a gate command from the tracked registry;
-#   3. a workflow that verifies the record runs on pull requests to staging and
+#   3. no workflow runs an evidence producer, which would execute the gates the
+#      registry names without writing one of those command lines;
+#   4. a workflow that verifies the record runs on pull requests to staging and
 #      never on a promotion pull request, where release hygiene is the only
 #      allowed class.
 check_verify_only_trigger_shape() {
@@ -302,10 +319,18 @@ check_verify_only_trigger_shape() {
         failures=$((failures + 1))
       fi
     fi
+
+    local producer
+    for producer in "${evidence_producers[@]}"; do
+      if printf '%s\n' "${runs}" | grep -Fq -- "${producer}"; then
+        echo "${wf}: produces evidence in CI by running ${producer}; evidence is produced locally through the contained path and CI verifies only"
+        failures=$((failures + 1))
+      fi
+    done
   done <<< "${workflows}"
 
   if [[ "${failures}" -eq "${failed_before}" ]]; then
-    echo "ci-verify-only-shape: PASS (push is publish-only, no gate executes in CI, verification is staging-only)"
+    echo "ci-verify-only-shape: PASS (push is publish-only, no gate executes in CI, no workflow produces evidence, verification is staging-only)"
   fi
 }
 

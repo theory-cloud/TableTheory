@@ -15,8 +15,9 @@ set -euo pipefail
 #   - every third-party action pinned to a full commit SHA
 #   - every `npm ci` runs with `--ignore-scripts`
 #   - the verify-only CI shape: a push trigger is a publish side effect only, no
-#     workflow executes a gate from the tracked evidence registry, and the record
-#     verifier runs on pull requests to staging and nowhere else
+#     workflow executes a gate from the tracked evidence registry, no workflow
+#     runs an evidence producer, and the record verifier runs on pull requests to
+#     staging and nowhere else
 #   - the lint toolchain pin lives in the repository, because CI installs no
 #     linter in a verify-only repository
 #
@@ -276,6 +277,50 @@ jobs:
 YAML
 run_verifier
 expect_status PASS "record verification on staging, block branch list"
+
+# 9b. A workflow that produces evidence in CI fails closed. A producer never
+#     names a gate from the registry - it runs the contained path, which executes
+#     every approved command - so the gate-command guard alone cannot see it. This
+#     is the shape of the `Contained Evidence Producer` workflow removed on
+#     2026-12-11 (added by #927 on 2026-12-09): a 180-minute pull request job that
+#     re-ran the suite CI exists to read evidence for. Failing first on the shape
+#     that preceded this control.
+begin_case
+write_workflow contained-evidence-producer.yml <<'YAML'
+name: fixture
+on:
+  pull_request:
+    branches: ["staging"]
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - run: bash scripts/evidence/build-toolchains.sh
+      - run: bash scripts/evidence/contained-collect.sh --profile linux-arm64 --skip-toolchains
+YAML
+run_verifier
+expect_status FAIL "evidence produced in CI"
+expect_message "produces evidence in CI by running scripts/evidence/contained-collect.sh" "evidence produced in CI"
+expect_message "evidence is produced locally through the contained path and CI verifies only" "evidence produced in CI"
+
+# 9c. The verifier alone is the shape that passes: verification on the pull
+#     request to staging, no producer, no gate command.
+begin_case
+write_workflow local-harness-evidence.yml <<'YAML'
+name: fixture
+on:
+  pull_request:
+    branches: ["staging"]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile linux-arm64
+YAML
+run_verifier
+expect_status PASS "verify-only local harness check"
 
 # 10. The local lint pin must be tracked, and CI must not install a linter.
 begin_case
