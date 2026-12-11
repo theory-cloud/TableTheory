@@ -6,8 +6,8 @@
         "scripts/verify-builds.sh"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -16,24 +16,24 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 50.859,
+      "durationSeconds": 51.404,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:28:28Z",
+      "finishedAt": "2026-12-11T03:33:57Z",
       "id": "builds",
-      "inputsDigest": "sha256:a383507a591ad74f62ce063dd6e1b72728d7867573a483e39c196582c724ccfa",
-      "logDigest": "sha256:9450edae200c429220e433c849e164bb3475bf3cee2eb23f66bafb945eb9f88d",
-      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261210T152738Z-19333.log",
+      "inputsDigest": "sha256:454119d50bb7ba4184e98b5b2da53a092ecfb2e3b25705f050a887f5a0b8b9b9",
+      "logDigest": "sha256:eb1630dfbde93877a9bc8c05cfef377e77873591eaaa295502e38b39c28a0f51",
+      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261211T033306Z-58163.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:27:41Z"
+      "startedAt": "2026-12-11T03:33:09Z"
     }
   ],
   "consumed": [],
   "description": "Package and module builds: Go modules and semantic import version, TypeScript build and typecheck, Python wheel build, branch version alignment, CDK synth",
   "environment": {
-    "go": "go1.27.4",
+    "go": "go1.27.5",
     "node": "v24.23.0",
     "platform": {
       "arch": "aarch64",
@@ -49,7 +49,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-10T15:28:28Z",
+  "recordedAt": "2026-12-11T03:33:57Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -59,7 +59,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:3344f78fb352fea12d5fa01d5b1edee5795e995283560cfc4729004c4d33e220",
+    "digest": "sha256:7ef710dcd6a2e59d8f4c2a9d1e505a29e0f1f8e27efb6897e5777594c415e7f7",
     "fileCount": 941,
     "paths": [
       "*.go",
@@ -85,8 +85,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:8e2d6e4bee45f70c4fca938bd57968a0a9338102abf37a4ad78d18f5a54a9361",
-    "fileCount": 1544
+    "digest": "sha256:5ef850578a59abb2ca67d2f2f6638bfe021cfcfd719b47fc4932043bfb75427e",
+    "fileCount": 1497
   },
   "verdict": "PASS"
 }

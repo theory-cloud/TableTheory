@@ -1300,7 +1300,7 @@ class ContainedRunner:
     The collector used to start gate commands as child processes of the trusted
     host: the steward's environment, real ``$HOME``, a reachable container socket
     and unrestricted egress. It now delegates to
-    ``scripts/attestation/isolated_run.py``, so
+    ``scripts/contained/isolated_run.py``, so
 
     * the command runs in the profile's digest-pinned toolchain image;
     * the container is attached to the encoded internal network only, and the
@@ -1330,7 +1330,7 @@ class ContainedRunner:
         # its client. Naming it here (rather than inlining a container call) is what
         # lets the collector's own policy tests exercise this client hermetically,
         # with a test double, on a machine that has no container runtime.
-        self.runner = Path(runner) if runner else root / "scripts" / "attestation" / "isolated_run.py"
+        self.runner = Path(runner) if runner else root / "scripts" / "contained" / "isolated_run.py"
         if not self.runner.is_file():
             raise EvidenceError("contained runner is missing: " + str(self.runner))
         if state_root is None:
@@ -2860,7 +2860,7 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument(
         "--runner",
         type=Path,
-        help="contained runner program (default: scripts/attestation/isolated_run.py; a test double is allowed here)",
+        help="contained runner program (default: scripts/contained/isolated_run.py; a test double is allowed here)",
     )
     collect_parser.add_argument("--state-dir", help="contained run state directory (default: a fresh one)")
     collect_parser.add_argument("--closure", help="replay closure directory (default: <state-dir>/closure)")

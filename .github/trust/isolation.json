@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "description": "Encoded isolation policy for TableTheory-local evidence execution. The runner refuses to start unless the run matches this declaration exactly, so 'isolated' is a checked property of the run rather than a claim in a document. A contained collection runs the gate in the profile's digest-pinned toolchain image with one mount (a fresh clone of the tree under test), no home, no container socket, no ambient credential and no route off the host. The only origins it can reach are the ones the replay authority serves, and the authority itself is attached to an egress network only during the declared capture phase.",
-  "imageRef": "tabletheory-evidence:go1.27.4-node24-py3.14",
+  "imageRef": "tabletheory-evidence:go1.27.5-node24-py3.14",
   "images": {
-    "default": "tabletheory-evidence:go1.27.4-node24-py3.14",
-    "linux-arm64": "tabletheory-evidence:go1.27.4-node24-py3.14",
-    "floor-node22": "tabletheory-evidence:go1.27.4-node22-py3.14",
-    "floor-node26": "tabletheory-evidence:go1.27.4-node26-py3.14",
-    "floor-py3.12": "tabletheory-evidence:go1.27.4-node24-py3.12",
-    "floor-py3.15": "tabletheory-evidence:go1.27.4-node24-py3.15"
+    "default": "tabletheory-evidence:go1.27.5-node24-py3.14",
+    "linux-arm64": "tabletheory-evidence:go1.27.5-node24-py3.14",
+    "floor-node22": "tabletheory-evidence:go1.27.5-node22-py3.14",
+    "floor-node26": "tabletheory-evidence:go1.27.5-node26-py3.14",
+    "floor-py3.12": "tabletheory-evidence:go1.27.5-node24-py3.12",
+    "floor-py3.15": "tabletheory-evidence:go1.27.5-node24-py3.15"
   },
   "network": {
     "default": "none",

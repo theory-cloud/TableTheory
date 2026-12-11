@@ -113,6 +113,10 @@ jobs:
     # contract. 26.04 is the image ubuntu-latest is migrating to (Oct 19 - Nov 19,
     # 2026) and ships Python 3.14; the generator is stdlib-only and passes there.
     runs-on: ubuntu-26.04
+    # A bounded build, so a pull request check cannot become a long job: the site
+    # builds in under a minute, and a build that takes ten has failed rather than
+    # finished.
+    timeout-minutes: 10
     permissions:
       contents: read
     # Pushes deploy from staging only (defense in depth behind the branch

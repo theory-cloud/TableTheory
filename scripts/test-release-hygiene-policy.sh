@@ -2264,17 +2264,4 @@ grep -Fq 'PUBLISHED_BASELINE: ${{ steps.published.outputs.baseline }}' \
   exit 1
 }
 
-# THE-3780 row 13. The release-lane checks run from the pull request's tree, so the
-# trust decision has to come from somewhere the pull request cannot edit. The lane
-# refuses a pull request that changes the evidence-trust verifier before it runs
-# any check, comparing the pull request base with its head; the guard's own
-# controls prove each pinned path individually.
-lane_guard_problems="$(python3 "${repo_root}/scripts/attestation/check-release-hygiene-wiring.py")"
-if [[ -z "${lane_guard_problems}" ]]; then
-  echo "release-hygiene-policy-test: PASS release-lane verifier pin wiring"
-else
-  echo "release-hygiene-policy-test: FAIL release-lane verifier pin wiring (${lane_guard_problems})"
-  exit 1
-fi
-
 echo "release-hygiene-policy-test: PASS"

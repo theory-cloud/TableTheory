@@ -4,7 +4,7 @@
 # Every profile in scripts/evidence/validation-gates.json that a contained run can
 # produce needs a toolchain image, and each one is built from the same Dockerfile
 # with the lock's pinned inputs. The build stamps the lock's own digest into an
-# image label; scripts/attestation/isolated_run.py refuses an image whose label is
+# image label; scripts/contained/isolated_run.py refuses an image whose label is
 # not the lock in force, so "the toolchain is the one the repository pins" is a
 # checked property of the run rather than a claim about a machine.
 #

@@ -77,7 +77,7 @@ fi
 # definition the example's internal/testdb.IsLocalEndpoint applies, which is how a
 # Linux floor proof reaches the local backend without ever naming a hosted one.
 #
-# A contained evidence run (scripts/attestation/isolated_run.py) starts the pinned
+# A contained evidence run (scripts/contained/isolated_run.py) starts the pinned
 # backend as a service on an internal docker network and names it, so the endpoint
 # is a single-label service name rather than loopback. That spelling is local for a
 # stronger reason than loopback: a single-label name has no public resolution path,

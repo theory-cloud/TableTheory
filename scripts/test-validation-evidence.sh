@@ -52,7 +52,7 @@ cat >"${registry}" <<'JSON'
   "proofProfiles": {
     "default": {
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.14",
         "platform": {"os": "linux", "arch": "arm64"}
@@ -80,7 +80,7 @@ JSON
 stub_runner="${tmp}/stub-runner.py"
 cat >"${stub_runner}" <<'STUB'
 #!/usr/bin/env python3
-"""Recorded double of scripts/attestation/isolated_run.py for the collector self-test."""
+"""Recorded double of scripts/contained/isolated_run.py for the collector self-test."""
 import hashlib
 import json
 import os
@@ -88,7 +88,7 @@ import subprocess
 import sys
 
 ENVIRONMENT = {
-    "go": "go1.27.4",
+    "go": "go1.27.5",
     "node": "v24.11.0",
     "python": "3.14.1",
     "platform": {"os": "linux", "arch": "arm64"},

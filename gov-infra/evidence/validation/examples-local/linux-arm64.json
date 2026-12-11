@@ -6,8 +6,8 @@
         "examples-local"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -19,24 +19,24 @@
           "s3proxy",
           "elasticmq"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 75.265,
+      "durationSeconds": 75.723,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:30:29Z",
+      "finishedAt": "2026-12-11T03:35:59Z",
       "id": "examples-harness",
-      "inputsDigest": "sha256:dc92e0492cd62c65959d7e764b9c4bb923559344a519b9ffd39fb528aac64dcc",
-      "logDigest": "sha256:9c7935ac1cfbac508fc3d623b623fe0eee65503ffb4322691ef24a8d354b3381",
-      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261210T152914Z-19333.log",
+      "inputsDigest": "sha256:57d387a5cfc7f11672243e0a2493e171c54d64381c9f16f528b0aeef900994de",
+      "logDigest": "sha256:497724a973905419f5d738b2a482a9a54905b3952f6dfe4ff2e6ffcd82733e4c",
+      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261211T033444Z-58163.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:29:22Z"
+      "startedAt": "2026-12-11T03:34:52Z"
     }
   ],
   "consumed": [],
   "description": "Local examples harness: every classified example against the digest-pinned local backend topology, with Lambda handlers executed under the runtime interface emulator inside the contained toolchain image",
   "environment": {
-    "go": "go1.27.4",
+    "go": "go1.27.5",
     "node": "v24.23.0",
     "platform": {
       "arch": "aarch64",
@@ -52,7 +52,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-10T15:30:30Z",
+  "recordedAt": "2026-12-11T03:36:00Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -62,7 +62,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:5379141fc57843d20806966390537a72c8b9c02d2533905e2e13c3858f9104d6",
+    "digest": "sha256:c78e7de26261a46b59e47681eb8a9e84e016682db5d9c5dbe85fca0b5bc54f5c",
     "fileCount": 1017,
     "paths": [
       "examples/",
@@ -81,8 +81,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:8e2d6e4bee45f70c4fca938bd57968a0a9338102abf37a4ad78d18f5a54a9361",
-    "fileCount": 1544
+    "digest": "sha256:5ef850578a59abb2ca67d2f2f6638bfe021cfcfd719b47fc4932043bfb75427e",
+    "fileCount": 1497
   },
   "verdict": "PASS"
 }

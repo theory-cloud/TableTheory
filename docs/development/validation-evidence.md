@@ -133,6 +133,13 @@ a declared profile has none:
 | `py` | `py/floor-py3.15` | direct (Linux arm64 floor) |
 | `go-integration` | `go-integration/linux-arm64` | direct (Linux arm64 floor) |
 
+The local harness record is also verified under its own name: the
+`Local harness evidence` check (`.github/workflows/local-harness-evidence.yml`)
+runs the `examples-local/linux-arm64` verification alone — one verify step, no
+toolchain setup, no container, no credential — so the harness proof is legible as
+one named check without moving it out of `rubric`, which keeps its step. Neither
+check executes a gate.
+
 A pair that is **produced but unverified** — declared by a gate, no verification
 step, no verified gate composing it — fails the policy, so a record nothing reads
 cannot sit in the tree. A verification step that names a gate or profile the
@@ -145,6 +152,32 @@ digest is what binds the evidence to the binary the gate executed;
 `scripts/verify-dynamodb-local-pin.sh` (COM-7) fails on any unpinned reference in
 a compose file, Makefile, shell script, container template or checked-in profile.
 
+## Acceptance, and what the checks are called
+
+Acceptance of a pull request into `staging` is the paired review plus Factory
+approval. There is no hosted job that judges merge eligibility, no attestation
+document a release binds to, and no second trust mechanism beside the review: the
+checks verify the records the pull request carries, and nothing else decides.
+
+Every check is named for the evidence it verifies - `<evidence being verified>
+evidence` - so a list of checks reads as a list of proofs:
+
+| Check | Verifies |
+|---|---|
+| `Rubric evidence` | the `rubric/linux-arm64` record, the product records it composes, and the records no other check covers (`ts`/`py` on their floor profiles, `go-integration`) |
+| `Local harness evidence` | the `examples-local/linux-arm64` record, on its own |
+
+`Rubric evidence` is the job id `rubric` in `quality-gates.yml`; the display name
+is the check context, which is what a branch ruleset binds to. Both checks verify
+only, both finish in seconds, and both declare a ten-minute timeout so a
+verification that starts doing work fails loudly instead of holding a pull
+request open.
+
+The `release.yml` and `prerelease.yml` lanes publish from the tree they resolved
+and validated themselves: they build the assets, stamp the package versions from
+`tag_name`, upload, publish and verify. They read no hosted eligibility
+judgement, because this repository produces none.
+
 ## Proof profiles and production hosts
 
 A **proof profile** is a tracked declaration of a supported environment. The
@@ -155,11 +188,11 @@ fallback profile and a digest-pinned Linux producer.
 
 | Profile | Go | Node | Python | Platform | Produced by |
 |---|---|---|---|---|---|
-| `floor-node22` | go1.27.4 | 22 | 3.14 | linux/arm64 | `node:22-bookworm@sha256:f796bda8…0ee3` |
-| `floor-node26` | go1.27.4 | 26 | 3.14 | linux/arm64 | `node:26-bookworm@sha256:893ea481…2255` |
-| `floor-py3.12` | go1.27.4 | 24 | 3.12 | linux/arm64 | `python:3.12-bookworm@sha256:3dc01f34…904e` |
-| `floor-py3.15` | go1.27.4 | 24 | 3.15 | linux/arm64 | `python:3.15-bookworm@sha256:2bf84838…d12` |
-| `linux-arm64` | go1.27.4 | 24 | 3.14 | linux/arm64 | `golang:1.27-bookworm@sha256:8d18482d…5da9` |
+| `floor-node22` | go1.27.5 | 22 | 3.14 | linux/arm64 | `node:22-bookworm@sha256:f796bda8…0ee3` |
+| `floor-node26` | go1.27.5 | 26 | 3.14 | linux/arm64 | `node:26-bookworm@sha256:893ea481…2255` |
+| `floor-py3.12` | go1.27.5 | 24 | 3.12 | linux/arm64 | `python:3.12-bookworm@sha256:3dc01f34…904e` |
+| `floor-py3.15` | go1.27.5 | 24 | 3.15 | linux/arm64 | `python:3.15-bookworm@sha256:2bf84838…d12` |
+| `linux-arm64` | go1.27.5 | 24 | 3.14 | linux/arm64 | `golang:1.27-bookworm@sha256:8d18482d…5da9` |
 
 Floor records are produced the same way as any other record — in the container
 of the profile they claim — and verified in CI under their own profile name, so a
@@ -167,12 +200,17 @@ changed floor or a changed input invalidates only that proof.
 
 ## Producing and verifying
 
-The producing path is one script, and it is the same one the encoded CI producer
-runs: `contained-collect.sh` builds (or checks) the pinned toolchain family,
-captures the replay closure in a phase that may reach a declared origin, executes
-the gates in a phase that cannot reach anything but that closure, and then
-verifies every record it wrote against this checkout. Every gate and every floor
-is produced this way; there is no host producer and no `default` profile.
+Evidence is produced locally, by the steward, on the approved host: no CI job
+produces a record. CI carries no credential and runs no local runner (Factory
+`docs/128` Amendment A-1), so a pull request *carries* its records and CI verifies
+that they apply to the exact tree it is judging.
+
+The producing path is one script: `contained-collect.sh` builds (or checks) the
+pinned toolchain family, captures the replay closure in a phase that may reach a
+declared origin, executes the gates in a phase that cannot reach anything but that
+closure, and then verifies every record it wrote against this checkout. Every gate
+and every floor is produced this way; there is no host producer and no `default`
+profile.
 
 ```bash
 # Produce a profile's records: capture, execute with no egress, verify.

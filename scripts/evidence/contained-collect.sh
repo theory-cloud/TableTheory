@@ -8,9 +8,12 @@
 # this checkout. Nothing here writes to the working tree except the evidence
 # records themselves.
 #
-# The producing path is a script so that the encoded CI producer and a steward's
-# host run the same thing: there is no stage-specific branch, no operator-set
-# variable, and no path where a record is written by a run that did not execute.
+# The producing path is a script so that it is reviewed, reproduced and run
+# identically by whoever produces a record: there is no stage-specific branch, no
+# operator-set variable, and no path where a record is written by a run that did
+# not execute. It runs on the steward's host; no CI job produces a record, because
+# a record produced by the run that exists to read it proves nothing and cannot be
+# read back within a pull request's time budget.
 #
 # Usage:
 #   scripts/evidence/contained-collect.sh --profile linux-arm64 [--run DIR]

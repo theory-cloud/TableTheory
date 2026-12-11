@@ -5,7 +5,7 @@
 # the container arguments built from it. They need no docker daemon and no
 # network, so they run in the rubric and in hosted CI. The real container
 # execution is a separate, explicitly recorded run of
-# scripts/attestation/isolated-run.sh; this file never claims that a container ran
+# scripts/contained/isolated-run.sh; this file never claims that a container ran
 # itself, it only requires that the committed record of a real run is still
 # review-only and still satisfies the accepted contract.
 set -euo pipefail
@@ -81,7 +81,7 @@ fi
 # ---------------------------------------------------------------------------
 # The container argument vector must contain no ambient authority.
 # ---------------------------------------------------------------------------
-argv="$(bash scripts/attestation/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --print-docker-argv 2>/dev/null || true)"
+argv="$(bash scripts/contained/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --print-docker-argv 2>/dev/null || true)"
 if [[ -z "${argv}" ]]; then
   fail "isolated-run.sh could not print its container argument vector"
 else
@@ -148,7 +148,7 @@ import json
 import sys
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -170,7 +170,7 @@ probe="$(python3 - <<'PY'
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -192,7 +192,7 @@ env_out="$(python3 - <<'PY'
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -249,7 +249,7 @@ cat >"${restricted_plan}" <<'JSON'
 {"gates": [{"gate": "probe", "profile": "default", "network": "restricted", "argv": ["true"]}]}
 JSON
 status=0
-output="$(PATH="${shim_dir}:${PATH}" bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+output="$(PATH="${shim_dir}:${PATH}" bash scripts/contained/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && "${output}" == *"restricted-network-not-internal"* ]]; then
   pass "a restricted-egress gate is refused when the declared network is not internal"
 else
@@ -260,7 +260,7 @@ cat >"${restricted_plan}" <<'JSON'
 {"gates": [{"gate": "probe", "profile": "default", "argv": ["true"], "network": "bridge"}]}
 JSON
 status=0
-output="$(bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+output="$(bash scripts/contained/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && "${output}" == *"plan-invalid"* ]]; then
   pass "an unencoded network mode is refused at plan load"
 else
@@ -271,7 +271,7 @@ cat >"${restricted_plan}" <<'JSON'
 {"gates": []}
 JSON
 status=0
-output="$(bash scripts/attestation/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+output="$(bash scripts/contained/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && "${output}" == *"plan-empty"* ]]; then
   pass "an empty command plan is refused"
 else
@@ -279,15 +279,15 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Image identity binding. The encoded producer builds its toolchain family on the
-# runner, and a locally built image legitimately has no repository digest: the
-# classic image store reports no RepoDigests for one, while a containerd-backed
-# store does. A digest expression that assumed a `name@sha256` reference therefore
-# described the daemon rather than the image and raised a bare IndexError on the
-# producer - which is how the contained producer's own record failed. These
-# controls stub the *container client's answers* (not the decision) so both stores
-# are exercised hermetically, and they are failing-first: the expression this
-# replaced is evaluated beside the replacement.
+# Image identity binding. A contained run builds its toolchain family on the
+# host it runs on, and a locally built image legitimately has no repository
+# digest: the classic image store reports no RepoDigests for one, while a
+# containerd-backed store does. A digest expression that assumed a `name@sha256`
+# reference therefore described the daemon rather than the image and raised a bare
+# IndexError in the producer - which is how the contained producer's own record
+# failed. These controls stub the *container client's answers* (not the decision)
+# so both stores are exercised hermetically, and they are failing-first: the
+# expression this replaced is evaluated beside the replacement.
 # ---------------------------------------------------------------------------
 image_shim_dir="$(mktemp -d)"
 trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")" "${shim_dir}" "${image_shim_dir}"' EXIT
@@ -324,7 +324,7 @@ bound_digest="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -360,7 +360,7 @@ published_digest="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -379,7 +379,7 @@ unnameable="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -403,7 +403,7 @@ unlabelled="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -427,7 +427,7 @@ stale_lock="$(PATH="${image_shim_dir}:${PATH}" \
 import importlib.util
 import sys
 
-spec = importlib.util.spec_from_file_location("isolated_run", "scripts/attestation/isolated_run.py")
+spec = importlib.util.spec_from_file_location("isolated_run", "scripts/contained/isolated_run.py")
 module = importlib.util.module_from_spec(spec)
 sys.modules["isolated_run"] = module
 spec.loader.exec_module(module)
@@ -465,7 +465,7 @@ output="$(PATH="${image_shim_dir}:${PATH}" \
   TT_SHIM_REPO_DIGESTS='null' \
   TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
   TT_SHIM_LABELS="{\"tt.toolchain.lock\":\"${lock_label}\",\"tt.toolchain.profile\":\"default\"}" \
-  bash scripts/attestation/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --out "${plan_out}" 2>&1)" || status=$?
+  bash scripts/contained/isolated-run.sh --plan scripts/fixtures/isolation/plan.json --out "${plan_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 0 ]]; then
   pass "plan mode completes against a locally built image with no repository digest"
 else
@@ -493,49 +493,14 @@ else
   fail "plan mode wrote no record, so the produced binding cannot be read"
 fi
 
-# ---------------------------------------------------------------------------
-# The committed record of the real contained run must stay review-only, must
-# satisfy the accepted contract, and must keep naming a verifier that is not the
-# tree under test - a local run cannot verify itself.
-# ---------------------------------------------------------------------------
-live="gov-infra/evidence/attestation/isolated-local.json"
-if [[ -f "${live}" ]]; then
-  pass "a real contained run recorded an attestation"
-  if bash scripts/attestation/attest.sh validate "${live}" >/dev/null 2>&1; then
-    pass "the recorded local attestation validates under the accepted contract"
-  else
-    fail "the recorded local attestation does not validate under the accepted contract"
-  fi
-  claim="$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['acceptance']['merge_eligible'], d['producer']['trust_class'], d['execution']['runner']['network_egress'], d['execution']['runner']['host_home_mounted'], d['execution']['runner']['host_socket_mounted'], d['attestation']['verification']['verified'])" "${live}")"
-  if [[ "${claim}" == "False isolated_local none False False False" ]]; then
-    pass "the recorded local run is review-only, unverified and mounts no home or socket with no egress"
-  else
-    fail "the recorded local run claims more than it observed: ${claim}"
-  fi
-  if bash scripts/attestation/attest.sh consume --attestation "${live}" \
-    --candidate-head "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['sha'])" "${live}")" \
-    --candidate-tree "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['tree'])" "${live}")" \
-    --require-merge-eligible >/dev/null 2>&1; then
-    fail "local evidence satisfied a merge-eligibility requirement"
-  else
-    pass "local evidence cannot satisfy a merge-eligibility requirement"
-  fi
-  if bash scripts/attestation/attest.sh consume --attestation "${live}" \
-    --candidate-head "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['sha'])" "${live}")" \
-    --candidate-tree "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['tree'])" "${live}")" >/dev/null 2>&1; then
-    fail "local evidence was not classified as review-only for a reviewer"
-  else
-    pass "local evidence is accepted for review only (exit 3, never a green eligibility)"
-  fi
-  self_verification="$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['attestation']['verification']['verifier_checkout_sha'] == d['source']['sha'])" "${live}")"
-  if [[ "${self_verification}" == "False" ]]; then
-    pass "the recorded local run does not name itself as its own verifier"
-  else
-    fail "the recorded local run claims to verify itself"
-  fi
-else
-  fail "the recorded live isolated attestation is missing"
-fi
+# The controls above are the whole isolation policy. What used to follow them -
+# a check that a committed attestation document still validated under the retired
+# execution-attestation contract and could not satisfy a merge-eligibility
+# requirement - asserted a document and a consumer that this repository no longer
+# has. The property it protected survives in the plan-mode control above (a
+# contained run's record stays review-only) and in the records themselves: the
+# durable evidence is the input-bound validation record CI verifies, and no
+# document this repository produces decides eligibility.
 
 if [[ "${failures}" -ne 0 ]]; then
   printf 'RESULT FAIL: %d of %d isolation control(s) failed\n' "${failures}" "${cases}"

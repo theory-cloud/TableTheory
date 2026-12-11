@@ -6,8 +6,8 @@
         "scripts/verify-formatting.sh"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -16,24 +16,24 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 5.815,
+      "durationSeconds": 5.478,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:30:35Z",
+      "finishedAt": "2026-12-11T03:36:05Z",
       "id": "format",
-      "inputsDigest": "sha256:dc653da752575570756fd40fed72bdf5cd98c2f6ddc0b6c36b9e82748946c0f7",
+      "inputsDigest": "sha256:ede41f42dab8d74ed0331a624adf293564a765a9812083e5e9f68e42e30e2130",
       "logDigest": "sha256:e2943ceba7b8768c048b1f40a617ac660f84ceb41623eeaa39f5da69d27ed148",
-      "logRef": "gov-infra/evidence/validation/local/format-format-20261210T153030Z-19333.log",
+      "logRef": "gov-infra/evidence/validation/local/format-format-20261211T033600Z-58163.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:30:33Z"
+      "startedAt": "2026-12-11T03:36:03Z"
     }
   ],
   "consumed": [],
   "description": "Canonical formatting: gofmt, the TypeScript format check and ruff format",
   "environment": {
-    "go": "go1.27.4",
+    "go": "go1.27.5",
     "node": "v24.23.0",
     "platform": {
       "arch": "aarch64",
@@ -49,7 +49,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-10T15:30:35Z",
+  "recordedAt": "2026-12-11T03:36:06Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -59,7 +59,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:b68a05300a510aa2c443afc71fe548a1bc0d9455fe85000bddfdfe8e3f8b5ab8",
+    "digest": "sha256:f02185c9a7a2e3a19b9a8d9ce7c7394e03c93bc95aa8b08673e71a3a016face3",
     "fileCount": 867,
     "paths": [
       "*.go",
@@ -75,8 +75,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:8e2d6e4bee45f70c4fca938bd57968a0a9338102abf37a4ad78d18f5a54a9361",
-    "fileCount": 1544
+    "digest": "sha256:5ef850578a59abb2ca67d2f2f6638bfe021cfcfd719b47fc4932043bfb75427e",
+    "fileCount": 1497
   },
   "verdict": "PASS"
 }

@@ -12,7 +12,7 @@ Why a process and not a container
 The harness is candidate code: it lives in the tree under test. Running it as a
 child of the trusted host with a reachable container socket is exactly what the
 isolated-execution contract forbids, so the harness itself runs inside the
-contained sandbox (``scripts/attestation/isolated_run.py``), where there is no
+contained sandbox (``scripts/contained/isolated_run.py``), where there is no
 container socket at all. A function container is therefore not available, and the
 emulator is run directly:
 

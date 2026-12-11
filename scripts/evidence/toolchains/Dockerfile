@@ -16,7 +16,7 @@
 #
 # Nothing is installed with a package manager, so a build does not depend on a
 # moving distribution index: the same lock builds the same toolchain on another
-# host, which is what lets the encoded CI producer build it rather than trust one.
+# host, which is what lets a producing host build it rather than trust one.
 
 ARG GO_BASE=golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
 ARG NODE_BASE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
@@ -29,9 +29,9 @@ FROM ${UV_BASE} AS uv
 
 FROM ${GO_BASE}
 
-ARG GO_VERSION=1.27.4
-ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
-ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 ARG GOLANGCI_LINT_VERSION=v2.14.0
 ARG GOLANGCI_LINT_MODULE=github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 ARG GOSEC_VERSION=v2.29.1-0.20261005092323-d2b649ec0182

@@ -106,8 +106,12 @@ fi
 # tree even if one exists.
 workspace_source="$(python3 -c '
 import sys
-source = open("scripts/attestation/isolated_run.py", encoding="utf-8").read()
-body = source[source.index("def materialize("):source.index("def verifier_revision(")]
+source = open("scripts/contained/isolated_run.py", encoding="utf-8").read()
+start = source.index("def materialize(")
+# The body ends at the next top-level definition, whichever one follows it: the
+# control is about how materialize() builds the workspace, not about the name of
+# the function after it.
+body = source[start:source.index("\ndef ", start + 1)]
 parts = ["clone" if "clone" in body else "no-clone"]
 parts.append("archive" if "git archive" in source else "no-archive")
 print(" ".join(parts))

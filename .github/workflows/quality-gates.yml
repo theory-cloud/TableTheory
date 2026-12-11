@@ -23,11 +23,24 @@ permissions:
   pull-requests: read
 
 jobs:
-  # The job id is the required context name. It stays `rubric` so the staging
-  # ruleset needs no change, and it now verifies the recorded rubric plus the
-  # floor records that no other check covers.
+  # Every evidence check in this repository is named for the evidence it
+  # verifies: `Local harness evidence` verifies the local harness record, and this
+  # job verifies the recorded rubric plus the floor records no other check covers,
+  # so it is `Rubric evidence`. The job id stays `rubric`, so nothing that reads
+  # the job by id moves.
+  #
+  # The check context a required status check binds to is the display name, so the
+  # `staging` ruleset's required context moves from `rubric` to `Rubric evidence`
+  # when this lands. Factory coordinates that ruleset change at merge time; this
+  # repository changes no ruleset itself.
   rubric:
+    name: Rubric evidence
     runs-on: ubuntu-latest
+    # A pull request check is a verification, not a suite run: it reads committed
+    # records and executes no gate, so it either finishes in seconds or something
+    # is wrong and should fail loudly. The cap is the block's runtime, not its
+    # strictness; nothing below may be reclassified as a long job.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,30 +66,21 @@ jobs:
       - name: Verify Factory assignment provenance
         run: bash scripts/verify-factory-provenance.sh --event "${GITHUB_EVENT_PATH}"
 
-      # Evidence-trust adoption (THE-3780, bootstrap phase R3-3a). Unlike the
-      # record verifications below, these three checks *execute*: they are the
-      # trust layer's own policy tests, and "the tests were committed" is exactly
-      # the assertion this layer exists to refuse. They are hermetic by
+      # The contained evidence path's own policy tests. Unlike the record
+      # verifications below, these two checks *execute*: they are the policy tests
+      # of the tooling that produces a record, and "the tests were committed" is
+      # exactly the assertion they exist to refuse. They are hermetic by
       # construction - standard library only, no network, no cloud credential, no
       # docker daemon, no operator-set variable - and the job's token is read-only,
-      # so they add no authority to a pull request run. They prove that forged,
-      # stale, mismatched, candidate-owned and legacy evidence fails closed, that
-      # ordinary valid execution succeeds, that eligibility is a policy read from
-      # the producer's protected tree, and that the isolated runner's container
-      # argument vector carries no ambient home, socket or credential.
-      - name: Execute the evidence-trust policy tests
+      # so they add no authority to a pull request run. They prove that the
+      # collector runs every approved command through the contained runner, and
+      # that the runner's container argument vector carries no ambient home,
+      # socket or credential.
+      - name: Execute the contained-evidence policy tests
         run: |
           set -euo pipefail
-          bash scripts/verify-protected-verifier-pin.sh --self-test
-          bash scripts/test-evidence-attestation-policy.sh
           bash scripts/test-evidence-isolation-policy.sh
           bash scripts/test-contained-collection-policy.sh
-
-      # The migration boundary, enforced against the tree rather than described:
-      # a committed record keeps being verified by its own gate, and can never
-      # present itself as an execution attestation.
-      - name: Sweep the committed evidence tree for the migration boundary
-        run: python3 scripts/attestation/attestation_gate.py legacy --evidence-root gov-infra/evidence
 
       - name: Verify the recorded rubric
         run: bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64

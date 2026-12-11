@@ -16,7 +16,7 @@ var containerGatewayNames = map[string]bool{
 }
 
 // containedRunMarker is the declaration a contained evidence run exports
-// (scripts/attestation/isolated_run.py). It says the process is running inside a
+// (scripts/contained/isolated_run.py). It says the process is running inside a
 // sandbox that has no route off the host. It is not a permission: it is the reason
 // a single-label service name is a local backend.
 const containedRunMarker = "TABLE_THEORY_EVIDENCE_CONTAINED"

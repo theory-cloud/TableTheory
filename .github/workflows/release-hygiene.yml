@@ -108,6 +108,12 @@ jobs:
       (github.event.pull_request.base.ref == 'premain' || github.event.pull_request.base.ref == 'main') &&
       (github.event_name != 'pull_request_review' || github.event.review.state == 'approved'))
     runs-on: ubuntu-latest
+    # Operator ruling 2026-12-11: "there is zero reason to have a CI job run for
+    # more than 10 minutes". This job is the required context on premain and
+    # main, so an uncapped run held a promotion for up to GitHub's 360-minute
+    # default on a lane whose observed runs finish in single-digit seconds. The
+    # cap bounds a hang; it changes nothing this job verifies.
+    timeout-minutes: 10
     steps:
       - name: Checkout release hygiene source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,9 +123,6 @@ jobs:
           # which the resolver then binds to the pull request head.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-          # The verifier pin compares this pull request's change with its base, so
-          # both commits have to be present locally.
-          fetch-depth: 0
 
       - name: Decide the release-hygiene lane for the base branch
         id: lane
@@ -168,20 +171,6 @@ jobs:
             esac
           fi
           echo "release_lane=${release_lane}" >>"${GITHUB_OUTPUT}"
-
-      # THE-3780 row 13: the checks below run from this pull request's tree, so the
-      # trust decision has to come from somewhere the pull request cannot edit. The
-      # pinned set names every file that decides whether evidence is merge-eligible;
-      # a change to any of them is refused here, and it is re-run under the new
-      # verifier only after that change lands on the protected base.
-      - name: Refuse a candidate that changes the evidence-trust verifier judging it
-        if: steps.lane.outputs.release_lane == 'true' && (github.event_name == 'pull_request' || github.event_name == 'pull_request_review')
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          bash scripts/verify-protected-verifier-pin.sh --base "${BASE_SHA}" --head "${HEAD_SHA}"
 
       - name: Resolve release-lane pull request context
         id: context

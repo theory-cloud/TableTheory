@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Purpose: entry point for scripts/attestation/attest.py.
+# Purpose: entry point for scripts/contained/isolated_run.py.
 #
 # Thin wrapper only: resolve the repository root from this file's location and
 # hand every argument to the Python implementation. Keeping the shell surface
@@ -9,4 +9,4 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}"
 
-exec python3 "scripts/attestation/attest.py" "$@"
+exec python3 "scripts/contained/isolated_run.py" "$@"
