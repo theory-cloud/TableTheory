@@ -18,16 +18,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 50.206,
+      "durationSeconds": 50.549,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-11T00:54:00Z",
+      "finishedAt": "2026-12-11T02:52:58Z",
       "id": "builds",
-      "inputsDigest": "sha256:003541acba8e2801d6b0b1b78bb975da61083b093f82ce7b88dd8a067cb93e7b",
-      "logDigest": "sha256:3f3b2b3d362748c1899dcb26ab8d731c53ddbf0f67df22b497975d4029463cbb",
-      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261211T005310Z-46492.log",
+      "inputsDigest": "sha256:7bbd1c109ba0f59c0823f5377a2ba51248f9963665c26a47d22f24835eb1e3dd",
+      "logDigest": "sha256:3bd10910728bc4f1738feacfbd135a46383155bbd5d62f55120e893b572b9365",
+      "logRef": "gov-infra/evidence/validation/local/builds-builds-20261211T025208Z-31521.log",
       "reused": false,
-      "startedAt": "2026-12-11T00:53:13Z"
+      "startedAt": "2026-12-11T02:52:12Z"
     }
   ],
   "consumed": [],
@@ -49,7 +49,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-11T00:54:00Z",
+  "recordedAt": "2026-12-11T02:52:59Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -59,7 +59,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:dd0a1c23e74c109c0471c039bfed815181d13e01b828a89626cf065b7ad18baf",
+    "digest": "sha256:acbfede377c7d8c797aec70a6261a0efb3482dff2057ab68dc4ee09d9bf40feb",
     "fileCount": 941,
     "paths": [
       "*.go",
@@ -85,7 +85,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:9ac9ea8919dc086006ad102a0d050388a77234a2cb30c36c4c8b1125269f397c",
+    "digest": "sha256:b971bc03a4f7135f91b6b1da3e9f445d0c87eaac8f22f3246ff9aaf9b452d835",
     "fileCount": 1544
   },
   "verdict": "PASS"
