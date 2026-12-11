@@ -675,7 +675,7 @@ def egress_probe(
 _PROFILE: Optional[docker_profile.Profile] = None
 
 
-def container_profile() -> docker_profile.Profile:
+def container_profile(required: Optional[str] = None) -> docker_profile.Profile:
     """The daemon this run is bound to: resolved once, logged once, per command.
 
     A local harness must not depend on which Docker context the last session left
@@ -685,6 +685,12 @@ def container_profile() -> docker_profile.Profile:
     architecture mismatch is refused rather than recorded: under emulation the
     container's own probe reports the guest architecture, which is why the
     collector's after-the-fact check could not see it.
+
+    ``required`` is for a caller that is not producing a proof -- a control that
+    exercises this runner's topology on whatever runtime the host has -- and
+    states the architecture it does need. The producing path passes nothing, so
+    the tracked profiles' declaration decides, and a host that cannot satisfy it
+    is refused instead of producing a record under emulation.
 
     The selection is applied to the environment of each command this runner
     starts (``container_environment``). Nothing is written to the host and no
@@ -700,7 +706,7 @@ def container_profile() -> docker_profile.Profile:
         except OSError as error:
             raise Refusal("container-runtime-unavailable", str(error))
         try:
-            _PROFILE = docker_profile.resolve()
+            _PROFILE = docker_profile.resolve(required=required)
         except docker_profile.DockerProfileRefused as error:
             detail = str(error)
             if error.observed:

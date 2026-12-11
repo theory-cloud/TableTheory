@@ -1762,6 +1762,14 @@ network, container, host, image = sys.argv[1:5]
 sys.path.insert(0, "scripts/contained")
 import isolated_run as module
 
+# This class is a control, not a proof: it exercises the runner's topology on
+# whatever runtime this host has. It therefore binds the runner to the host's own
+# architecture instead of the arm64 the tracked proof profiles declare -- on an
+# amd64 runner the arm64 requirement is unsatisfiable by construction, and the
+# class would be lost rather than proven. The producing path states nothing and
+# stays bound to the declaration, so a host that cannot serve it is refused.
+module.container_profile(module.docker_profile.host_architecture())
+
 report = {"host": host}
 try:
     policy = module.load_policy()
@@ -1770,7 +1778,14 @@ try:
     argv = module.readiness_probe_argv(policy, host, address, 8731, network, image)
     report["pin"] = argv[argv.index("--add-host") + 1]
     report["dns"] = argv[argv.index("--dns") + 1] if "--dns" in argv else ""
-    pinned = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=120)
+    pinned = subprocess.run(
+        argv,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+        env=module.container_environment(),
+    )
     report["pinnedExit"] = pinned.returncode
     report["pinnedError"] = (pinned.stderr or "").strip()[-200:]
     bare = subprocess.run(
@@ -1850,6 +1865,14 @@ import time
 network, container, image = sys.argv[1:4]
 sys.path.insert(0, "scripts/contained")
 import isolated_run as module
+
+# This class is a control, not a proof: it exercises the runner's topology on
+# whatever runtime this host has. It therefore binds the runner to the host's own
+# architecture instead of the arm64 the tracked proof profiles declare -- on an
+# amd64 runner the arm64 requirement is unsatisfiable by construction, and the
+# class would be lost rather than proven. The producing path states nothing and
+# stays bound to the declaration, so a host that cannot serve it is refused.
+module.container_profile(module.docker_profile.host_architecture())
 
 report = {}
 started = time.time()
