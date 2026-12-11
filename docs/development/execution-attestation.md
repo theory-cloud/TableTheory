@@ -110,10 +110,29 @@ everything it needs from outside the document:
 | what the consumer re-reads | from | refused reason on disagreement |
 | --- | --- | --- |
 | run head, tree, attempt, event, conclusion | `GET /repos/{repo}/actions/runs/{id}` | `authenticated-*-mismatch` |
-| the workflow that ran | `run.path` plus the workflow content at `refs/pull/<n>/merge` | `authenticated-workflow-mismatch`, `authenticated-workflow-content-mismatch` |
-| the artifact manifest | the candidate checkout's own tracked files, re-digested | `candidate-manifest-mismatch` |
+| the workflow that ran | `run.path` plus the workflow content at the attested head **and** at the verifier checkout | `authenticated-workflow-mismatch`, `authenticated-workflow-content-mismatch`, `authenticated-workflow-unreadable` |
+| the artifact manifest | a checkout that this consumer holds, re-digested (the candidate for a pull request, the released commit for a release) | `candidate-manifest-mismatch`, `released-manifest-mismatch`, `artifact-manifest-unbound` |
 | verifier ancestry in the protected ref | `GET /repos/{repo}/compare/{verifier}...{protected}` | `authenticated-ancestry-mismatch` |
 | that the candidate checkout is the attested content | `git rev-parse HEAD` / `^{tree}` in the candidate checkout | `candidate-checkout-mismatch` |
+
+Every readback reference is a commit sha or a branch head. That is deliberate and it
+is the fix for a defect that refused **every** real release: a `pull_request` run
+executes the workflow content at `refs/pull/<n>/merge`, and GitHub deletes that ref
+when the pull request merges, so a release — which by construction authenticates
+after the merge — could not read back the exact thing it was asked to compare and
+refused as `run-readback-unavailable`. The two permanent copies answer the same
+question: when the attested head and the verifier checkout carry the same workflow
+content, the merge ref of a file neither side changed is that content, so what ran is
+known; when they differ, only the candidate's own copy can explain it and the
+difference is attributed to that copy or refused
+(`authenticated-workflow-content-unattributable`). A readback that names no workflow
+content, or only one of the two copies, is refused (`authenticated-workflow-unreadable`)
+rather than skipped.
+
+The artifact manifest is the one statement about *what content* a document describes,
+and the live readback cannot supply it. It is therefore bound by re-digesting a
+checkout the consumer holds. A decision that rests on no comparison is refused
+(`artifact-manifest-unbound`) instead of being reported as checked.
 
 A document that claims eligibility and cannot be authenticated is **refused**, not
 downgraded: `unauthenticated-eligible-claim`. That is the difference between the
@@ -344,6 +363,23 @@ question there — a promotion head legitimately carries the verifier it is
 promoting, and demanding eligibility would deadlock every promotion. A legacy
 record, a missing artifact, a failed or unverified run, or evidence for other
 content refuses the release with its own reason.
+
+Two readbacks ask a different question in this lane than in a pull request, because
+a release runs *after* the merge:
+
+* **The protected branch has moved.** A pull request is judged while its base is
+  expected to stand still, so any movement refuses
+  (`authenticated-protected-head-mismatch`). A release cannot demand that, and
+  never could: the merge it releases is the movement. It asks the direction instead
+  — the protected head must be at the head recorded at produce time or past it —
+  and refuses a head that no longer contains the recorded commit
+  (`authenticated-protected-head-not-descendant`) or that cannot be read
+  (`authenticated-protected-head-unreadable`).
+* **The artifact manifest.** The live readback names no manifest, so the lane binds
+  it by re-digesting the checkout of the released commit and comparing it with the
+  document's `inputs.manifest_sha256` (`released-manifest-mismatch`), and requires
+  the checkout's tree to be the released tree (`released-checkout-tree-mismatch`).
+  A release that binds no manifest at all is refused (`artifact-manifest-unbound`).
 
 Policy tests: `scripts/test-evidence-attestation-policy.sh`,
 `scripts/test-evidence-isolation-policy.sh`, and
