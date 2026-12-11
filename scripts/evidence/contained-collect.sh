@@ -82,9 +82,13 @@ mkdir -p "${run}"
 #
 # The assignment and the eval are two statements on purpose: `eval "$(...)"`
 # reports the status of `eval`, not of the substitution, so a refusal would be
-# swallowed by the shell's own success.
+# swallowed by the shell's own success. The resolver's line is an *exporting*
+# block, evaluated with `export` so the endpoint reaches every docker command this
+# script starts -- and every child of it -- instead of only this shell: a bare
+# assignment is a shell variable, and the docker calls would have run on whatever
+# context the host last had active while the log named the selected endpoint.
 docker_selection="$(python3 scripts/contained/docker_profile.py env)"
-eval "${docker_selection}"
+eval "export ${docker_selection}"
 python3 scripts/contained/docker_profile.py show >&2
 
 if [[ "${skip_toolchains}" != "true" ]]; then

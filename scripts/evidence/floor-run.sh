@@ -74,9 +74,11 @@ fi
 #
 # The assignment and the eval are two statements on purpose: `eval "$(...)"`
 # reports the status of `eval`, not of the substitution, so a refusal would be
-# swallowed by the shell's own success.
+# swallowed by the shell's own success. The resolver's line is an *exporting*
+# block, evaluated with `export` so the endpoint reaches the collection this run
+# execs into and every docker command it starts, rather than only this shell.
 docker_selection="$(python3 scripts/contained/docker_profile.py env)"
-eval "${docker_selection}"
+eval "export ${docker_selection}"
 python3 scripts/contained/docker_profile.py show >&2
 
 exec bash scripts/evidence/contained-collect.sh --profile "${profile}" -- "${forward[@]}"

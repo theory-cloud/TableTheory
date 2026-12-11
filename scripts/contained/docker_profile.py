@@ -29,7 +29,11 @@ This module makes the choice a decision the harness states, proves and logs:
 * it **applies the selection per command**. The selection reaches only the
   processes the harness starts -- ``DOCKER_HOST`` in that command's environment,
   with ``DOCKER_CONTEXT``, ``DOCKER_TLS_VERIFY`` and ``DOCKER_CERT_PATH`` cleared
-  so a stale context or TLS pair cannot outrank or contradict it. ``docker
+  so a stale context or TLS pair cannot outrank or contradict it. A Python caller
+  passes the child's environment from ``child_environment``; a shell caller
+  evaluates ``shell_assignments``, which *exports* the endpoint rather than
+  assigning a shell variable of the same name, so the docker calls it starts
+  inherit the selection. ``docker
   context use``, ``colima start`` and ``colima stop`` are never invoked, and no
   file outside the run's own scratch is written, so the operator's next shell
   keeps its own default;
@@ -41,7 +45,7 @@ Reading it would make the selection depend on session order again; the choice is
 the architecture the proof needs and nothing else.
 
 Usage:
-  scripts/contained/docker_profile.py env            # one shell-safe line
+  scripts/contained/docker_profile.py env            # one exporting shell block
   scripts/contained/docker_profile.py env --json     # the record
   scripts/contained/docker_profile.py show           # the run-log line
   scripts/contained/docker_profile.py show --json    # the record
@@ -631,7 +635,9 @@ def shell_line(profile: Profile) -> str:
     """One shell-safe assignment line: ``DOCKER_HOST=...``.
 
     The value is quoted by ``shlex.quote``, so a socket path carrying a space or a
-    metacharacter is one assignment and not shell text.
+    metacharacter is one assignment and not shell text. ``shell_assignments`` is
+    what a caller evaluates: this line on its own is a shell variable, which no
+    started command inherits.
     """
     return "DOCKER_HOST=" + shlex.quote(profile.candidate.endpoint)
 
@@ -639,8 +645,15 @@ def shell_line(profile: Profile) -> str:
 def shell_assignments(profile: Profile) -> str:
     """The assignment, then an unset for each variable the selection outranks.
 
-    A caller that evaluates this into a shell that already exported one of them
-    would otherwise leave a stale context or TLS pair beside the selection.
+    ``export`` is load-bearing, and it is the caller's: a bare assignment evaluated
+    into a shell is a shell variable, and only an *exported* one reaches the
+    commands the caller starts. A caller therefore evaluates this block as
+    ``eval "export ${...}"`` -- the assignment exported, the unsets applied -- and
+    a caller that dropped the ``export`` would run its docker calls on whatever
+    context the host last had active while its log named the selected endpoint.
+    The unsets travel with it for the same reason: a stale ``DOCKER_CONTEXT`` or
+    TLS pair the operator had already exported would otherwise be inherited by
+    those commands beside the selection.
     """
     lines = [shell_line(profile)]
     for name in SELECTOR_VARIABLES:
@@ -676,7 +689,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.json:
         print(json.dumps(selection_dict(profile), indent=2, sort_keys=True))
         return 0
-    print(shell_line(profile) if args.command == "env" else profile.describe())
+    print(shell_assignments(profile) if args.command == "env" else profile.describe())
     return 0
 
 

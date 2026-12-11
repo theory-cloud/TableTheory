@@ -91,7 +91,13 @@ The model, in five steps:
 4. **Apply per command.** The selection reaches only the processes the harness
    starts: `DOCKER_HOST` in that command's environment, with `DOCKER_CONTEXT`,
    `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` cleared so a stale context or TLS
-   pair cannot outrank or contradict it. The harness never runs
+   pair cannot outrank or contradict it. A Python call site passes that environment
+   explicitly; a shell caller (`build-toolchains.sh`, `contained-collect.sh`,
+   `floor-run.sh`) evaluates the resolver's line as `eval "export …"`, so the
+   endpoint is *exported* to the Docker commands it starts rather than assigned to
+   a shell variable of the same name — an unexported assignment would leave those
+   commands on the host's current context while the log named the selected daemon.
+   The harness never runs
    `docker context use`, `colima start` or `colima stop`, and writes no file
    outside its own run scratch — so an operator's `~/.docker/config.json` and
    their running colima profiles are unchanged afterwards.

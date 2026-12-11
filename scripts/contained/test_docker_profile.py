@@ -430,7 +430,7 @@ class RuntimeInterfaceTests(unittest.TestCase):
             self.assertNotIn(name, environment)
 
     def test_shell_line_is_one_safe_assignment(self):
-        """A shell caller evaluates exactly one line."""
+        """A shell caller evaluates one exported assignment, then the unsets."""
         profile = docker_profile.Profile(
             required_architecture="arm64",
             required_source="the proof profiles",
@@ -447,7 +447,16 @@ class RuntimeInterfaceTests(unittest.TestCase):
         self.assertEqual(line.count("\n"), 0)
         self.assertTrue(line.startswith("DOCKER_HOST="))
         self.assertIn("'unix:///a path/with space/docker.sock'", line)
-        self.assertEqual(len(docker_profile.shell_assignments(profile).splitlines()), 4)
+        # The block a caller evaluates carries the assignment and clears the
+        # variables it outranks, and the caller exports it so the commands it
+        # starts inherit the selection and nothing that could contradict it.
+        assignments = docker_profile.shell_assignments(profile).splitlines()
+        self.assertEqual(len(assignments), 4)
+        self.assertEqual(assignments[0], line)
+        self.assertEqual(
+            assignments[1:],
+            [f"unset {name}" for name in docker_profile.SELECTOR_VARIABLES],
+        )
 
     def test_python_interface_is_a_dict(self):
         """A Python caller gets the selection as a dict from the same resolver."""
@@ -482,17 +491,25 @@ class RuntimeInterfaceTests(unittest.TestCase):
         self.assertIn("SOURCE", err.getvalue())
         self.assertIn("colima-ck-amd64", err.getvalue())
 
-    def test_cli_success_exits_zero_with_one_line(self):
+    def test_cli_success_exits_zero_with_the_selection_block(self):
         host = host_with_one_arm64_daemon()
         out, err = StringIO(), StringIO()
         with unittest.mock.patch.object(docker_profile, "_run", host.runner):
             with redirect_stdout(out), redirect_stderr(err):
                 status = docker_profile.main(["env"])
         self.assertEqual(status, 0)
+        # The block a shell caller evaluates: the assignment and the unsets. The
+        # caller exports it (``eval "export ${...}"``), which is what carries the
+        # endpoint into the commands it starts; the policy test reads that from the
+        # child's environment rather than trusting this text.
         self.assertEqual(
-            out.getvalue().strip(), "DOCKER_HOST=" + ARM64_ENDPOINT
+            out.getvalue().strip(),
+            "\n".join(
+                ["DOCKER_HOST=" + ARM64_ENDPOINT]
+                + [f"unset {name}" for name in docker_profile.SELECTOR_VARIABLES]
+            ),
         )
-        self.assertEqual(len(out.getvalue().strip().splitlines()), 1)
+        self.assertEqual(len(out.getvalue().strip().splitlines()), 4)
         self.assertEqual(err.getvalue(), "")
 
     def test_declared_proof_architecture_is_the_registry_declaration(self):
