@@ -666,6 +666,106 @@ expect_failure_contains \
       --body "Release-As: 1.10.2" \
       --dry-run
 
+# THE-3780 / P-THE-127: a premain -> main promotion names the pending stable
+# release in its title and may cite the release candidate in its body. The gate
+# must still refuse every input that would put an RC onto main as a *release*:
+# an RC-shaped title, or a Release-As footer that is not plain stable (in any
+# spacing or suffix variant). Body prose and release URLs naming the candidate
+# are prose, not release intent. Promotions #914 and #933 failed the whole-text
+# rule; #933 only passed after its body stopped naming the candidate. AppTheory
+# and FaceTheory (scripts/verify-release-train-promotion.sh) police the title
+# only, and this control set pins that same boundary.
+promotion_naming_fixture="$(mktemp -d)"
+tmpdirs+=("${promotion_naming_fixture}")
+cp -R "${pending_fixture}/." "${promotion_naming_fixture}/"
+cat >"${promotion_naming_fixture}/.release-please-manifest.json" <<'JSON'
+{".":"7.1.0-rc.2"}
+JSON
+
+run_in_promotion_naming_fixture() (
+  cd "${promotion_naming_fixture}"
+  "$@"
+)
+
+# Positive control shaped like promotion #933: the title names the stable
+# release, the body names the candidate bare, numbered, and inside a release
+# URL, and the only Release-As footer is the plain stable version.
+expect_success_contains \
+  "premain -> main pending stable promotion 7.1.0-rc.2 -> 7.1.0; explicit stable Release-As" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Promotes the pending release candidate v7.1.0-rc.2 (v7.1.0-rc) to the stable release 7.1.0.\n\nCandidate: https://github.com/theory-cloud/TableTheory/releases/tag/v7.1.0-rc.2\n\nRelease-As: 7.1.0' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# The title refusal is unchanged: an RC-shaped promotion title still fails, and
+# the message now says the title must name the stable release.
+expect_failure_contains \
+  "premain -> main PR title must not be RC-shaped" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory v7.1.0-rc.2 to main" \
+      --body "Release-As: 7.1.0" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# Every Release-As-keyed line fails closed unless it is a plain stable version.
+# These are the variants the strict footer matcher does not parse, so removing
+# the whole-text rule leaves no gap only because each is refused by this rule.
+
+# A space before the colon still states release intent.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As : 7.1.0-rc" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# No space after the colon still states release intent.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As:7.1.0-rc.1" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A non-numeric prerelease suffix still states release intent.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As: 7.1.0-rc-beta" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A stable Release-As that is not the pending stable version is still refused.
+expect_failure_contains \
+  "pending RC base 7.1.0" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As: 7.2.0" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
 expect_success_contains \
   "manifest-derived stable Release-As" \
   run_in_pending_fixture \
