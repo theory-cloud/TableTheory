@@ -72,6 +72,21 @@ if [[ -z "${closure}" ]]; then
 fi
 mkdir -p "${run}"
 
+# The producing path binds to one daemon for every command it starts, and says
+# which: the proof profiles declare linux/arm64 and every toolchain image is built
+# for it, so the daemon is discovered and asked rather than read off the host's
+# active context. Exported here so the toolchain build, the capture phase, the
+# contained execution and the verification all inherit the same selection; the
+# host's own configuration is untouched. A refusal stops the collection here,
+# before any container or image exists.
+#
+# The assignment and the eval are two statements on purpose: `eval "$(...)"`
+# reports the status of `eval`, not of the substitution, so a refusal would be
+# swallowed by the shell's own success.
+docker_selection="$(python3 scripts/contained/docker_profile.py env)"
+eval "${docker_selection}"
+python3 scripts/contained/docker_profile.py show >&2
+
 if [[ "${skip_toolchains}" != "true" ]]; then
   bash scripts/evidence/build-toolchains.sh >&2
 else

@@ -352,6 +352,7 @@ rm -rf "${state_dir}" "$(dirname "${unpinned}")"
 scratch="$(cd "$(mktemp -d "${control_root}/scratch.XXXXXX")" && pwd -P)"
 mkdir -p "${scratch}/scripts/contained" "${scratch}/scripts/evidence" "${scratch}/.github/trust"
 cp scripts/contained/isolated_run.py "${scratch}/scripts/contained/isolated_run.py"
+cp scripts/contained/docker_profile.py "${scratch}/scripts/contained/docker_profile.py"
 cp scripts/evidence/toolchain-lock.json "${scratch}/scripts/evidence/toolchain-lock.json"
 python3 - "${scratch}" <<'PY'
 import importlib.util
@@ -1348,10 +1349,17 @@ PY
   # stubbed and every invocation is logged, so "no container was started" is a fact
   # about the calls the runner made rather than an inference from its message.
   handover_shim="$(cd "$(mktemp -d "${stub_root}/tabletheory-stub.XXXXXX")" && pwd -P)"
+  # The stub is also the one daemon this control declares. Naming it explicitly is
+  # the same act a human performs when several daemons are reachable, and it keeps
+  # the control about the handover rather than about which daemon the host has.
+  fixture_endpoint="unix://${handover_shim}/docker.sock"
   cat >"${handover_shim}/docker" <<'SHIM'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${TT_SHIM_LOG}"
 case "$*" in
+  # The daemon resolver asks each daemon what architecture it serves. The stub is
+  # one arm64 daemon, so the runner binds to it exactly as it binds to a real one.
+  "--host"*"info --format {{.Architecture}}"*) printf 'arm64\n' ;;
   "inspect --format {{(index"*) printf '172.20.0.9\n' ;;
   "inspect --format {{.State.Running}}"*) printf 'true\n' ;;
   "inspect"*) printf 'sha256:0000000000000000000000000000000000000000000000000000000000000000\n' ;;
@@ -1363,6 +1371,7 @@ SHIM
   chmod +x "${handover_shim}/docker"
 
   handover_report="$(PATH="${handover_shim}:${PATH}" TT_SHIM_LOG="${handover_shim}/calls.log" \
+    DOCKER_HOST="${fixture_endpoint}" \
     python3 - "${run_parent}" <<'PY'
 
 import json
@@ -1424,6 +1433,7 @@ PY
   owned="${run_parent}/owned"
   mkdir -p "${owned}/mirror"
   handover_ok="$(PATH="${handover_shim}:${PATH}" TT_SHIM_LOG="${handover_shim}/owned.log" \
+    DOCKER_HOST="${fixture_endpoint}" \
     python3 - "${owned}" <<'PY' 2>&1
 import json
 import sys
@@ -1443,7 +1453,9 @@ except module.Refusal as error:
     print("refused:%s:%s" % (error.reason, error.detail or ""))
 PY
 )"
-  if [[ "${handover_ok}" == started:* ]]; then
+  # The report's own line is what is asserted; the resolver's run-log line on
+  # stderr is diagnostic context around it, which is why the capture keeps it.
+  if [[ "${handover_ok}" == *"started:"* ]]; then
     pass "closure handover: a run directory this user owns is handed over and its declared services start"
   else
     fail "closure handover: an owned run directory was not handed over: ${handover_ok}"

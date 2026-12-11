@@ -64,4 +64,19 @@ if [[ -z "${profile}" ]]; then
   exit 2
 fi
 
+# A floor record is produced inside the profile's own Linux arm64 toolchain
+# image, so this lane binds to one arm64 daemon for every command it starts and
+# says which. The daemon is discovered and asked for its architecture rather than
+# read off whatever context the host last had active; the host's own
+# configuration is untouched, and no context is switched and no colima profile is
+# started or stopped. A refusal prints the table of what it saw and stops the run
+# before any container exists.
+#
+# The assignment and the eval are two statements on purpose: `eval "$(...)"`
+# reports the status of `eval`, not of the substitution, so a refusal would be
+# swallowed by the shell's own success.
+docker_selection="$(python3 scripts/contained/docker_profile.py env)"
+eval "${docker_selection}"
+python3 scripts/contained/docker_profile.py show >&2
+
 exec bash scripts/evidence/contained-collect.sh --profile "${profile}" -- "${forward[@]}"
