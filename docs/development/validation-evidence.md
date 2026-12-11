@@ -152,6 +152,32 @@ digest is what binds the evidence to the binary the gate executed;
 `scripts/verify-dynamodb-local-pin.sh` (COM-7) fails on any unpinned reference in
 a compose file, Makefile, shell script, container template or checked-in profile.
 
+## Acceptance, and what the checks are called
+
+Acceptance of a pull request into `staging` is the paired review plus Factory
+approval. There is no hosted job that judges merge eligibility, no attestation
+document a release binds to, and no second trust mechanism beside the review: the
+checks verify the records the pull request carries, and nothing else decides.
+
+Every check is named for the evidence it verifies - `<evidence being verified>
+evidence` - so a list of checks reads as a list of proofs:
+
+| Check | Verifies |
+|---|---|
+| `Rubric evidence` | the `rubric/linux-arm64` record, the product records it composes, and the records no other check covers (`ts`/`py` on their floor profiles, `go-integration`) |
+| `Local harness evidence` | the `examples-local/linux-arm64` record, on its own |
+
+`Rubric evidence` is the job id `rubric` in `quality-gates.yml`; the display name
+is the check context, which is what a branch ruleset binds to. Both checks verify
+only, both finish in seconds, and both declare a ten-minute timeout so a
+verification that starts doing work fails loudly instead of holding a pull
+request open.
+
+The `release.yml` and `prerelease.yml` lanes publish from the tree they resolved
+and validated themselves: they build the assets, stamp the package versions from
+`tag_name`, upload, publish and verify. They read no hosted eligibility
+judgement, because this repository produces none.
+
 ## Proof profiles and production hosts
 
 A **proof profile** is a tracked declaration of a supported environment. The

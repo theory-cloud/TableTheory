@@ -1,5 +1,18 @@
 # TableTheory R3-3a — protected verifier bootstrap receipt
 
+> **Superseded in part, 2026-12-11.** The Protected Evidence Attestation this
+> receipt bootstrapped — the protected producer, the consumer that read its
+> document, the eligibility policy, the verifier pin and the vendored
+> execution-attestation contract — has been removed, because a second trust
+> mechanism that decides merge eligibility exists in no other repository in the
+> stack. What this receipt also landed and what remains is the contained evidence
+> path: every approved gate command runs inside the profile's digest-pinned image
+> with a declared environment and no host home, socket, credential or egress
+> (`scripts/contained/isolated_run.py`, exercised by
+> `scripts/test-evidence-isolation-policy.sh`). The model the repository follows
+> now is stated in `docs/development/validation-evidence.md`; this receipt stays as
+> the dated record of what was accepted on 2026-12-09 and is not rewritten.
+
 - Milestone: P-THE-127; framework adoption R3-3 (`docs/164` R3-1 / R3-3 / R3-4).
 - Assignment: `asgn_20261209_tt_r3_3_trust_adoption`; Linear THE-3780.
 - Phase: **R3-3a verifier bootstrap**. Branch
