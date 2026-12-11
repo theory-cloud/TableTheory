@@ -108,6 +108,12 @@ jobs:
       (github.event.pull_request.base.ref == 'premain' || github.event.pull_request.base.ref == 'main') &&
       (github.event_name != 'pull_request_review' || github.event.review.state == 'approved'))
     runs-on: ubuntu-latest
+    # Operator ruling 2026-12-11: "there is zero reason to have a CI job run for
+    # more than 10 minutes". This job is the required context on premain and
+    # main, so an uncapped run held a promotion for up to GitHub's 360-minute
+    # default on a lane whose observed runs finish in single-digit seconds. The
+    # cap bounds a hang; it changes nothing this job verifies.
+    timeout-minutes: 10
     steps:
       - name: Checkout release hygiene source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
