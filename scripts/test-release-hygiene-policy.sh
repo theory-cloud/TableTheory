@@ -1857,6 +1857,292 @@ expect_success_contains \
 # footer only, so it does not make a later footer in the same message
 # lane-invalidating in general.
 
+# asgn_20261211_tt_daemon_selection / R3 (ADV-937-05: the malformed and indented
+# footer class). release_as_footer_re is deliberately looser than release-please's
+# footer grammar so a keyed line is judged rather than read as prose. That
+# looseness fails closed on the premain -> main lane, which only *checks* the
+# footers it finds. On staging -> premain it failed open, because that lane
+# *adopts* the newest footer-bearing commit's first keyed footer as the
+# promotion's release intent: a line release-please reads as body text was
+# adopted anyway, certifying a version release-please never uses and -- because
+# the search stops at that commit -- shielding the older commit's real footer, or
+# the later real footer of the same message, from the RC-shape, decoration,
+# continuation, value and published-baseline checks.
+#
+# Verified against release-please 17.12.0 (@conventional-commits/parser 0.4.1
+# read through build/src/commit.js and the note rule from strategies/base.js).
+# Only two plain spellings are read as a footer: 'Release-As:' with no whitespace
+# before the colon, and 'Release-As #' with exactly one ASCII space before the
+# hash, whitespace after the separator free and the key in any casing. An
+# indented line, a space or TAB before the colon, two spaces before the hash,
+# 'Release-As#' and an NBSP or VT before the hash are read as no footer.
+#   M1 older 'Release-As: 1.10.1' + newer 'Release-As : 1.10.2-rc.1'
+#       -> notes ['1.10.1']: version reuse, one patch below the candidate
+#   M2 ... newer 'Release-As#1.10.2-rc.1'            -> notes ['1.10.1']
+#   M3 ... newer 'Release-As  #...'/'Release-As\t#...' -> notes ['1.10.1']
+#   M4 indented phantom first, decorated real footer second -> ['1.10.1']
+#   M5 indented phantom first, value-less real footer second -> [''] -> throws
+#   M6 the same spellings in the pull-request body -> no note at all
+#   M7 plain footer first, indented decorated footer nested under a trailer
+#      -> commit.js hoists the nested one ahead of headerCommit:
+#         ['1.10.1', '1.10.2-rc.1'], and the first note wins
+# Each control below passed on the driver at 4178566a (certifying 1.10.2-rc.1
+# while release-please would have reused 1.10.1, or read nothing) and is refused
+# here.
+
+# M1: a space before the colon makes the line body text, so the newer commit's
+# column is empty and the older, already published footer is what release-please
+# would reuse.
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): older\n\nRelease-As: 1.10.1' \
+      --commit-message $'fix(harness): newer\n\nRelease-As : 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# M2: the hash separator without its one ASCII space.
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): older\n\nRelease-As: 1.10.1' \
+      --commit-message $'fix(harness): newer\n\nRelease-As#1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# M3: two spaces, then a tab, before the hash.
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): older\n\nRelease-As: 1.10.1' \
+      --commit-message $'fix(harness): newer\n\nRelease-As  #1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): older\n\nRelease-As: 1.10.1' \
+      --commit-message $'fix(harness): newer\n\nRelease-As\t#1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# M4: an indented phantom first footer and the real, decorated footer second. The
+# phantom states a version release-please never reads; the decorated one is what
+# it does read, at the published baseline.
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one message\n\n\xc2\xa0Release-As: 1.10.2-rc.1\nRelease-As!: 1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one message\n\n  Release-As: 1.10.2-rc.1\nRelease-As!: 1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# M5: the same, with a value-less real footer second: release-please takes the
+# empty note and throws rather than releasing on the phantom's version.
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one message\n\n\xc2\xa0Release-As: 1.10.2-rc.1\nRelease-As:' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# M6: the pull-request text is where the promotion states its own intent, and a
+# malformed footer there is read by release-please as no footer at all -- so it
+# must not be adopted here either, over a commit or on its own.
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "Release-As : 1.10.2-rc.1" \
+      --commit-message $'fix(harness): older\n\nRelease-As: 1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "  Release-As: 1.10.2-rc.1" \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_failure_contains \
+  "must be written as release-please's footer grammar reads them" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "Release-As#1.10.2-rc.1" \
+      --commit-message "fix(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# M7: a valid plain footer first, then an indented decorated footer nested under
+# another trailer. Judging footers[0] alone certifies 1.10.2-rc.1; release-please
+# hoists the nested footer ahead of the message's own and takes 1.10.1.
+expect_failure_contains \
+  "a later Release-As-keyed footer in the same message is indented" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one message\n\nRelease-As: 1.10.2-rc.1\nSigned-off-by: a\n  Release-As(x): 1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The other half of the class the same walk closes: the nested footer written
+# plainly. It is refused by the same indentation rule, because the walk hoists it
+# whatever its token reads like.
+expect_failure_contains \
+  "a later Release-As-keyed footer in the same message is indented" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one message\n\nRelease-As: 1.10.2-rc.1\nSigned-off-by: a\n  Release-As: 1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The passing controls hold the two boundaries this refusal must not cross: a
+# footer release-please does not reach -- a superseded older commit's, malformed
+# or indented -- stays auditable and does not fail the lane, and every plain
+# spelling release-please *does* read keeps being certified.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): older\n\nRelease-As : 1.10.1' \
+      --commit-message $'fix(harness): newer\n\nRelease-As: 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): older\n\n  Release-As: 1.10.1' \
+      --commit-message $'fix(harness): newer\n\nRelease-As: 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A plain footer with no whitespace after the colon is read by release-please, so
+# it stays certifiable: refusing it would be a false refusal on a legitimate
+# promotion.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one\n\nRelease-As:1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The same footer after another unindented trailer, which the grammar reads and
+# the nested walk does not hoist.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one\n\nSigned-off-by: a\nRelease-As: 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The hash separator with exactly one ASCII space, with and without a space after
+# the hash: both are read by release-please, so neither may be refused as
+# malformed.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one\n\nRelease-As #1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): one\n\nRelease-As # 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
 stable_manifest_fixture="$(mktemp -d)"
 tmpdirs+=("${stable_manifest_fixture}")
 cp -R "${pending_fixture}/." "${stable_manifest_fixture}/"

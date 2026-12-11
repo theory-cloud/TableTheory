@@ -257,9 +257,34 @@ any_rc_title_re = re.compile(r"\d+\.\d+\.\d+-rc(?:[.\-\w]*)?", re.IGNORECASE)
 # parse it, so the looser match fails closed rather than reading the line as
 # prose. Indentation is not part of the matcher: split_indent() below strips it
 # first, so a keyed line is judged wherever it stands.
+#
+# "Looser" is not the same as "readable", and the difference decides which lane
+# fails closed. On premain -> main a matched line is checked for a stable
+# version, so a loose match can only add a refusal. On staging -> premain a
+# matched line is *adopted* as the promotion's effective release intent, so a
+# loose match on a line release-please never reads certifies a version
+# release-please never uses -- and shields the older commit footer, or the later
+# footer of the same message, that it does use from every check below. The
+# grammar matcher below therefore decides which looser matches are really
+# footers, and the staging -> premain lane refuses the rest (see
+# refuse_malformed_footer).
 release_as_footer_re = re.compile(
     r"release-as[ \t]*(?P<scope>\([^)]*\))?[ \t]*(?P<bang>!)?[ \t]*"
     r"(?::|#)[ \t]*(?P<value>.*)$",
+    re.IGNORECASE,
+)
+# The same footer as release-please 17.12.0's own grammar parses it, once the
+# loose matcher above has keyed the line. The token is unindented, and the
+# separator is ':' with no whitespace before it or ' #' with exactly one ASCII
+# space before the hash; whitespace *after* the separator is free. Verified
+# against release-please 17.12.0's parser (@conventional-commits/parser 0.4.1,
+# read through build/src/commit.js): 'Release-As:', 'Release-As:X',
+# 'Release-As:  X', 'Release-As #X', 'Release-As #  X', a lowercase key and a
+# TAB after the separator are all read as footers, while an indented line, a
+# space or TAB before the colon, two spaces before the hash, 'Release-As#X' and
+# an NBSP or VT before the hash are read as no footer at all.
+release_as_footer_grammar_re = re.compile(
+    r"release-as(?P<scope>\([^)]*\))?(?P<bang>!)?(?::| #)(?P<value>.*)$",
     re.IGNORECASE,
 )
 # Release-please ends a line at LF, CRLF or a lone CR.
@@ -278,12 +303,20 @@ class ReleaseAsFooter(NamedTuple):
     ``decorated`` is the token's scope and bang exactly as written, or the empty
     string for the plain form; ``continuation`` holds the folded lines that
     follow it, blank lines already skipped.
+
+    ``indent`` is the leading indentation the loose matcher stripped, and
+    ``malformed`` is True when that indentation is non-empty or the separator is
+    spaced unlike the grammar -- exactly the keyed lines release-please does not
+    read as a footer. Both are recorded here, at the one place the raw line is
+    in hand, so a caller never has to reconstruct the line to judge it.
     """
 
     line: str
     value: str
     decorated: str
     continuation: list[str]
+    indent: str
+    malformed: bool
 
 
 def is_indent_character(character: str) -> bool:
@@ -367,7 +400,7 @@ def release_as_footers(text: str) -> list[ReleaseAsFooter]:
     lines = line_break_re.split(text)
     footers = []
     for index, line in enumerate(lines):
-        _, rest = split_indent(line)
+        indent, rest = split_indent(line)
         match = release_as_footer_re.match(rest)
         if not match:
             continue
@@ -388,6 +421,13 @@ def release_as_footers(text: str) -> list[ReleaseAsFooter]:
                 value=match.group("value").strip(),
                 decorated=(match.group("scope") or "") + (match.group("bang") or ""),
                 continuation=continuation,
+                indent=indent,
+                # Indented, or spaced unlike the grammar: release-please reads
+                # no footer on this line at all. The loose matcher keyed it, so
+                # the caller can still judge -- and, on the staging -> premain
+                # lane, refuse -- what the grammar left unread.
+                malformed=bool(indent)
+                or release_as_footer_grammar_re.match(rest) is None,
             )
         )
     return footers
@@ -417,6 +457,113 @@ def refuse_decorated_footer(footer: ReleaseAsFooter) -> None:
         "version from the decorated form too, so it is refused rather "
         f"than read, got {footer.line!r}"
     )
+
+
+def malformed_footer_reason(footer: ReleaseAsFooter) -> str:
+    """Name the one way a keyed footer departs from release-please's grammar."""
+    if footer.indent:
+        return f"indented by {footer.indent!r}"
+    return "the separator is spaced unlike the footer grammar"
+
+
+def refuse_malformed_footer(footer: ReleaseAsFooter) -> None:
+    """Refuse one keyed Release-As footer that release-please does not read.
+
+    The footer grammar requires the key unindented and the separator written as
+    ':' with no whitespace before it, or ' #' with exactly one ASCII space before
+    the hash. Verified against release-please 17.12.0
+    (@conventional-commits/parser 0.4.1 through build/src/commit.js): an
+    indented line, a space or TAB before the colon, a second space before the
+    hash, 'Release-As#' with no space at all, and an NBSP or VT before the hash
+    are all read as *no footer*, and the line is then body text.
+
+    Unread is not harmless here, and the lane asymmetry is the whole reason this
+    refusal exists. On premain -> main every matched line is checked for a stable
+    version, so a loose match can only add a refusal. On staging -> premain a
+    matched line is *adopted* as the promotion's effective release intent, so
+    adopting a line release-please ignores certifies a version release-please
+    never uses -- and, because the lane stops at the newest commit that carries a
+    keyed footer, it also shields the older commit footer or the later footer of
+    the same message that release-please does use from the RC-shape, decoration,
+    continuation, value and published-baseline checks. Observed against
+    17.12.0: with an older plain 'Release-As: 1.10.1' and a newer
+    'Release-As : 1.10.2-rc.1', the only note is 1.10.1 -- an already published
+    version -- while this lane certified 1.10.2-rc.1.
+
+    It is therefore refused rather than adopted, by name, so an operator sees
+    which line the grammar rejected and why.
+    """
+    fail(
+        "staging -> premain Release-As footers must be written as "
+        "release-please's footer grammar reads them -- unindented, with ':' "
+        "and no whitespace before it, or ' #' with exactly one ASCII space "
+        "before the hash -- because release-please reads no footer on such a "
+        "line and takes an older commit's footer or another footer of the same "
+        "message instead; refused rather than adopted, got "
+        f"{footer.indent + footer.line!r} "
+        f"({malformed_footer_reason(footer)})"
+    )
+
+
+def refuse_continued_premain_footer(footer: ReleaseAsFooter) -> None:
+    """Refuse one staging -> premain footer that a folded line would decide.
+
+    Release-please keeps the *last* text node of a folded footer value, so a
+    footer that reads ``Release-As: 1.10.2-rc.1`` and continues -- directly, or
+    after any number of blank or whitespace-only lines -- with an indented line
+    releases on that continuation instead, and the RC this lane certified is not
+    the version release-please would use. The continuation is therefore refused
+    rather than folded: an indented RC continuation and an indented stable one
+    are equally indistinguishable from a mistake, and neither is a version this
+    lane can certify.
+    """
+    fail(
+        "staging -> premain Release-As footers must be RC-shaped "
+        "X.Y.Z-rc or X.Y.Z-rc.N and written on one line with no "
+        "continuation line (release-please folds a following indented "
+        "line, blank lines included, into the footer and keeps the last "
+        f"of it), got {footer.line!r} continued by "
+        f"{split_indent(footer.continuation[0])[1].strip()!r}"
+    )
+
+
+def refuse_indented_later_footer(footer: ReleaseAsFooter) -> None:
+    """Refuse a later keyed footer of the selected message that is indented.
+
+    ``build/src/commit.js`` does not stop at the message's own footers: for every
+    footer it parses it re-parses the footer's text as a nested commit and
+    pushes the commits it finds there *before* ``headerCommit``. A ``Release-As``
+    footer nested under another trailer is therefore visited first, and
+    ``build/src/strategies/base.js`` takes the first ``RELEASE AS`` note -- so on
+    a message whose first footer is a perfectly valid plain RC footer, an
+    indented decorated footer nested under ``Signed-off-by:`` decides the
+    version. Verified against release-please 17.12.0:
+    ``Release-As: 1.10.2-rc.1`` then ``Signed-off-by: a`` then an indented
+    ``Release-As(x): 1.10.1`` yields the notes ``['1.10.1', '1.10.2-rc.1']`` and
+    selects ``1.10.1``.
+
+    Certifying the message's first footer because it reads correctly is exactly
+    the drift this refusal closes, so the indented later footer is refused
+    instead. Only indentation is judged: an unindented later footer is not
+    hoisted by that walk, and a decorated or value-less one stays auditable
+    without making the lane invalid -- the boundary the first-footer controls
+    pin.
+    """
+    fail(
+        "a later Release-As-keyed footer in the same message is indented, and "
+        "release-please re-parses a footer's text as a nested commit and pushes "
+        "it ahead of the message's own footer, so the nested version is the one "
+        "it selects; refused rather than certifying the message's first footer, "
+        f"got {footer.indent + footer.line!r} "
+        f"({malformed_footer_reason(footer)})"
+    )
+
+
+def refuse_indented_later_footers(footers: list[ReleaseAsFooter]) -> None:
+    """Refuse any indented keyed footer among the ones after the effective one."""
+    for footer in footers:
+        if footer.indent:
+            refuse_indented_later_footer(footer)
 
 
 def refuse_value_less_footer(footer: ReleaseAsFooter) -> None:
@@ -496,25 +643,46 @@ def enforce_rc_release_as(text: str) -> None:
     shape and the published baseline -- inspect exactly the footers this one
     does, and every spelling the premain -> main lane reads is read here too.
 
-    Release-please keeps the *last* text node of a folded footer value, so a
-    footer that reads ``Release-As: 1.10.2-rc.1`` and continues -- directly, or
-    after any number of blank or whitespace-only lines -- with an indented line
-    releases on that continuation instead, and the RC this lane certified is not
-    the version release-please would use. The continuation is therefore refused
-    rather than folded: an indented RC continuation and an indented stable one
-    are equally indistinguishable from a mistake, and neither is a version this
-    lane can certify.
+    The continuation rule itself lives in refuse_continued_premain_footer, which
+    the pull-request judgment calls in release-please's own order; this function
+    is the same rule applied to a whole text.
     """
     for footer in release_as_footers(text):
         if footer.continuation:
-            fail(
-                "staging -> premain Release-As footers must be RC-shaped "
-                "X.Y.Z-rc or X.Y.Z-rc.N and written on one line with no "
-                "continuation line (release-please folds a following indented "
-                "line, blank lines included, into the footer and keeps the last "
-                f"of it), got {footer.line!r} continued by "
-                f"{split_indent(footer.continuation[0])[1].strip()!r}"
-            )
+            refuse_continued_premain_footer(footer)
+
+
+def enforce_premain_pr_text(text: str) -> None:
+    """Judge every keyed footer of the promotion's own text, in grammar order.
+
+    The pull-request text is where the promotion states its own release intent
+    and the only place its author can still edit, so every keyed footer in it is
+    judged, in the order release-please's own reading makes them undecidable:
+
+    - decorated: release-please derives the version from the scoped or banged
+      form too, so it is refused rather than read;
+    - malformed: release-please reads no footer on an indented or mis-spaced
+      line, so here -- the lane that *adopts* a footer -- it would certify a
+      version release-please never uses, and is refused rather than adopted;
+    - continued: the folded last text node decides the version, so one line or
+      nothing;
+    - value-less: every keyed footer becomes a note, and an empty note throws
+      instead of falling through.
+
+    All four are refusals on the same footer, so the order only decides which
+    message an operator sees when one line is several of them at once; judging
+    one footer at a time is what keeps that message about the line the operator
+    has to fix.
+    """
+    for footer in release_as_footers(text):
+        if footer.decorated:
+            refuse_decorated_footer(footer)
+        if footer.malformed:
+            refuse_malformed_footer(footer)
+        if footer.continuation:
+            refuse_continued_premain_footer(footer)
+        if not footer.value:
+            refuse_value_less_footer(footer)
 
 
 def enforce_stable_release_as(text: str) -> None:
@@ -597,22 +765,29 @@ def effective_premain_release_as(
     with no inline value and no continuation still yields a ``RELEASE AS`` note,
     whose text is empty, and release-please takes that note and fails on
     ``Version.parse('')`` instead of falling through. The selected footer is
-    therefore judged directly and in order -- decoration, then continuation, then
-    an empty value, then the version itself -- and the search never moves past it
-    to an older commit or to a later footer of the same message to find a version
-    release-please would not use. A footer with an empty value is refused by name
-    rather than skipped, on the pull-request text too, because the pull-request
-    text is where the promotion's own release intent is stated and a value-less
-    footer there states release intent that release-please cannot parse.
+    therefore judged directly and in order -- decoration, then the grammar, then
+    continuation, then an empty value, then the version itself -- and the search
+    never moves past it to an older commit or to a later footer of the same
+    message to find a version release-please would not use. A footer with an
+    empty value is refused by name rather than skipped, on the pull-request text
+    too, because the pull-request text is where the promotion's own release
+    intent is stated and a value-less footer there states release intent that
+    release-please cannot parse.
+
+    "Judged" includes "the grammar reads this line at all", because this is the
+    lane that *adopts* a footer rather than only checking one. An indented footer
+    and one whose separator is spaced unlike the grammar are lines release-please
+    reads as body text, so adopting one certifies a version release-please never
+    uses and, because the search stops here, shields the older commit's footer or
+    the later footer of this message from every check below. Those are refused by
+    name instead (refuse_malformed_footer). The same walk makes a *later* indented
+    footer decisive even when footers[0] is perfectly valid -- ``commit.js``
+    hoists a footer nested under another trailer ahead of the message's own
+    footer -- so the later keyed footers of the selected message are checked for
+    indentation too (refuse_indented_later_footers).
     """
     pr_text = "\n\n".join([title, body])
-    enforce_rc_release_as(pr_text)
-    for footer in release_as_footers(pr_text):
-        if not footer.value:
-            # The pull-request text states the promotion's own intent, so a
-            # value-less footer in it is not superseded by anything: it is the
-            # footer release-please would read, and it states no version.
-            refuse_value_less_footer(footer)
+    enforce_premain_pr_text(pr_text)
     pr_versions = keyed_release_as_versions(pr_text)
     commit_footers = [release_as_footers(commit) for commit in commits]
     commit_versions = [keyed_release_as_versions(commit) for commit in commits]
@@ -630,19 +805,28 @@ def effective_premain_release_as(
         if not footers:
             continue
         # This is the commit release-please selects, and footers[0] is the note
-        # it takes from it. Judge that one footer, and judge it before deriving a
-        # version from anything: a decorated footer is refused for carrying extra
-        # syntax, a continued footer for letting a folded line decide the
-        # version, and a value-less footer for stating no version at all -- each
-        # of which release-please reads as this lane's release intent. None of
-        # the three falls through to an older commit's footer or to a later
-        # footer of the same message, because release-please does not.
+        # it takes from it -- when that footer is one it can read at all. Judge
+        # that one footer, and judge it before deriving a version from anything:
+        # a decorated footer is refused for carrying extra syntax, a malformed
+        # one for standing on a line the grammar does not read, a continued one
+        # for letting a folded line decide the version, and a value-less one for
+        # stating no version at all -- each of which release-please reads as this
+        # lane's release intent, or else ignores in favour of a footer this lane
+        # would then never judge. None of the four falls through to an older
+        # commit's footer or to a later footer of the same message, because
+        # release-please does not.
         effective_footer = footers[0]
         if effective_footer.decorated:
             refuse_decorated_footer(effective_footer)
+        if effective_footer.malformed:
+            refuse_malformed_footer(effective_footer)
         enforce_rc_release_as(commits[index])
         if not effective_footer.value:
             refuse_value_less_footer(effective_footer)
+        # Judging footers[0] is not enough on its own: the commit walk hoists a
+        # footer nested under another trailer ahead of the message's own footer,
+        # so an indented later footer can be the note release-please takes.
+        refuse_indented_later_footers(footers[1:])
         superseded = [
             version
             for older_versions in commit_versions[:index]
