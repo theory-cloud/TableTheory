@@ -65,6 +65,23 @@ command -v docker >/dev/null 2>&1 || {
   exit 1
 }
 
+# The daemon is chosen for this run, not inherited from whatever context the host
+# last had active: scripts/contained/docker_profile.py discovers every reachable
+# daemon, asks each one its architecture, and selects exactly one arm64 daemon
+# (the architecture every profile here declares and every image is built for).
+# The selection reaches only this script's own commands, and nothing is written
+# to the host. A refusal prints the table of what it saw and stops the build
+# before an image is built under emulation.
+# The assignment and the eval are two statements on purpose: `eval "$(...)"`
+# reports the status of `eval`, not of the substitution, so a refusal would be
+# swallowed by the shell's own success. The resolver's line is an *exporting*
+# block, evaluated with `export` so the endpoint reaches the docker build and every
+# other docker command this script starts: a bare assignment is a shell variable,
+# which no started command inherits.
+docker_selection="$(python3 scripts/contained/docker_profile.py env)"
+eval "export ${docker_selection}"
+python3 scripts/contained/docker_profile.py show >&2
+
 lock_digest="sha256:$(shasum -a 256 "${lock}" | cut -d' ' -f1)"
 
 # The build context carries one input the lock names but no base image provides:

@@ -47,7 +47,8 @@ produces the recorded evidence.
 
 - Docker Engine with Compose v2, either Docker Desktop or a running Colima with
   the `docker` CLI. The backends are a real compose stack; a missing daemon
-  stops the run before it starts.
+  stops the run before it starts. *Which* daemon is a decision the harness makes
+  per command — see [Which daemon the harness runs on](#which-daemon-the-harness-runs-on).
 - `make`, the documented entry point.
 - Python 3.11 or newer, available as `python3`. The wrapper's self-test runs on
   the host with it, and `run_examples_local.py` imports `tomllib`, which is
@@ -60,6 +61,93 @@ produces the recorded evidence.
 No AWS account, AWS credentials or operator-set environment variables are
 required: the harness sets its own dummy credentials and loopback endpoint
 overrides, and the preflight fails if any SDK endpoint resolves elsewhere.
+
+## Which daemon the harness runs on
+
+A local harness must not depend on which Docker context the last session left
+active on the host, and it must not fix that by changing the host's setting. The
+harness therefore chooses the daemon **for each command it starts**, through one
+resolver — `scripts/contained/docker_profile.py` — that every Docker call site in
+the repository uses: `scripts/contained/isolated_run.py`,
+`scripts/evidence/build-toolchains.sh`, `scripts/evidence/contained-collect.sh`,
+`scripts/evidence/floor-run.sh` and `scripts/local/examples_local_backends.py`.
+
+The model, in five steps:
+
+1. **Discover** every daemon it can reach: the registered `docker` contexts, an
+   ambient `DOCKER_HOST`, and the running `colima` profiles, which are often not
+   registered as contexts at all.
+2. **Ask, never trust a name.** Each daemon's architecture is read from that
+   daemon. A context called `colima-amd64` is only known to be amd64 because
+   `docker --host <endpoint> info --format '{{.Architecture}}'` on it said so.
+3. **Select exactly one** daemon of the architecture the proof needs — the
+   architecture the proof profiles declare in
+   `scripts/evidence/validation-gates.json` (`linux`/`arm64` for all five), or the
+   host's native architecture when they declare none. It refuses, printing the
+   table of what it saw, when there is none or when several distinct daemons would
+   need a human to choose. An explicit `DOCKER_HOST` wins and is verified the same
+   way, so a caller who names an x86_64 daemon is refused rather than quietly
+   given a different one.
+4. **Apply per command.** The selection reaches only the processes the harness
+   starts: `DOCKER_HOST` in that command's environment, with `DOCKER_CONTEXT`,
+   `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` cleared so a stale context or TLS
+   pair cannot outrank or contradict it. A Python call site passes that environment
+   explicitly; a shell caller (`build-toolchains.sh`, `contained-collect.sh`,
+   `floor-run.sh`) evaluates the resolver's line as `eval "export …"`, so the
+   endpoint is *exported* to the Docker commands it starts rather than assigned to
+   a shell variable of the same name — an unexported assignment would leave those
+   commands on the host's current context while the log named the selected daemon.
+   The harness never runs
+   `docker context use`, `colima start` or `colima stop`, and writes no file
+   outside its own run scratch — so an operator's `~/.docker/config.json` and
+   their running colima profiles are unchanged afterwards.
+5. **Say what it used.** Every run's log names the selected endpoint, its server
+   architecture and how it was chosen:
+
+   ```
+   docker-profile: DOCKER_HOST=unix:///Users/me/.colima/default/docker.sock architecture=arm64 chosen=discovered (required=arm64 from the proof profiles; discovered as context:colima; host native=arm64)
+   ```
+
+The host's *current* context is deliberately not an input to the decision: that
+is what made the old behaviour depend on session order, and reading it again
+would too. The architecture is the input.
+
+### When the resolver refuses
+
+A refusal is the harness working. It exits 1, prints nothing on stdout, and
+prints the daemons it saw on stderr:
+
+```
+docker-profile: refuse to select a docker daemon: no reachable daemon reports the
+required architecture arm64; the proof profiles are bound to it and this harness
+will not produce them under emulation
+docker-profile: what was discovered:
+  SOURCE  NAME          ENDPOINT                                       ARCH
+  context colima-amd64  unix:///Users/me/.colima/amd64/docker.sock     amd64
+```
+
+What a steward does **not** do: run `docker context use`, `colima start` or
+`colima stop`, edit `~/.docker/config.json`, or start a profile the resolver did
+not see. Each of those changes the host, and the point of the model is that the
+selection is the harness's decision rather than the host's state.
+
+What a steward does, in order:
+
+1. Read the table. If the daemon the proof needs is there and only the choice was
+   ambiguous (two distinct arm64 daemons), name the one this run should use:
+   `DOCKER_HOST=unix:///... make examples-local`. That is an explicit selection,
+   it is verified like any other, and the log says `chosen=explicit`.
+2. If the daemon is not in the table at all, it is not running. Starting it is an
+   operator decision on the operator's host, not a harness step: ask, and say
+   which profile is needed and why.
+3. If the table shows no daemon of the required architecture at all, that is a
+   finding to report — with the table — rather than something to work around. A
+   proof produced under emulation is not the proof the profile claims, and the
+   container's own probe cannot see the difference.
+
+`python3 scripts/contained/docker_profile.py show` prints the selection and the
+reasoning without starting anything, which is the cheapest way to answer "which
+daemon would this run use, and why".
 
 ## What the harness owns
 
