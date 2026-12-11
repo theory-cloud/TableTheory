@@ -28,6 +28,11 @@ jobs:
   # floor records that no other check covers.
   rubric:
     runs-on: ubuntu-latest
+    # A pull request check is a verification, not a suite run: it reads committed
+    # records and executes no gate, so it either finishes in seconds or something
+    # is wrong and should fail loudly. The cap is the block's runtime, not its
+    # strictness; nothing below may be reclassified as a long job.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
