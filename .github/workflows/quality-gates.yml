@@ -23,10 +23,18 @@ permissions:
   pull-requests: read
 
 jobs:
-  # The job id is the required context name. It stays `rubric` so the staging
-  # ruleset needs no change, and it now verifies the recorded rubric plus the
-  # floor records that no other check covers.
+  # Every evidence check in this repository is named for the evidence it
+  # verifies: `Local harness evidence` verifies the local harness record, and this
+  # job verifies the recorded rubric plus the floor records no other check covers,
+  # so it is `Rubric evidence`. The job id stays `rubric`, so nothing that reads
+  # the job by id moves.
+  #
+  # The check context a required status check binds to is the display name, so the
+  # `staging` ruleset's required context moves from `rubric` to `Rubric evidence`
+  # when this lands. Factory coordinates that ruleset change at merge time; this
+  # repository changes no ruleset itself.
   rubric:
+    name: Rubric evidence
     runs-on: ubuntu-latest
     # A pull request check is a verification, not a suite run: it reads committed
     # records and executes no gate, so it either finishes in seconds or something
