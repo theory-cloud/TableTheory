@@ -1,0 +1,13 @@
+# Example modules that the standard integration target runs.
+#
+# Each entry is a repository-relative example module directory. scripts/
+# verify-example-integration.sh runs `go build`, `go vet` and a sequential `go
+# test` for every module listed here against the DynamoDB endpoint the
+# integration target already started, and `make integration` invokes that script.
+#
+# An example module belongs here when it has tests that reach a live DynamoDB,
+# because its suites are invisible to the root module's test list. A module that
+# reaches a live DynamoDB and is deliberately not run here needs an entry with a
+# reason in scripts/example-integration-exemptions.txt; scripts/
+# example_integration_lanes.py fails closed when a module is in neither place.
+examples/multi-tenant

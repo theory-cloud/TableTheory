@@ -89,7 +89,31 @@ permissions:
 
 jobs:
   hygiene:
+    # THE-3780 row 02. This job id IS the required context on premain and main,
+    # so a green run is a claim about a tree. Reporting green for a run that
+    # verified nothing - because the reviewed pull request was not even in the
+    # release lane - minted a `hygiene` success on any sha a review touched, and a
+    # `staging` tip that later becomes a promotion head arrives carrying that
+    # success. The job therefore runs only where it is a required context: a
+    # pull request into a release base, or a dispatched release-lane run.
+    #
+    # A review event is also not approval by itself. `pull_request_review` fires
+    # for `commented` and `changes_requested`, so an unapproved review would
+    # report a verified release lane over a pull request nobody approved. Only an
+    # approved review runs the lane, which keeps a review from blocking a valid
+    # promotion while stopping an unapproved one from satisfying it.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') &&
+      (github.event.pull_request.base.ref == 'premain' || github.event.pull_request.base.ref == 'main') &&
+      (github.event_name != 'pull_request_review' || github.event.review.state == 'approved'))
     runs-on: ubuntu-latest
+    # Operator ruling 2026-12-11: "there is zero reason to have a CI job run for
+    # more than 10 minutes". This job is the required context on premain and
+    # main, so an uncapped run held a promotion for up to GitHub's 360-minute
+    # default on a lane whose observed runs finish in single-digit seconds. The
+    # cap bounds a hang; it changes nothing this job verifies.
+    timeout-minutes: 10
     steps:
       - name: Checkout release hygiene source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

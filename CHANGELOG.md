@@ -116,6 +116,26 @@
   tables (`contract-tests/serialization/lifecycle-timestamps.yml` and `atomic-primitives.yml`), asserted for Go,
   TypeScript and Python in the always-on cross-runtime gate and integrity-pinned by
   `scripts/verify-cross-runtime-fixtures.py`.
+* add fleet-wide ISR creation accounting in Go, TypeScript and Python, so a creation cap bounds a whole fleet instead of
+  one process. One budget row per accounting scope (tenant + route pattern + policy version) counts the scope's
+  `LEASED` and `FRESH` entry rows, and admission is a single conditional transaction whose authority is the condition,
+  not the read: a lost condition is re-read and re-classified, and a refusal writes nothing. The entry row carries the
+  creation lease and the committed metadata, so no side-channel counter exists. Refusals are typed and shared across the
+  runtimes (`isr_creation_capacity_exceeded`, `_already_fresh`, `_lease_held`, `_lease_expired`, `_not_owner`,
+  `_capacity_config_mismatch`, `_schema_unsupported`, `_contended`, `_invalid_request`); a capacity refusal only follows a
+  strongly consistent read of the variant's fresh entry, so a fresh shared hit is served instead of refused and a stale
+  row is never served. Commit never touches the budget (a retried commit cannot double count), release/invalidate free a
+  slot in one transaction, and reaping is bounded and conditional so it cannot delete fresh content. The model is
+  additive and schema-versioned (absent version reads as v1, unknown fails closed); the cap is code-level configuration,
+  a cap change on an idle scope converges, and a live scope refuses a foreign cap in favour of a new policy version. Go:
+  `pkg/isrcreation`; TypeScript: `@theory-cloud/tabletheory-ts/isr-creation`; Python: `tabletheory_py.isr_creation` (lazy
+  root re-exports). See `docs/facetheory/isr-creation-accounting.md` and
+  `contract-tests/dms/v0.2/models/isr-creation.yml`.
+* **contract:** pin the ISR creation accounting model in a new shared cross-runtime fixture
+  (`contract-tests/isr-creation/accounting.yml`: key vectors, refusal vocabulary, 11 admission decisions, 7 reaping
+  decisions), asserted for Go, TypeScript and Python in the always-on cross-runtime gate, integrity-pinned by
+  `scripts/verify-cross-runtime-fixtures.py`, and DMS-pinned against the Go runtime metadata by
+  `pkg/isrcreation/dms_test.go`.
 * **go:** add `NewWithClient` and a state-backed `pkg/testing/fakedb` consumer test fake
 * **contract:** validate the Go state-backed fake against the P0 contract corpus
 * **ts:** add a stateful DynamoDB `send()` fake to the public testkit
@@ -209,6 +229,11 @@
 * **go:** release `pkg/protection.SecureBodyReader`'s request-concurrency slot before its timeout cleanup instead of after it. A client that declares a body and withholds it leaves a Go HTTP/1 request body whose reader and `Close` both wait on the stalled socket; the timeout path previously closed the body and joined the reader before releasing the slot, so the slot was held until the client disconnected and `MaxConcurrentReq` stalled connections rejected every other request. The slot is now released no later than `MaxRequestTimeout`, ahead of the close and join, which can still block the calling handler (the reader is joined, not abandoned) until the client disconnects or a transport deadline fires; a server- or upstream-level body-read deadline remains the robust fix for live HTTP/1 requests. A regression test drives a real HTTP/1 server and a client that withholds its declared body, alongside a complete-body success control
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
+
+## [7.0.2](https://github.com/theory-cloud/TableTheory/compare/v7.0.2-rc...v7.0.2) (2026-12-08)
+
+Stable promotion of `v7.0.2-rc`.
+
 
 ## [7.0.2-rc](https://github.com/theory-cloud/TableTheory/compare/v7.0.1...v7.0.2-rc) (2026-12-08)
 

@@ -33,12 +33,26 @@ type User struct {
 // models when they share one local DynamoDB instance.
 func (User) TableName() string { return "tabletheory_initialization_users" }
 
-func main() {
-	mode := flag.String(
+// defaultInitializationMode is the mode a bare invocation runs: the local path,
+// which is the only one this example can prove without a real AWS account.
+const defaultInitializationMode = "local"
+
+// modeFlag registers the example's -mode flag, so a test can read the value the
+// binary would run without executing a path.
+func modeFlag() *string {
+	return flag.String(
 		"mode",
-		"all",
-		"initialization path to run: all, local, aws, profile, minimal or debug",
+		defaultInitializationMode,
+		"initialization path to run: local, all, aws, profile, minimal or debug",
 	)
+}
+
+func main() {
+	// The default is the local path on purpose. `all` ran the cloud paths too, so
+	// a bare `go run ./examples/initialization` resolved the real AWS defaults and
+	// attempted a real write: an example whose unqualified invocation reached a
+	// live account (scan row 42). A cloud path is now always an explicit choice.
+	mode := modeFlag()
 	flag.Parse()
 	ctx := context.Background()
 

@@ -88,20 +88,27 @@ Resources:
       Auth:
         DefaultAuthorizer: JWTAuthorizer
         Authorizers:
+          # ReauthorizeEvery is the API Gateway authorizer result cache, and it is
+          # the single reason revocation was not immediate: a session revoked (or
+          # an API key deleted) after a successful authorization still passed for
+          # up to the cached window. The authorizers below resolve the credential
+          # against the stored record on every invocation and never cache a
+          # success themselves, so the cache buys nothing this example needs and
+          # costs exactly the revocation delay it must not have. Zero disables it.
           JWTAuthorizer:
             FunctionArn: !GetAtt AuthorizerFunction.Arn
             FunctionPayloadType: REQUEST
             Identity:
               Headers:
                 - Authorization
-              ReauthorizeEvery: 300
+              ReauthorizeEvery: 0
           ApiKeyAuthorizer:
             FunctionArn: !GetAtt ApiKeyAuthorizerFunction.Arn
             FunctionPayloadType: REQUEST
             Identity:
               Headers:
                 - X-API-Key
-              ReauthorizeEvery: 60
+              ReauthorizeEvery: 0
 
   # Lambda Functions
   OrganizationFunction:

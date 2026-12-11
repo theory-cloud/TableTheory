@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/theory-cloud/tabletheory/v7/scripts/local/internal/localendpoint"
 	"net/url"
 	"os"
 	"strings"
@@ -671,10 +672,8 @@ func assertLoopbackEndpoint(name, value string) error {
 	if err != nil {
 		return fmt.Errorf("%s is not a URL: %w", name, err)
 	}
-	switch strings.ToLower(parsed.Hostname()) {
-	case "127.0.0.1", "::1", "localhost":
-		return nil
-	default:
-		return fmt.Errorf("%s host %q is not loopback; refusing to run", name, parsed.Hostname())
+	if !localendpoint.Host(parsed.Hostname()) {
+		return fmt.Errorf("%s host %q does not name the local topology; refusing to run", name, parsed.Hostname())
 	}
+	return nil
 }

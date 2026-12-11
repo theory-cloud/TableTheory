@@ -42,6 +42,22 @@ The checked-in local profile and harness behind `make examples-local`.
 - `cmd/examples-local-kms-key` — creates the per-run envelope key and proves the
   local KMS wraps and unwraps a data key with the framework's context.
 
+Handlers do not get a container of their own. `scripts/local/lambda_runtime.py`
+runs `aws-lambda-rie` as a process, from the tree the toolchain image carries at
+`/opt/lambda` (extracted at build time from the digest-pinned runtime images and
+verified against the toolchain lock), with one loopback address per function. The
+emulator is used only once it answers an HTTP request: a bound port proves a
+listener, not a running emulator. `TABLETHEORY_RIE_READY_SECONDS` (default 90)
+bounds that wait, and an emulator that never answers fails the run with its logs.
+
+`examples_local_backends.py` provisions the topology and runs the gate in the
+toolchain image, in two phases: a provisioning phase that may resolve names (it
+installs the toolchains, populates the module cache, syncs the Python project and
+collects the handler wheelhouse) and an execution phase with a closed resolver
+and offline package resolution. A contained evidence run needs neither phase — the
+collector has already captured its closure — and runs `make examples-local`
+unchanged inside the gate container.
+
 Usage: `make examples-local`, or `make examples-local-down` to remove leftover
 profile containers and networks from any run.
 

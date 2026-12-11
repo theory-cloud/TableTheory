@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "description": "Commits whose Factory provenance trailer the operator recorded as an exception, because the wording is wrong but the release is not inhibited and the history is not rewritten. This is not a waiver of the requirement: it names one full commit id at a time, records the trailer that commit actually carries, belongs only to the assignment named in its own entry, and is reported by name in the provenance check's PASS line. A commit that is not listed here, or whose message no longer carries the recorded trailer, still fails the check exactly as before. See docs/security/2026-12-08-tabletheory-harness-ownership-provenance-r4.md and THE-3825 for the check this policy is read by.",
+  "exceptions": [
+    {
+      "commit": "3dbaf4585ef0646203296300f538a3216bfb69d0",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 R3-3b.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "feat(evidence): run the collector through a contained, replay-confined path - carries the short wave trailer the operator accepted, not the full assignment trailer"
+    },
+    {
+      "commit": "e1c8e1d1205a4151cccb0842b25fcc23b9d6d102",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 R3-3b.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(evidence): document the contained collection path and its boundaries - short wave trailer"
+    },
+    {
+      "commit": "2a8ff2054acda74b75552b14acfb9d27cd096c2d",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 R3-3b.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(evidence): keep the run cache outside the workspace it provisions - short wave trailer"
+    },
+    {
+      "commit": "9d3dae4abf1e22f6bb6ad2d8f009df1bf56619b3",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 R3-3b.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(builds): ask the uv lock check against the registry the lock records - short wave trailer"
+    },
+    {
+      "commit": "3fed17231d99b8838ee827605f3aa9be735fd4db",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 R3-3b.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(evidence): verify each record under the profile that produced it - short wave trailer"
+    },
+    {
+      "commit": "74f769f1296b9443aa115843bb33da7b489ed4c1",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 R3-3b.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(evidence): bind every record to the runner that executed it - short wave trailer"
+    },
+    {
+      "commit": "8c1a8cabe18aca5d5768dfa745037b9b8c9f330a",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 R3-3b.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(evidence): make the contained path self-sufficient and refuse its boundaries - short wave trailer"
+    },
+    {
+      "commit": "240ddad337aa53fbfb2ba377ae5cbbbdf30e4360",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "feat(examples): run the examples gate as a contained gate - names a mistyped assignment id rather than this one"
+    },
+    {
+      "commit": "5768d31d6b29c5304f7a8fb532b4ed5675e22c66",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "test: hold the contained examples gate to its controls - mistyped assignment id and a test: subject"
+    },
+    {
+      "commit": "03331a6a76c19011053383215fda0edd3d5bd343",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "docs: describe the contained examples gate and how its records are produced - mistyped assignment id and a docs: subject"
+    },
+    {
+      "commit": "85c8ed4eb33c81095eb8a39be86ed50179efd1f6",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix: record the module hashes the example modules resolve - mistyped assignment id"
+    },
+    {
+      "commit": "55f11ea365b6c6556b0b168f2de68f7ded212e1d",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(attestation): let each phase prove the reach it declares - mistyped assignment id"
+    },
+    {
+      "commit": "c506eb51feb545145d80e980e1d2c66dc8eb46cf",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(examples): accept a declared service name as a local endpoint - mistyped assignment id"
+    },
+    {
+      "commit": "468b0a050c066bb29e1f3686c9dc18a665e36acb",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(examples): return the endpoint the stream reader refused to lose - mistyped assignment id"
+    },
+    {
+      "commit": "77fb86b1bc2d71da8db5eb18951554e0d5962ca3",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(gates): ask the Python project for the extra that carries the linter - mistyped assignment id"
+    },
+    {
+      "commit": "35e0e4458e0a40f4dd792cac07b3a694b7cb8407",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(mirror): rewrite every spelling of a declared origin, not just the absolute one - mistyped assignment id"
+    },
+    {
+      "commit": "235e4a9b7960b19feea4014c185bd17a5999296b",
+      "assignment": "asgn_20261209_tt_r3_3_trust_adoption",
+      "recorded_trailer": "Refs Factory docs/058 asgn_20261209_tt_r3_3b_trust_adoption.",
+      "authority": {
+        "kind": "operator_blanket_exception",
+        "recorded_on": "2026-12-09",
+        "scope": "commit-wording violations on PR #927 that do not inhibit the release; history preserved without rewrite"
+      },
+      "reason": "fix(evidence): re-produce the examples gate record through the contained collector - mistyped assignment id"
+    }
+  ]
+}

@@ -24,6 +24,27 @@ function isMissingCommandError(error: unknown): boolean {
   );
 }
 
+// A recursive copy written in terms this asset's staging directory supports
+// everywhere it is staged. `fs.cpSync` opens the destination directory in a way
+// that some container bind-mount filesystems refuse (EACCES on a directory the
+// caller owns and can write, which is a mount property rather than a permission),
+// and this bundling runs inside whatever sandbox is producing the evidence, so the
+// copy is spelled out instead of delegated.
+function copyTree(source: string, destination: string): void {
+  fs.mkdirSync(destination, { recursive: true });
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name);
+    const to = path.join(destination, entry.name);
+    if (entry.isDirectory()) {
+      copyTree(from, to);
+    } else if (entry.isSymbolicLink()) {
+      fs.symlinkSync(fs.readlinkSync(from), to);
+    } else {
+      fs.copyFileSync(from, to);
+    }
+  }
+}
+
 export class MultilangDemoStack extends Stack {
   constructor(scope: Construct, id: string, props: StackProps = {}) {
     super(scope, id, props);
@@ -171,10 +192,8 @@ export class MultilangDemoStack extends Stack {
           ],
           local: {
             tryBundle(outputDir: string): boolean {
-              fs.cpSync(pyHandlerDir, outputDir, { recursive: true });
-              fs.cpSync(theorydbPySrc, path.join(outputDir, 'tabletheory_py'), {
-                recursive: true,
-              });
+              copyTree(pyHandlerDir, outputDir);
+              copyTree(theorydbPySrc, path.join(outputDir, 'tabletheory_py'));
               try {
                 execFileSync(
                   'python3.14',

@@ -3,9 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,12 +15,12 @@ import (
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
-	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/handlers"
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/internal/testdb"
 	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/models"
 	"github.com/theory-cloud/tabletheory/v7/internal/dynamodbprobe"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
@@ -31,6 +30,11 @@ import (
 // DynamoDB endpoint the route matrix probes. The tests never use hosted AWS:
 // each fixture fails unless the endpoint is loopback and speaking DynamoDB.
 func TestMain(m *testing.M) {
+	// This package's tables are its own: the namespace is declared before anything
+	// provisions a table, so a parallel `go test ./...` cannot have another package
+	// delete a table this one is using (S923-R0-1 / THE-3859).
+	testdb.Scope("cmd-lambda")
+
 	if strings.TrimSpace(os.Getenv("DYNAMODB_ENDPOINT")) == "" {
 		endpoint := strings.TrimSpace(os.Getenv("AWS_ENDPOINT_URL"))
 		if endpoint == "" {
@@ -43,7 +47,16 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("AWS_ACCESS_KEY_ID", "dummy")
 	_ = os.Setenv("AWS_SECRET_ACCESS_KEY", "dummy")
-	os.Exit(m.Run())
+
+	code := m.Run()
+	// Delete exactly the tables this package created, after every test has run.
+	if err := testdb.DropOwned(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "owned table cleanup: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
 }
 
 const (
@@ -92,7 +105,10 @@ func newRouteMatrix(t *testing.T) *routeMatrix {
 
 	database, err := db()
 	require.NoError(t, err)
-	for _, model := range []any{
+	// Tables this run creates are deleted when the package finishes; a table that
+	// already exists - the local server's, another package's, or an earlier
+	// interrupted run's - is adopted and never deleted.
+	testdb.Provision(t, database,
 		&models.Organization{},
 		&models.User{},
 		&models.Project{},
@@ -102,15 +118,7 @@ func newRouteMatrix(t *testing.T) *routeMatrix {
 		&models.Session{},
 		&models.Credential{},
 		&models.RateLimitWindow{},
-	} {
-		if err := database.EnsureTable(model); err != nil {
-			var existsErr *ddbtypes.ResourceInUseException
-			if errors.As(err, &existsErr) {
-				continue
-			}
-			require.NoErrorf(t, err, "create table for %T", model)
-		}
-	}
+	)
 
 	nonce := strconv.FormatInt(time.Now().UnixNano(), 36)
 	f := &routeMatrix{
@@ -500,14 +508,8 @@ func TestWarmWrongSecretsReuseTheCachedVerifier(t *testing.T) {
 }
 
 func isLoopbackEndpoint(endpoint string) bool {
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Host == "" {
-		return false
-	}
-	host := parsed.Hostname()
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	// The shared definition: loopback, or the gateway of the container this
+	// process runs in. A container floor proof reaches the local backend through
+	// that gateway, and no other name is local.
+	return testdb.IsLocalEndpoint(endpoint)
 }

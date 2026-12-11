@@ -1,0 +1,100 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-integration-tests.sh"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
+      },
+      "durationSeconds": 38.868,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-11T03:37:00Z",
+      "id": "integration",
+      "inputsDigest": "sha256:a5f18676e57e4f4c47f51cb603cb72ca57e7c63b47c3811c17e813cc6db0a9af",
+      "logDigest": "sha256:f1da7110e85d8305c1fa035c623a1781b0c445df03f9ab2589f51e39a5f271be",
+      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261211T033622Z-58163.log",
+      "reused": false,
+      "startedAt": "2026-12-11T03:36:25Z"
+    }
+  ],
+  "consumed": [],
+  "description": "Cross-language integration and contract suite against digest-pinned DynamoDB Local: Go integration, TypeScript integration, Python integration, shared contract tests",
+  "environment": {
+    "go": "go1.27.5",
+    "node": "v24.23.0",
+    "platform": {
+      "arch": "aarch64",
+      "os": "linux"
+    },
+    "python": "3.14.11"
+  },
+  "gate": "integration",
+  "kind": "source",
+  "producer": {
+    "registry": "validation-gates.json",
+    "tool": "scripts/evidence/validation_evidence.py"
+  },
+  "profile": "linux-arm64",
+  "reason": "",
+  "recordedAt": "2026-12-11T03:37:00Z",
+  "releaseOnly": {
+    "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
+    "fileCount": 2,
+    "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
+    "version": "7.0.2"
+  },
+  "reviews": [],
+  "schemaVersion": 1,
+  "scope": {
+    "digest": "sha256:c53b06a497bf9c1b7835cbcb6662329e1fd8439c7d9651bcfea976bd9a439e70",
+    "fileCount": 1118,
+    "paths": [
+      "*.go",
+      "go.mod",
+      "go.sum",
+      "pkg/",
+      "internal/",
+      "cmd/",
+      "tests/",
+      "ts/",
+      "py/",
+      "contract-tests/",
+      "examples/",
+      "docker-compose.yml",
+      "Makefile",
+      "scripts/verify-integration-tests.sh",
+      "scripts/verify-example-integration.sh",
+      "scripts/example-integration-lanes.txt",
+      "scripts/example-integration-exemptions.txt",
+      "scripts/example_integration_lanes.py",
+      "scripts/test-example-integration-lane-policy.sh",
+      "scripts/fixtures/example-integration-lanes/",
+      "scripts/verify-typescript-integration.sh",
+      "scripts/verify-python-integration.sh",
+      "scripts/verify-contract-tests.sh",
+      "scripts/verify-cross-runtime-fixtures.py",
+      "scripts/verify-typescript-deps.sh",
+      "scripts/verify-python-deps.sh",
+      "scripts/evidence/"
+    ],
+    "version": 2
+  },
+  "source": {
+    "digest": "sha256:5ef850578a59abb2ca67d2f2f6638bfe021cfcfd719b47fc4932043bfb75427e",
+    "fileCount": 1497
+  },
+  "verdict": "PASS"
+}

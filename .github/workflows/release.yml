@@ -12,6 +12,12 @@ permissions:
 
 jobs:
   release-please:
+    # THE-3780 row 05. Every step below is individually guarded, but the job is
+    # not: a workflow_dispatch from any ref creates a run that already holds this
+    # workflow's write permissions. release-pr.yml and prerelease.yml guard the
+    # job; this one did not, so the guard is stated here once instead of relying
+    # on each step remembering it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created || 'false' }}
@@ -100,7 +106,7 @@ jobs:
 
       - name: Set up Node (24)
         if: steps.release.outputs.release_created == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -182,6 +188,12 @@ jobs:
             fi
             gh release upload "${TAG_NAME}" "${asset_path}"
           done
+
+      # This lane does not bind the release to an attestation document. Acceptance
+      # of the pull request that carried this commit is the paired review plus
+      # Factory approval, and the evidence that supported it is verified by the
+      # checks that ran on that pull request; a release cites no hosted
+      # eligibility judgement because there is none to cite.
 
       - name: Apply curated release notes
         if: steps.release.outputs.release_created == 'true'

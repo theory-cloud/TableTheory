@@ -23,39 +23,91 @@ permissions:
   pull-requests: read
 
 jobs:
-  # The job id is the required context name. It stays `rubric` so the staging
-  # ruleset needs no change, and it now verifies the recorded rubric plus the
-  # floor records that no other check covers.
+  # Every evidence check in this repository is named for the evidence it
+  # verifies: `Local harness evidence` verifies the local harness record, and this
+  # job verifies the recorded rubric plus the floor records no other check covers,
+  # so it is `Rubric evidence`. The job id stays `rubric`, so nothing that reads
+  # the job by id moves.
+  #
+  # The check context a required status check binds to is the display name, so the
+  # `staging` ruleset's required context moves from `rubric` to `Rubric evidence`
+  # when this lands. Factory coordinates that ruleset change at merge time; this
+  # repository changes no ruleset itself.
   rubric:
+    name: Rubric evidence
     runs-on: ubuntu-latest
+    # A pull request check is a verification, not a suite run: it reads committed
+    # records and executes no gate, so it either finishes in seconds or something
+    # is wrong and should fail loudly. The cap is the block's runtime, not its
+    # strictness; nothing below may be reclassified as a long job.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The provenance check below enumerates the commits the pull request
+          # adds, so it needs the base commit to be present locally.
+          fetch-depth: 0
+
+      # Factory provenance (THE-3825). A pull request that declares a Factory
+      # assignment in its front matter (`assignment_id:`) must have every commit
+      # it adds carry `Refs Factory docs/058 <assignment>.`; release-process
+      # commits (merges and release-please's own release commits) are exempt, and
+      # a pull request that declares no assignment is ordinary maintenance and is
+      # asked for nothing. The requirement is therefore forward-only: it is
+      # reported by name and never enforced by rewriting accepted history.
+      #
+      # It runs here, inside the required rubric job, so a declared assignment
+      # that forgets its trailer fails the same check the staging ruleset already
+      # requires. scripts/test-factory-provenance-policy.sh - run by `make rubric`
+      # - proves each outcome on fixtures and names #922's seven trailer-less
+      # commits from the accepted history.
+      - name: Verify Factory assignment provenance
+        run: bash scripts/verify-factory-provenance.sh --event "${GITHUB_EVENT_PATH}"
+
+      # The contained evidence path's own policy tests. Unlike the record
+      # verifications below, these two checks *execute*: they are the policy tests
+      # of the tooling that produces a record, and "the tests were committed" is
+      # exactly the assertion they exist to refuse. They are hermetic by
+      # construction - standard library only, no network, no cloud credential, no
+      # docker daemon, no operator-set variable - and the job's token is read-only,
+      # so they add no authority to a pull request run. They prove that the
+      # collector runs every approved command through the contained runner, and
+      # that the runner's container argument vector carries no ambient home,
+      # socket or credential.
+      - name: Execute the contained-evidence policy tests
+        run: |
+          set -euo pipefail
+          bash scripts/test-evidence-isolation-policy.sh
+          bash scripts/test-contained-collection-policy.sh
 
       - name: Verify the recorded rubric
-        run: bash scripts/evidence/verify-gate.sh --gate rubric --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64
 
-      # The rubric composes the product gates it re-checks; these three records
-      # carry proofs it does not consume (the per-line package suites and the
-      # local examples harness), so they are verified here. check-policy.py fails
-      # when any declared gate profile has neither path, which is what keeps a
+      # The rubric composes the product gates it re-checks; these records carry
+      # proofs it does not consume (the per-line package suites and the local
+      # examples harness), so they are verified here. check-policy.py fails when any
+      # declared gate profile has neither path, which is what keeps a
       # produced-but-unverified record out of the tree.
+      #
+      # The profile names are the producing path, not a label of convenience: every
+      # gate is produced inside the contained Linux arm64 toolchain image, so every
+      # step names the profile that image produces. No gate runs on the host.
       - name: Verify the recorded TypeScript suite
-        run: bash scripts/evidence/verify-gate.sh --gate ts --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate ts --profile linux-arm64
 
       - name: Verify the recorded Python suite
-        run: bash scripts/evidence/verify-gate.sh --gate py --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate py --profile linux-arm64
 
       - name: Verify the recorded examples harness
-        run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile default
+        run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile linux-arm64
 
-      # Floor records prove the supported runtimes the default host cannot: they
-      # are produced in digest-pinned Linux arm64 containers
-      # (scripts/evidence/floor-run.sh) and verified here under their own tracked
-      # profile name, so a changed floor or a changed input invalidates only that
-      # proof.
+      # Floor records prove the supported runtimes: each is produced in the floor
+      # profile's own digest-pinned toolchain image through the contained path
+      # (scripts/evidence/contained-collect.sh) and verified here under its own
+      # tracked profile name, so a changed floor or a changed input invalidates only
+      # that proof.
       - name: Verify the recorded Node 22 floor
         run: bash scripts/evidence/verify-gate.sh --gate ts --profile floor-node22
 

@@ -13,6 +13,7 @@ contract-tests/
   dms/v0.2/models/*.yml
   scenarios/p0/*.yml
   serialization/*.yml
+  isr-creation/*.yml
   golden/cursor/*
   runners/go
   runners/ts
@@ -64,12 +65,37 @@ deliberately independent of `SKIP_INTEGRATION` so it cannot be silently skipped.
   (`ts/test/unit/preflight-conformance.test.ts`), Python
   (`py/tests/unit/test_preflight_conformance.py`).
 - Transaction-cancellation fixture: `runners/go`, `runners/ts`, `runners/py`.
+- ISR creation-accounting fixture: Go (`pkg/isrcreation/fixture_test.go`),
+  TypeScript (`ts/test/unit/isr-creation-conformance.test.ts`), Python
+  (`py/tests/unit/test_isr_creation_conformance.py`).
 - Fixture integrity (`scripts/verify-cross-runtime-fixtures.py`): the declared
   runtimes, writer paths and representation vocabulary, the exact row and case
   sets, and that every runtime still references its fixture.
 
 It needs no Docker and no DynamoDB Local, so it is cheap enough to run on every
 PR, and a divergence in any one runtime fails it directly.
+
+## Fleet-wide ISR creation accounting fixture
+
+`isr-creation/accounting.yml` is the language-neutral statement of the accounting
+model that bounds ISR creation across a *fleet* rather than per process: the key
+derivation that scopes a budget to tenant + route pattern + policy version, the
+refusal vocabulary consumers branch on, the admission decision for one strongly
+consistent snapshot (11 cases), and the expiry rule that keeps reaping away from
+fresh content (7 cases). Its prose form is
+[`docs/facetheory/isr-creation-accounting.md`](../docs/facetheory/isr-creation-accounting.md),
+and the DMS description of the two rows is `dms/v0.2/models/isr-creation.yml`,
+which `pkg/isrcreation/dms_test.go` pins against the Go runtime's registered
+metadata.
+
+The fixture is asserted column-by-column by all three runtimes, and the integrity
+pin (`scripts/verify-cross-runtime-fixtures.py`) rejects a dropped key vector,
+decision case, reap case, refusal code, or a runtime that stops referencing its
+fixture. The counters themselves are only ever moved by a conditional transaction;
+`tests/integration/isr_creation_accounting_test.go`,
+`ts/test/integration/isr-creation.test.ts` and
+`py/tests/integration/test_isr_creation.py` exercise the cross-instance contention
+claim against DynamoDB Local with independent client handles.
 
 ## Documented coverage exclusion: Go legacy implicit transaction update
 

@@ -302,7 +302,9 @@ def test_kms_errors_are_mapped_and_invalid_key_types_are_rejected() -> None:
 
     with pytest.raises(AwsError) as derr:
         decrypt_attribute_value(
-            {"v": 1, "edk": b"x", "nonce": b"y", "ct": b"z"},
+            # A valid envelope shape, so the KMS mapping below is what the call
+            # reaches: the nonce length is validated while parsing the envelope.
+            {"v": 1, "edk": b"x", "nonce": b"\x00" * 12, "ct": b"z"},
             attr_name="secret",
             kms_key_arn="arn",
             kms_client=_FailKms(),
@@ -326,3 +328,35 @@ def test_kms_errors_are_mapped_and_invalid_key_types_are_rejected() -> None:
             kms_key_arn="arn",
             kms_client=_BadTypesKms(),
         )
+
+
+def test_repro_row18_malformed_nonce_is_refused_before_any_kms_call() -> None:
+    """Scan row 18 (commit:dc672aff-adjacent reader class): a corrupted nonce.
+
+    Go and TypeScript refuse a nonce length other than the AEAD size while parsing
+    the envelope. Python used to pay for the KMS Decrypt call and then report a
+    generic decrypt failure, so a corrupted envelope cost a key operation before it
+    was rejected — and the error did not say what was wrong.
+    """
+
+    class _CountingKms:
+        def __init__(self) -> None:
+            self.decrypt_calls = 0
+
+        def generate_data_key(self, *, KeyId: str, KeySpec: str):  # noqa: N803
+            raise AssertionError("generate_data_key must not be called")
+
+        def decrypt(self, *, CiphertextBlob: bytes, KeyId: str):  # noqa: N803
+            self.decrypt_calls += 1
+            return {"Plaintext": b"\x00" * 32}
+
+    for length in (0, 1, 8, 11, 13, 16):
+        kms = _CountingKms()
+        with pytest.raises(InvalidEncryptedEnvelopeError, match="invalid length: nonce"):
+            decrypt_attribute_value(
+                {"v": 1, "edk": b"edk", "nonce": b"\x00" * length, "ct": b"\x00"},
+                attr_name="secret",
+                kms_key_arn="arn",
+                kms_client=kms,
+            )
+        assert kms.decrypt_calls == 0, f"a {length}-byte nonce must be refused before any KMS call"

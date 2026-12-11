@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import traceback
 import urllib.error
 import urllib.parse
@@ -194,10 +195,20 @@ class Endpoint:
 class LocalProfile:
     """One harness run's view of the checked-in profile.
 
-    ``project`` is unique per checkout and run id, and every service publishes
-    an ephemeral loopback port, so concurrent harness instances never share a
-    container, a network or a port. ``host_ports`` is filled from
-    ``docker compose port`` after the stack starts.
+    The harness never starts a backend itself. The run's topology is *declared*
+    to it in the five AWS-standard endpoint overrides, and ``endpoint_urls`` is
+    that declaration after it was resolved and verified. Two consequences follow,
+    and both are the point:
+
+    * the same harness code runs on a developer host (where
+      ``scripts/local/examples_local_backends.py`` provisioned the profile's
+      compose stack and exported those overrides) and inside the contained
+      evidence sandbox (where the collector started the same digest-pinned images
+      as declared service containers on an internal network). The two differ in
+      who provided the topology and in what the run may reach — never in what it
+      proves;
+    * a run that is handed no topology, or a partial one, is refused by name
+      rather than quietly reaching for a backend it was not given.
     """
 
     name: str
@@ -207,14 +218,28 @@ class LocalProfile:
     lambda_images: dict[str, str]
     run_id: str
     project: str
-    host_ports: dict[str, int] = field(default_factory=dict)
+    endpoint_urls: dict[str, str] = field(default_factory=dict)
+    runtime_root: str = ""
 
     def url(self, service: str) -> str:
+        if service not in STANDARD_ENDPOINT_ENV:
+            raise HarnessFailure(f"unknown logical service {service!r}")
         try:
-            port = self.host_ports[self.endpoints[service].container]
+            return self.endpoint_urls[service]
         except KeyError as exc:
-            raise HarnessFailure(f"endpoint {service!r} has no discovered host port") from exc
-        return f"http://127.0.0.1:{port}"
+            raise HarnessFailure(
+                f"endpoint {service!r} was not declared to this run; "
+                f"set {STANDARD_ENDPOINT_ENV[service]} to the URL of its service"
+            ) from exc
+
+    def host_port(self, service: str) -> tuple[str, int]:
+        """The host and port of a declared endpoint, for a readiness probe."""
+        parsed = urllib.parse.urlsplit(self.url(service))
+        if not parsed.hostname or not parsed.port:
+            raise HarnessFailure(
+                f"endpoint {service!r} is {self.url(service)!r}, which has no host and port"
+            )
+        return parsed.hostname, int(parsed.port)
 
     def endpoint_env(self) -> dict[str, str]:
         env: dict[str, str] = {}
@@ -252,7 +277,9 @@ def lambda_image(spec: dict) -> str:
     return f"{spec.get('tag', '')}@{spec.get('digest', '')}"
 
 
-def build_profile(profile: dict, root: Path, run_id: str) -> LocalProfile:
+def build_profile(
+    profile: dict, root: Path, run_id: str, endpoint_urls: dict[str, str]
+) -> LocalProfile:
     containers = {
         name: Container(
             name=name,
@@ -280,7 +307,42 @@ def build_profile(profile: dict, root: Path, run_id: str) -> LocalProfile:
         lambda_images=lambda_images,
         run_id=run_id,
         project=project_name(str(profile["name"]), root, run_id),
+        endpoint_urls=dict(endpoint_urls),
+        runtime_root=str(os.environ.get(lambda_runtime.RUNTIME_ROOT_ENV, "")),
     )
+
+
+def declared_endpoints() -> dict[str, str]:
+    """Read the run's declared backend topology, or refuse by name.
+
+    The five AWS-standard overrides are the declaration: they name where each
+    logical service is, and nothing else about a backend is assumed. A missing
+    override is reported with the variable to set, because the alternative —
+    guessing a default endpoint — is how a run silently reaches something it was
+    never given.
+    """
+    endpoints: dict[str, str] = {}
+    missing: list[str] = []
+    for service in REQUIRED_ENDPOINTS:
+        variable = STANDARD_ENDPOINT_ENV[service]
+        value = (os.environ.get(variable) or "").strip()
+        if not value:
+            missing.append(variable)
+            continue
+        parsed = urllib.parse.urlsplit(value)
+        if not parsed.hostname or not parsed.port:
+            raise HarnessFailure(
+                f"{variable} is {value!r}, which does not name a host and a port"
+            )
+        endpoints[service] = value.rstrip("/")
+    if missing:
+        raise HarnessFailure(
+            "this run was handed no backend topology (missing "
+            + ", ".join(missing)
+            + "); `make examples-local` provisions the checked-in profile and exports "
+            "them, and a contained run receives them from the isolation policy"
+        )
+    return endpoints
 
 
 @dataclass
@@ -810,7 +872,6 @@ def build_env(profile: LocalProfile) -> dict:
     for key in (
         "JWT_SECRET",
         "MULTI_TENANT_LISTEN_ADDR",
-        "CDK_LOCAL_PORT",
         "DEMO_TABLE_NAME",
         "FACETHEORY_CACHE_TABLE_NAME",
         "ORG_ID",
@@ -868,84 +929,32 @@ def free_port(taken: set[int]) -> int:
         return port
 
 
-def compose(
-    harness: Harness,
-    profile: LocalProfile,
-    *args: str,
-    check: bool = True,
-    timeout: int = 300,
-) -> subprocess.CompletedProcess:
-    return harness.run(
-        [
-            "docker",
-            "compose",
-            "-f",
-            str(profile.compose_file),
-            "-p",
-            profile.project,
-            *args,
-        ],
-        timeout=timeout,
-        check=check,
-    )
+def verify_topology(harness: Harness, profile: LocalProfile) -> None:
+    """Prove every declared backend answers before any example runs.
 
-
-def start_profile(harness: Harness, profile: LocalProfile) -> None:
-    """Start this run's private compose stack and discover its ports.
-
-    The project name is unique to the checkout and run id, so ``down`` here can
-    only ever remove this run's own containers. Every host port is chosen by
-    Docker and read back, so two concurrent runs cannot claim the same port.
+    Readiness is observed the way the examples will observe it — over the network,
+    at the URL this run was handed — and each service is probed with the protocol
+    the examples use, so "the endpoint variable is set" is never mistaken for "the
+    backend works".
     """
-    if not _docker_available(harness):
+    wait_for_dynamodb_local(harness, profile.url("dynamodb"))
+    print(f"  PASS  DynamoDB Local answers at {profile.url('dynamodb')}")
+    wait_for_http(f"{profile.url('kms').rstrip('/')}/moto-api/")
+    print(f"  PASS  moto answers at {profile.url('kms')} (KMS and STS)")
+    host, port = profile.host_port("s3")
+    wait_for_port(port, host)
+    print(f"  PASS  s3proxy listens at {profile.url('s3')}")
+    host, port = profile.host_port("sqs")
+    wait_for_port(port, host)
+    print(f"  PASS  ElasticMQ listens at {profile.url('sqs')}")
+    hosts = {profile.host_port(service) for service in REQUIRED_ENDPOINTS}
+    if len({port for _host, port in hosts}) < len(REQUIRED_ENDPOINTS) - 1:
         raise HarnessFailure(
-            "Docker is required for the local profile; start Colima/Docker first"
+            f"the declared topology gives distinct services the same port: {sorted(hosts)}"
         )
-    compose(harness, profile, "down", "-v", "--remove-orphans", check=False, timeout=120)
-    compose(harness, profile, "up", "-d", timeout=600)
-    for name, container in profile.containers.items():
-        profile.host_ports[name] = _compose_host_port(harness, profile, container)
-    ports = list(profile.host_ports.values())
-    if len(ports) != len(set(ports)):
-        raise HarnessFailure(f"compose assigned duplicate host ports: {profile.host_ports}")
     print(
-        "  PASS  started profile "
-        + ", ".join(f"{name}={port}" for name, port in sorted(profile.host_ports.items()))
+        "  PASS  every declared backend is reachable exactly where this run was told it is"
     )
-
-
-def stop_profile(harness: Harness, profile: LocalProfile) -> None:
-    compose(harness, profile, "down", "-v", "--remove-orphans", check=False, timeout=180)
-
-
-def _compose_host_port(harness: Harness, profile: LocalProfile, container: Container) -> int:
-    result = compose(
-        harness,
-        profile,
-        "port",
-        container.name,
-        str(container.container_port),
-        timeout=60,
-    )
-    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    if not lines:
-        raise HarnessFailure(
-            f"docker compose did not publish a host port for {container.name}:{container.container_port}"
-        )
-    host, _, raw_port = lines[0].rpartition(":")
-    if host not in ("127.0.0.1", "0.0.0.0", "::1", "[::1]"):
-        raise HarnessFailure(
-            f"{container.name} is published on {host!r}, not loopback; refusing to run"
-        )
-    try:
-        return int(raw_port)
-    except ValueError as exc:
-        raise HarnessFailure(f"cannot parse {container.name} host port from {lines[0]!r}") from exc
-
-
-def container_id(harness: Harness, profile: LocalProfile, service: str) -> str:
-    result = compose(harness, profile, "ps", "-q", service, timeout=60, check=False)
-    return result.stdout.strip().splitlines()[0] if result.stdout.strip() else ""
 
 
 def wait_for_dynamodb_local(harness: Harness, endpoint: str, seconds: int = 120) -> None:
@@ -997,15 +1006,6 @@ def wait_for_port(port: int, host: str = "127.0.0.1", seconds: int = 120) -> Non
 
 
 def preflight(harness: Harness, profile: LocalProfile) -> None:
-    wait_for_dynamodb_local(harness, profile.url("dynamodb"))
-    print(f"  PASS  DynamoDB Local answers at {profile.url('dynamodb')}")
-    wait_for_http(f"{profile.url('kms').rstrip('/')}/moto-api/")
-    print(f"  PASS  moto answers at {profile.url('kms')} (KMS and STS)")
-    wait_for_port(int(profile.host_ports[profile.endpoints["s3"].container]))
-    print(f"  PASS  s3proxy listens at {profile.url('s3')}")
-    wait_for_port(int(profile.host_ports[profile.endpoints["sqs"].container]))
-    print(f"  PASS  ElasticMQ listens at {profile.url('sqs')}")
-
     for service in REQUIRED_ENDPOINTS:
         endpoint = profile.url(service)
         for name in profile.endpoints[service].env:
@@ -1017,13 +1017,12 @@ def preflight(harness: Harness, profile: LocalProfile) -> None:
         "and the static dummy credentials"
     )
 
-    for name in ("http", "cdk"):
-        port = int(harness.ports[name])
-        if port_open("127.0.0.1", port):
-            raise HarnessFailure(
-                f"port {port} ({name}) is already in use; stop the process or container that holds it"
-            )
-    print("  PASS  example ports are free (HTTP server and cross-language container)")
+    port = int(harness.ports["http"])
+    if port_open("127.0.0.1", port):
+        raise HarnessFailure(
+            f"port {port} (http) is already in use; stop the process that holds it"
+        )
+    print("  PASS  the multi-tenant example's HTTP port is free")
 
     flags: list[str] = []
     for service in REQUIRED_ENDPOINTS:
@@ -1036,68 +1035,57 @@ def preflight(harness: Harness, profile: LocalProfile) -> None:
         print(f"  PASS  {line.removeprefix('preflight: ')}")
 
 
-def _docker_available(harness: Harness) -> bool:
-    result = harness.run(["docker", "info"], timeout=60, check=False)
-    return result.returncode == 0
+def pip_wheelhouse() -> Path | None:
+    """The directory pip installs from when the run has no index.
 
-
-def cleanup_projects(prefix: str) -> int:
-    """Remove every harness container and network, from any checkout or run.
-
-    ``make examples-local-down`` uses this after a crashed run left its private
-    project behind. Normal runs remove their own project in ``finally``.
+    The contained path serves wheels from the replay authority, so it needs no
+    wheelhouse. A host run has no authority, so the provisioning phase collects
+    the same distributions into the policy's declared cache directory and the
+    execution phase resolves from it with the index disabled.
     """
-    harness = Harness(env=dict(os.environ), ports={})
-    containers = harness.run(
-        ["docker", "ps", "-aq", "--filter", "label=com.docker.compose.project"],
-        timeout=60,
-        check=False,
-    )
-    removed = 0
-    for container in containers.stdout.split():
-        label = harness.run(
-            [
-                "docker",
-                "inspect",
-                "--format",
-                '{{index .Config.Labels "com.docker.compose.project"}}',
-                container,
-            ],
-            timeout=60,
-            check=False,
-        )
-        project = label.stdout.strip()
-        if project == prefix or project.startswith(f"{prefix}-"):
-            harness.run(["docker", "rm", "-f", container], timeout=120, check=False)
-            removed += 1
-    networks = harness.run(
-        [
-            "docker",
-            "network",
-            "ls",
-            "--filter",
-            "label=com.docker.compose.project",
-            "--format",
-            '{{.ID}} {{.Label "com.docker.compose.project"}}',
-        ],
-        timeout=60,
-        check=False,
-    )
-    for line in networks.stdout.splitlines():
-        parts = line.split()
-        if len(parts) != 2:
-            continue
-        network_id, project = parts
-        if project == prefix or project.startswith(f"{prefix}-"):
-            harness.run(["docker", "network", "rm", network_id], timeout=60, check=False)
-            removed += 1
-    print(f"examples-local: removed {removed} container/network ref(s) for {prefix}-*")
-    return 0
+    cache = (os.environ.get("PIP_CACHE_DIR") or "").strip()
+    if not cache:
+        return None
+    path = Path(cache).parent / "wheelhouse"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
-def prepare(harness: Harness) -> None:
+def python_handler_projects() -> list[tuple[Path, list[str]]]:
+    """Each Python handler project and the runtime dependencies it declares.
+
+    Read from the projects' own ``pyproject.toml`` files rather than restated
+    here: the same files the runtime driver installs from are the ones the
+    provisioning phase collects wheels for, so a changed pin changes both. They
+    are kept per project because two examples pin different versions of the same
+    distribution, and one resolution over the union would refuse both.
+    """
+    projects: list[tuple[Path, list[str]]] = []
+    for manifest in sorted((ROOT / "examples").rglob("pyproject.toml")):
+        try:
+            declared = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise HarnessFailure(f"cannot read {manifest}: {exc}") from exc
+        dependencies = [
+            str(item) for item in (declared.get("project") or {}).get("dependencies") or []
+        ]
+        if dependencies:
+            projects.append((manifest.parent, dependencies))
+    return projects
+
+
+def prepare(harness: Harness, install: bool = True) -> None:
+    """Install and prove the toolchains the rows need.
+
+    ``install`` is what separates the two phases of a host run from a run that
+    was handed a clean, already-provisioned workspace. In the provisioning phase
+    the install is unconditional: a checkout can carry a ``node_modules`` from an
+    earlier run on another platform, and "the directory exists" is not the same
+    statement as "these are this platform's binaries". A contained run always
+    starts from a fresh clone, so it takes the conditional path.
+    """
     tsx = ROOT / "ts" / "node_modules" / ".bin" / "tsx"
-    if not tsx.exists():
+    if install or not tsx.exists():
         print("  ... installing the TypeScript example toolchain (npm ci)")
         harness.run(["npm", "--prefix", "ts", "ci", "--ignore-scripts"], timeout=1800)
     if not tsx.exists():
@@ -1107,7 +1095,7 @@ def prepare(harness: Harness) -> None:
     # runtime (ts/dist), exactly as the deployed bundles do. A clean checkout has
     # only the sources, so build the package before any handler is bundled.
     ts_dist = ROOT / "ts" / "dist" / "index.js"
-    if not ts_dist.exists():
+    if install or not ts_dist.exists():
         print("  ... building the TypeScript runtime (npm run build)")
         harness.run(["npm", "--prefix", "ts", "run", "build"], timeout=1800)
     if not ts_dist.exists():
@@ -1118,7 +1106,7 @@ def prepare(harness: Harness) -> None:
     example_sdk = (
         ROOT / "examples" / "cdk-multilang" / "node_modules" / "@aws-sdk" / "client-dynamodb"
     )
-    if not example_sdk.is_dir():
+    if install or not example_sdk.is_dir():
         print("  ... installing the cdk-multilang example toolchain (npm ci)")
         harness.run(
             ["npm", "--prefix", "examples/cdk-multilang", "ci", "--ignore-scripts"],
@@ -1126,6 +1114,53 @@ def prepare(harness: Harness) -> None:
         )
     if not example_sdk.is_dir():
         raise HarnessFailure(f"cdk-multilang dependencies are still missing after npm ci: {example_sdk}")
+
+    if install:
+        # Python is the third package manager in the tree. ``uv`` rows resolve the
+        # ``py`` project's own lock into ``py/.venv``; the cdk-multilang handler
+        # projects declare runtime dependencies that the harness installs into a
+        # per-run target directory. Both are downloads, so both happen here, in
+        # the phase that may resolve names, and are handed to the execution phase
+        # as a synced project and a wheelhouse.
+        print("  ... syncing the Python project (uv sync)")
+        # `--all-extras` is what the `py` gate's own sync asks for, and the dev
+        # extra is what carries `ruff` and `pytest`. Syncing the library alone
+        # would leave a workspace whose environment the lint and format gates
+        # then refuse to re-sync, because a `.venv` already exists.
+        harness.run(["uv", "--directory", "py", "sync", "--all-extras"], timeout=1800)
+        wheelhouse = pip_wheelhouse()
+        if wheelhouse is not None:
+            for project, dependencies in python_handler_projects():
+                print(f"  ... collecting handler wheels for {project.relative_to(ROOT)}")
+                harness.run(
+                    [
+                        "python3",
+                        "-m",
+                        "pip",
+                        "download",
+                        "--quiet",
+                        "--disable-pip-version-check",
+                        "--only-binary=:all:",
+                        "--dest",
+                        str(wheelhouse),
+                        *dependencies,
+                    ],
+                    timeout=1800,
+                )
+
+    if install:
+        # Every module in the tree, not just the one the preflight imports: the
+        # examples include their own modules (``examples/blog`` replaces the root
+        # module and resolves its own graph), and a row that needs a package the
+        # provisioning phase never fetched would fail in the execution phase with
+        # the resolver's refusal rather than a test result.
+        for module in sorted({ROOT, *(path.parent for path in ROOT.glob("examples/**/go.mod"))}):
+            print(f"  ... populating the module cache for {module.relative_to(ROOT) or '.'}")
+            harness.run(
+                ["go", "mod", "download", "all"],
+                cwd=module,
+                timeout=1800,
+            )
 
     # Provision the envelope key and prove the local KMS wraps and unwraps a
     # data key with the framework's EncryptionContext before any example runs.
@@ -1185,10 +1220,7 @@ def run_go_local_quickstart(harness: Harness) -> str:
 
 
 def run_shell_cdk_multilang_local(harness: Harness) -> str:
-    result = harness.run(
-        ["bash", "examples/cdk-multilang/local/run-local.sh"],
-        env={"CDK_LOCAL_PORT": str(harness.ports["cdk"])},
-    )
+    result = harness.run(["bash", "examples/cdk-multilang/local/run-local.sh"])
     expect_output(
         result.stdout,
         [
@@ -1682,8 +1714,14 @@ def run_multi_tenant_module_tests(harness: Harness) -> str:
     for required in ("auth", "handlers", "cmd/lambda", "cmd/local", "tests"):
         if not (MULTI_TENANT / required).is_dir():
             raise HarnessFailure(f"multi-tenant module is missing package {required}")
+    # One package at a time. The module's packages share the example's table
+    # names and each package deletes the tables it created when it finishes
+    # (internal/testdb provisions them through the create identity and never
+    # deletes a table it merely adopted), so two packages at once would have one
+    # delete a table the other is still using. The repository's example-
+    # integration lane runs the module the same way.
     _, passed, _ = _go_test_json(
-        harness, ["./..."], cwd=MULTI_TENANT, label="multi-tenant module tests"
+        harness, ["-p", "1", "./..."], cwd=MULTI_TENANT, label="multi-tenant module tests"
     )
     required_tests = {
         "TestAPIGatewayRouteMatrix",
@@ -2597,17 +2635,18 @@ def _blog_event(
     }
 
 
-def _assert_container_env_unset(function, name: str, label: str) -> None:
-    """Prove a security-off switch is absent from the running container."""
-    result = function.runtime.harness.run(
-        ["docker", "inspect", "--format", "{{json .Config.Env}}", function.container],
-        timeout=60,
-    )
-    values = json.loads(result.stdout)
+def _assert_function_env_unset(function, name: str, label: str) -> None:
+    """Prove a security-off switch is absent from the running function.
+
+    The environment is read from the process the emulator started, not from the
+    mapping this harness built: what matters is what the operating system handed
+    the handler, so a switch that leaked in from anywhere still fails the check.
+    """
+    names = function.environment_names()
     _require(
-        isinstance(values, list) and all(not item.startswith(f"{name}=") for item in values),
-        f"{label}: {name} must be unset in the function container",
-        values,
+        all(entry != name for entry in names),
+        f"{label}: {name} must be unset in the function process",
+        names,
     )
 
 
@@ -2758,7 +2797,7 @@ def run_blog_posts(harness: Harness) -> str:
         "blog-posts", "./cmd/posts", {"ENVIRONMENT": BLOG_ENVIRONMENT}, cwd=BLOG
     )
     try:
-        _assert_container_env_unset(function, "BLOG_ALLOW_HEADER_IDENTITY", "blog posts")
+        _assert_function_env_unset(function, "BLOG_ALLOW_HEADER_IDENTITY", "blog posts")
         response = function.invoke(
             _blog_event("POST", "/posts", body={"title": "No auth", "content": "x"})
         )
@@ -2910,7 +2949,7 @@ def run_blog_comments(harness: Harness) -> str:
         "blog-comments", "./cmd/comments", {"ENVIRONMENT": BLOG_ENVIRONMENT}, cwd=BLOG
     )
     try:
-        _assert_container_env_unset(comments, "BLOG_ALLOW_HEADER_IDENTITY", "blog comments")
+        _assert_function_env_unset(comments, "BLOG_ALLOW_HEADER_IDENTITY", "blog comments")
         path = "/posts/{postId}/comments"
         response = comments.invoke(
             _blog_event(
@@ -3887,12 +3926,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--run-id",
         default="",
-        help="reproducible run id mixed into the compose project name (default: random per run)",
+        help="reproducible run id mixed into the run's project name (default: random per run)",
     )
     parser.add_argument(
-        "--cleanup",
+        "--provision-only",
         action="store_true",
-        help="remove the containers and networks of every harness run, from any checkout",
+        help="prepare-and-prove phase: install the example toolchains against the "
+        "declared topology, prove the backends answer, and stop before running an "
+        "example. It performs exactly the work the preflight phase performs, so the "
+        "packages and module caches it leaves behind are the ones a later no-egress "
+        "run needs; it never reports a row result.",
     )
     return parser.parse_args(argv)
 
@@ -3905,9 +3948,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"examples-local: {failure.message}", file=sys.stderr)
         return 2
 
-    if args.cleanup:
-        return cleanup_projects(str(raw_profile.get("name", "tabletheory-examples-local")))
-
     discovered = discover(ROOT)
     errors = validate_manifest(ROOT, MANIFEST_PATH, raw_profile, entries, discovered, RUNNERS)
     if errors:
@@ -3916,32 +3956,48 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {error}", file=sys.stderr)
         return 2
 
+    try:
+        endpoints = declared_endpoints()
+    except HarnessFailure as failure:
+        print(f"examples-local: {failure.message}", file=sys.stderr)
+        return 2
+
     run_id = args.run_id or f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
     try:
-        profile = build_profile(raw_profile, ROOT, run_id)
+        profile = build_profile(raw_profile, ROOT, run_id, endpoints)
     except (KeyError, TypeError, ValueError) as exc:
         print(f"examples-local: invalid profile: {exc}", file=sys.stderr)
         return 2
 
     taken: set[int] = set()
-    harness = Harness(env=dict(os.environ), ports={"http": free_port(taken), "cdk": free_port(taken)})
+    harness = Harness(env=dict(os.environ), ports={"http": free_port(taken)})
 
     print("TableTheory local examples harness")
     print(f"  repository: {ROOT}")
-    print(f"  profile:    {raw_profile['composeFile']}")
+    print(f"  profile:    {raw_profile['composeFile']} (declared topology)")
     print(f"  project:    {profile.project} (run id {run_id})")
     print(f"  discovered: {len(discovered)} entrypoints; manifest entries: {len(entries)}")
     print()
     print("preflight")
 
     try:
-        start_profile(harness, profile)
+        verify_topology(harness, profile)
         harness.env = build_env(profile)
         for service in REQUIRED_ENDPOINTS:
             print(f"          {service:<9} {profile.url(service)}")
         try:
             preflight(harness, profile)
-            prepare(harness)
+            prepare(harness, install=args.provision_only)
+            if args.provision_only:
+                # The provisioning phase of a host run: install the toolchains,
+                # build the TypeScript runtime, provision the envelope key and warm
+                # the module caches, then stop. Nothing is claimed about a row, and
+                # the DNS assertion below is deliberately not made here: this phase
+                # is the one that may resolve names, so asking "is real AWS
+                # unreachable?" would fail for the right reason and prove nothing.
+                print()
+                print("RESULT: PASS (provisioning phase only; no example was run)")
+                return 0
             harness.runtime = lambda_runtime.LambdaRuntime(
                 harness, profile, SCRATCH_ROOT / profile.project
             )
@@ -4037,15 +4093,9 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 harness.runtime.close()
             except lambda_runtime.LambdaFailure as exc:
-                print(f"  WARN  could not remove Lambda function containers: {exc.message}")
+                print(f"  WARN  could not stop a Lambda function process: {exc.message}")
             except OSError as exc:
                 print(f"  WARN  could not remove Lambda scratch files: {exc}")
-        try:
-            stop_profile(harness, profile)
-        except HarnessFailure as exc:
-            print(f"  WARN  could not remove profile {profile.project}: {exc.message}")
-        else:
-            print(f"  PASS  removed profile {profile.project} (containers and network)")
 
 
 if __name__ == "__main__":

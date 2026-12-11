@@ -15,8 +15,10 @@ set -euo pipefail
 #   - every third-party action pinned to a full commit SHA
 #   - every `npm ci` runs with `--ignore-scripts`
 #   - the verify-only CI shape: a push trigger is a publish side effect only, no
-#     workflow executes a gate from the tracked evidence registry, and the record
-#     verifier runs on pull requests to staging and nowhere else
+#     workflow executes a gate from the tracked evidence registry, no workflow
+#     runs any entry point that can write a record (every wrapper, and the
+#     validation_evidence module behind them, however it is invoked), and the
+#     record verifier runs on pull requests to staging and nowhere else
 #   - the lint toolchain pin lives in the repository, because CI installs no
 #     linter in a verify-only repository
 #
@@ -33,6 +35,8 @@ if [[ ! -f "${verifier}" ]]; then
 fi
 
 failures=0
+controls=0
+assertions=0
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
@@ -42,6 +46,7 @@ output=""
 status=0
 
 begin_case() {
+  controls=$((controls + 1))
   case_dir="$(mktemp -d "${scratch}/case.XXXXXX")"
   mkdir -p "${case_dir}/.github/workflows" "${case_dir}/scripts/evidence"
   printf 'module example.com/fixture\n\ngo 1.26\n\ntoolchain go1.26.6\n' >"${case_dir}/go.mod"
@@ -77,6 +82,7 @@ report_failure() {
 
 expect_status() {
   local expected="$1" label="$2"
+  assertions=$((assertions + 1))
   if [[ "${expected}" == PASS && "${status}" -ne 0 ]]; then
     report_failure "${label}: expected PASS, verifier exited ${status}"
   elif [[ "${expected}" == FAIL && "${status}" -eq 0 ]]; then
@@ -86,6 +92,7 @@ expect_status() {
 
 expect_message() {
   local needle="$1" label="$2"
+  assertions=$((assertions + 1))
   grep -Fq -- "${needle}" <<< "${output}" || report_failure "${label}: missing message '${needle}'"
 }
 
@@ -277,6 +284,114 @@ YAML
 run_verifier
 expect_status PASS "record verification on staging, block branch list"
 
+# 9b. A workflow that produces evidence in CI fails closed. A producer never
+#     names a gate from the registry - it runs the contained path, which executes
+#     every approved command - so the gate-command guard alone cannot see it. This
+#     is the shape of the `Contained Evidence Producer` workflow removed on
+#     2026-12-11 (added by #927 on 2026-12-09): a 180-minute pull request job that
+#     re-ran the suite CI exists to read evidence for. Failing first on the shape
+#     that preceded this control.
+begin_case
+write_workflow contained-evidence-producer.yml <<'YAML'
+name: fixture
+on:
+  pull_request:
+    branches: ["staging"]
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - run: bash scripts/evidence/build-toolchains.sh
+      - run: bash scripts/evidence/contained-collect.sh --profile linux-arm64 --skip-toolchains
+YAML
+run_verifier
+expect_status FAIL "evidence produced in CI"
+expect_message "produces evidence in CI by running scripts/evidence/contained-collect.sh" "evidence produced in CI"
+expect_message "evidence is produced locally through the contained path and CI verifies only" "evidence produced in CI"
+
+# 9c. Every entry point a workflow can use to write a record is refused by name,
+#     not just the two wrappers the removed workflow happened to call. The record
+#     writer is scripts/evidence/validation_evidence.py, the module every
+#     producing wrapper execs, and a workflow can reach it without naming the
+#     file: `python3 -m validation_evidence` after a `cd`, or an inline import.
+#     The module needle is the reason both spellings are refused, so both are
+#     controls, and the wrappers that reach the same writer are controls of their
+#     own. Path spelling is not a control either: one fixture prefixes `./`, which
+#     a path-shaped needle written without it would miss.
+producer_fixtures=(
+  "python3 scripts/evidence/validation_evidence.py collect --gate rubric --profile linux-arm64|scripts/evidence/validation_evidence.py"
+  "python3 -m validation_evidence collect --gate rubric --profile linux-arm64|scripts/evidence/validation_evidence.py"
+  "python3 -c 'import validation_evidence; raise SystemExit(validation_evidence.main([\"collect\"]))'|scripts/evidence/validation_evidence.py"
+  "bash scripts/evidence/contained-collect.sh --profile linux-arm64|scripts/evidence/contained-collect.sh"
+  "bash scripts/evidence/collect.sh --gate unit|scripts/evidence/collect.sh"
+  "bash ./scripts/evidence/floor-run.sh --profile floor-node22|scripts/evidence/floor-run.sh"
+  "bash scripts/evidence/build-toolchains.sh --check|scripts/evidence/build-toolchains.sh"
+  "bash scripts/contained/isolated-run.sh --plan|scripts/contained/isolated-run.sh"
+  "python3 scripts/contained/isolated_run.py plan|scripts/contained/isolated_run.py"
+  "python3 -m isolated_run plan|scripts/contained/isolated_run.py"
+)
+for producer_fixture in "${producer_fixtures[@]}"; do
+  producer_line="${producer_fixture%%|*}"
+  producer_point="${producer_fixture#*|}"
+  begin_case
+  write_workflow evidence-producer.yml <<YAML
+name: fixture
+on:
+  pull_request:
+    branches: ["staging"]
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: ${producer_line}
+YAML
+  run_verifier
+  expect_status FAIL "evidence produced by ${producer_point}"
+  expect_message "produces evidence in CI by running ${producer_point}" "evidence produced by ${producer_point}"
+done
+
+# 9d. The verification entry points are not producers: they read a record and
+#     execute no recorded command, so a workflow that names them is the shape CI
+#     is supposed to have and must not be flagged. This is the control against a
+#     needle wide enough to refuse the job that verifies the rubric.
+begin_case
+write_workflow verify-only.yml <<'YAML'
+name: fixture
+on:
+  pull_request:
+    branches: ["staging"]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64
+      - run: bash scripts/evidence/verify.sh --gate unit --profile linux-arm64
+      - run: bash scripts/evidence/reuse-if-recorded.sh unit
+YAML
+run_verifier
+expect_status PASS "verification entry points are not producers"
+
+# 9e. The verifier alone is the shape that passes: verification on the pull
+#     request to staging, no producer, no gate command.
+begin_case
+write_workflow local-harness-evidence.yml <<'YAML'
+name: fixture
+on:
+  pull_request:
+    branches: ["staging"]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile linux-arm64
+YAML
+run_verifier
+expect_status PASS "verify-only local harness check"
+
 # 10. The local lint pin must be tracked, and CI must not install a linter.
 begin_case
 write_workflow verify.yml <<'YAML'
@@ -316,4 +431,4 @@ if [[ "${failures}" -ne 0 ]]; then
   exit 1
 fi
 
-echo "ci-toolchain-policy: PASS (pinning, lockfile-install, verify-only shape and local lint pin guards are live)"
+echo "ci-toolchain-policy: PASS (${assertions} assertions in ${controls} controls; pinning, lockfile-install, verify-only shape and local lint pin guards are live)"

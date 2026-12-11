@@ -140,7 +140,18 @@ fi
 # fails closed instead of the classifier guessing between them.
 pr_base_ref="${GITHUB_BASE_REF:-}"
 case "${GITHUB_EVENT_NAME:-}" in
-  pull_request|pull_request_review|pull_request_target)
+  # THE-3780 row 39. A dispatched release-lane run is the lane's head-bound
+  # verdict on a generated release pull request, and Release Hygiene binds it to
+  # that pull request - ref, sha, repository and base - before any check runs. It
+  # was nevertheless classified by its dispatched ref, which is the generated
+  # branch: a pending-major transition therefore read as a push to an unlisted ref
+  # and failed, while the same sha passed as a pull_request, so the generated RC
+  # pull request could not satisfy the context it needs. The resolved, verified
+  # pair is now used for a dispatched run exactly as for a review event. A
+  # dispatch that carries no resolved pull request base - the only case a caller
+  # controls - keeps the push rules untouched, which is what still refuses an
+  # arbitrary dispatched ref.
+  pull_request|pull_request_review|pull_request_target|workflow_dispatch)
     resolved_base_ref="${RELEASE_CYCLE_PR_BASE_REF:-}"
     case "${resolved_base_ref}" in
       "")

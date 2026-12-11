@@ -1,0 +1,84 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-lint.sh"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
+      },
+      "durationSeconds": 21.006,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-11T03:37:21Z",
+      "id": "lint",
+      "inputsDigest": "sha256:7f1a595ea164509a1e45280865cfdcb3840403485157b5491cf640ca648f52e6",
+      "logDigest": "sha256:f71b1d5fab1179c1e12c1804299d6623cec333d1be91d5379baae2c826bac453",
+      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261211T033700Z-58163.log",
+      "reused": false,
+      "startedAt": "2026-12-11T03:37:04Z"
+    }
+  ],
+  "consumed": [],
+  "description": "Canonical lint: golangci-lint with the tracked config, the TypeScript ESLint run and ruff check",
+  "environment": {
+    "go": "go1.27.5",
+    "node": "v24.23.0",
+    "platform": {
+      "arch": "aarch64",
+      "os": "linux"
+    },
+    "python": "3.14.11"
+  },
+  "gate": "lint",
+  "kind": "source",
+  "producer": {
+    "registry": "validation-gates.json",
+    "tool": "scripts/evidence/validation_evidence.py"
+  },
+  "profile": "linux-arm64",
+  "reason": "",
+  "recordedAt": "2026-12-11T03:37:21Z",
+  "releaseOnly": {
+    "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
+    "fileCount": 2,
+    "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
+    "version": "7.0.2"
+  },
+  "reviews": [],
+  "schemaVersion": 1,
+  "scope": {
+    "digest": "sha256:f540456ec3a60e8027842d6ed5c026fd66069d2587821285a31dc7b07d1fddd8",
+    "fileCount": 869,
+    "paths": [
+      "*.go",
+      "pkg/",
+      "internal/",
+      "cmd/",
+      "tests/",
+      "ts/",
+      "py/",
+      ".golangci-v2.yml",
+      "Makefile",
+      "scripts/verify-lint.sh",
+      "scripts/evidence/"
+    ],
+    "version": 2
+  },
+  "source": {
+    "digest": "sha256:5ef850578a59abb2ca67d2f2f6638bfe021cfcfd719b47fc4932043bfb75427e",
+    "fileCount": 1497
+  },
+  "verdict": "PASS"
+}

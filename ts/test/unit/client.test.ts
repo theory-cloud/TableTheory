@@ -1486,3 +1486,64 @@ void test('raw transaction update does not treat keyword-shaped placeholders as 
     },
   ]);
 });
+
+const ProtectedCounter = defineModel({
+  name: 'ProtectedCounter',
+  table: { name: 'protected_counter_contract' },
+  keys: {
+    partition: { attribute: 'PK', type: 'S' },
+    sort: { attribute: 'SK', type: 'S' },
+  },
+  write_policy: {
+    mode: 'mutable',
+    protected_attributes: ['pinnedFloor'],
+  },
+  attributes: [
+    { attribute: 'PK', type: 'S', roles: ['pk'] },
+    { attribute: 'SK', type: 'S', roles: ['sk'] },
+    { attribute: 'counter', type: 'N', optional: true },
+    { attribute: 'pinnedFloor', type: 'N', optional: true },
+  ],
+});
+
+{
+  // Scan row 10 (commit:dc672aff): the atomic primitives are generic writes, so
+  // a protected attribute must not move through increment or advance — the
+  // client's mode check alone left that path open.
+  const ddb = new StubDdb(() => {
+    throw new Error('protected atomic write should not send');
+  });
+  const client = new TheorydbClient(ddb as unknown as DynamoDBClient).register(
+    ProtectedCounter,
+  );
+
+  await assert.rejects(
+    client.increment('ProtectedCounter', { PK: 'A', SK: 'B' }, 'pinnedFloor'),
+    (e) => e instanceof TheorydbError && e.code === 'ErrProtectedFieldMutation',
+  );
+  await assert.rejects(
+    client.advance('ProtectedCounter', { PK: 'A', SK: 'B' }, 'pinnedFloor', 5),
+    (e) => e instanceof TheorydbError && e.code === 'ErrProtectedFieldMutation',
+  );
+  assert.equal(
+    ddb.sent.length,
+    0,
+    'a refused atomic write must not reach DynamoDB',
+  );
+
+  // The ordinary control: an unprotected numeric attribute on the same model is
+  // still writable, so the refusal is scoped to the declared policy.
+  const allowed = new StubDdb(() => ({
+    Attributes: { counter: { N: '1' } },
+  }));
+  const permissive = new TheorydbClient(
+    allowed as unknown as DynamoDBClient,
+  ).register(ProtectedCounter);
+  const written = await permissive.increment(
+    'ProtectedCounter',
+    { PK: 'A', SK: 'B' },
+    'counter',
+    1,
+  );
+  assert.equal(written, 1);
+}

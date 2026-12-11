@@ -32,7 +32,7 @@ tmpdirs=()
 
 cleanup() {
   local tmpdir
-  for tmpdir in "${tmpdirs[@]}"; do
+  for tmpdir in ${tmpdirs[@]+"${tmpdirs[@]}"}; do
     rm -rf "${tmpdir}"
   done
 }
@@ -41,7 +41,19 @@ trap cleanup EXIT
 # run_checker WORKFLOWS_DIR -> prints findings, exit 0 when clean, 1 otherwise.
 run_checker() {
   local workflows_dir="$1"
-  python3 - "${workflows_dir}" <<'PY'
+  # A fixture may carry its own declaration beside its workflows; otherwise the
+  # repository's encoded authority applies.
+  local declaration="${2:-}"
+  if [[ -z "${declaration}" ]]; then
+    if [[ -f "${workflows_dir}/publication-lanes.json" ]]; then
+      declaration="${workflows_dir}/publication-lanes.json"
+    elif [[ -f "${workflows_dir}/../publication-lanes.json" ]]; then
+      declaration="${workflows_dir}/../publication-lanes.json"
+    elif [[ -f "${repo_root}/.github/publication-lanes.json" ]]; then
+      declaration="${repo_root}/.github/publication-lanes.json"
+    fi
+  fi
+  python3 - "${workflows_dir}" "${declaration}" <<'PY'
 import re
 import sys
 from pathlib import Path
@@ -50,26 +62,107 @@ from pathlib import Path
 # must never reach a Pages deploy; the rest are the trusted publication journey
 # (the environment-policy-authorized `staging` push and release/tag dispatch
 # handoff) plus a `main` push, which the environment policy refuses.
+def _context(event, ref, ref_name, ref_type, base_ref=""):
+    return {
+        "github.event_name": event,
+        "github.ref": ref,
+        "github.ref_name": ref_name,
+        "github.ref_type": ref_type,
+        "github.base_ref": base_ref,
+        "github.head_ref": "",
+    }
+
+
 CONTEXTS = [
-    ("pull_request to staging", {"github.event_name": "pull_request", "github.ref": "refs/pull/11/merge", "github.ref_name": "11/merge", "github.base_ref": "staging", "github.head_ref": "feature/docs"}),
-    ("pull_request to main", {"github.event_name": "pull_request", "github.ref": "refs/pull/12/merge", "github.ref_name": "12/merge", "github.base_ref": "main", "github.head_ref": "premain"}),
-    ("push to staging", {"github.event_name": "push", "github.ref": "refs/heads/staging", "github.ref_name": "staging", "github.base_ref": "", "github.head_ref": ""}),
-    ("push to main", {"github.event_name": "push", "github.ref": "refs/heads/main", "github.ref_name": "main", "github.base_ref": "", "github.head_ref": ""}),
-    ("dispatch on main", {"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/main", "github.ref_name": "main", "github.base_ref": "", "github.head_ref": ""}),
-    ("dispatch on tag", {"github.event_name": "workflow_dispatch", "github.ref": "refs/tags/v9.9.9", "github.ref_name": "v9.9.9", "github.base_ref": "", "github.head_ref": ""}),
+    ("pull_request to staging", _context("pull_request", "refs/pull/11/merge", "11/merge", "branch", "staging")),
+    ("pull_request to main", _context("pull_request", "refs/pull/12/merge", "12/merge", "branch", "main")),
+    ("push to staging", _context("push", "refs/heads/staging", "staging", "branch")),
+    ("push to main", _context("push", "refs/heads/main", "main", "branch")),
+    ("push to feature branch", _context("push", "refs/heads/feature/docs", "feature/docs", "branch")),
+    ("push to release tag", _context("push", "refs/tags/v9.9.9", "v9.9.9", "tag")),
+    ("dispatch on main", _context("workflow_dispatch", "refs/heads/main", "main", "branch")),
+    ("dispatch on staging", _context("workflow_dispatch", "refs/heads/staging", "staging", "branch")),
+    ("dispatch on feature branch", _context("workflow_dispatch", "refs/heads/feature/docs", "feature/docs", "branch")),
+    ("dispatch on release tag", _context("workflow_dispatch", "refs/tags/v9.9.9", "v9.9.9", "tag")),
 ]
+# Candidate authorization, not publication authority: a pull request builds the
+# tree and must never publish it.
 UNSAFE_CONTEXTS = {"pull_request to staging", "pull_request to main"}
-# `push to main` stays modeled as a publication context even though no trigger
-# set uses it: the github-pages environment deployment policy authorizes the
-# `staging` branch and `v*` tag refs, so a deploy job that only a `main` push
-# could reach would never actually publish and must keep failing this gate.
-PUBLICATION_CONTEXTS = {"push to staging", "push to main", "dispatch on main", "dispatch on tag"}
 
 # Exactly the context properties the synthetic matrix models. A condition that
 # reads any other property cannot be evaluated here, and an unknown property
 # would look falsy while GitHub could evaluate it true on a staging push, so the
 # gate fails closed instead of guessing.
 MODELED_IDENTIFIERS = frozenset(CONTEXTS[0][1])
+
+# Publication authority is declared, not inferred. Each lane names an event and a
+# ref shape; a deploy job may publish for a context only when a lane matches it,
+# and a lane marked required must stay reachable. Without a declaration the gate
+# assumes the strictest policy: a release tag, pushed or dispatched.
+DEFAULT_LANES = [
+    {"id": "release-tag-push", "identity": "release", "event": "push", "ref": "refs/tags/v*", "required": True},
+    {"id": "release-tag-dispatch", "identity": "release", "event": "workflow_dispatch", "ref": "refs/tags/v*", "required": True},
+]
+REQUIRED_PERMISSIONS = {"pages": "write", "id-token": "write"}
+REQUIRED_ENVIRONMENT = "github-pages"
+
+
+def load_declaration(path):
+    if not path.is_file():
+        return {
+            "lanes": DEFAULT_LANES,
+            "environment": REQUIRED_ENVIRONMENT,
+            "requiredJobPermissions": REQUIRED_PERMISSIONS,
+            "refusedEvents": ["pull_request", "pull_request_review"],
+            "declared": False,
+        }
+    import json
+
+    declaration = json.loads(path.read_text(encoding="utf-8"))
+    lanes = declaration.get("lanes")
+    if not isinstance(lanes, list) or not lanes:
+        raise SystemExit(f"pages-publication-policy: FAIL ({path} declares no publication lanes)")
+    for lane in lanes:
+        for field in ("id", "event", "ref", "identity"):
+            if not isinstance(lane.get(field), str) or not lane[field]:
+                raise SystemExit(
+                    f"pages-publication-policy: FAIL ({path} lane {lane!r} is missing {field})"
+                )
+    if not any(lane.get("required") for lane in lanes):
+        raise SystemExit(
+            f"pages-publication-policy: FAIL ({path} declares no required publication lane)")
+    declaration["declared"] = True
+    return declaration
+
+
+def lane_matches(lane, name, ctx):
+    if lane["event"] != ctx["github.event_name"]:
+        return False
+    pattern = lane["ref"]
+    ref = ctx["github.ref"]
+    if pattern.endswith("*"):
+        return ref.startswith(pattern[:-1])
+    return ref == pattern
+
+
+def authorized_contexts(declaration):
+    authorized = {}
+    for name, ctx in CONTEXTS:
+        for lane in declaration["lanes"]:
+            if lane_matches(lane, name, ctx):
+                authorized[name] = lane
+                break
+    return authorized
+
+
+def required_contexts(declaration):
+    required = {}
+    for name, ctx in CONTEXTS:
+        for lane in declaration["lanes"]:
+            if lane.get("required") and lane_matches(lane, name, ctx):
+                required[name] = lane
+                break
+    return required
 
 
 class Unsupported(Exception):
@@ -447,13 +540,84 @@ def eval_concurrency_group(expr, ctx):
     raise Unsupported("concurrency group mixes literal text with expressions")
 
 
-def check_workflows(root: Path):
+def job_environment(body):
+    prop_indent = min_indent(body, 1, len(body))
+    if prop_indent is None:
+        return None
+    for index, line in enumerate(body):
+        s = strip_comment(line)
+        if indent_of(s) != prop_indent:
+            continue
+        m = re.match(r"^\s*environment:\s*(.*)$", s)
+        if not m:
+            continue
+        value = m.group(1).strip()
+        if value and not value.startswith("{"):
+            return value.strip("'\"")
+        if value.startswith("{"):
+            inner = re.match(r"^\{\s*name:\s*([^,}]+)", value)
+            return inner.group(1).strip().strip("'\"") if inner else None
+        # block form: environment:\n  name: github-pages
+        for child in body[index + 1 :]:
+            child_text = strip_comment(child)
+            if not child_text.strip():
+                continue
+            if indent_of(child_text) <= prop_indent:
+                break
+            name = re.match(r"^\s*name:\s*(.+)$", child_text)
+            if name:
+                return name.group(1).strip().strip("'\"")
+        return None
+    return None
+
+
+def job_permissions(body):
+    """Permissions declared at job level (or inherited from the workflow)."""
+    prop_indent = min_indent(body, 1, len(body))
+    declared = {}
+    if prop_indent is None:
+        return declared
+    inside = False
+    for line in body:
+        s = strip_comment(line)
+        if not s.strip():
+            continue
+        current = indent_of(s)
+        if current == prop_indent:
+            inside = bool(re.match(r"^\s*permissions:\s*$", s))
+            if re.match(r"^\s*permissions:\s*\{", s):
+                for pair in s.split("{", 1)[1].rstrip("}").split(","):
+                    key, _, value = pair.partition(":")
+                    if key.strip():
+                        declared[key.strip()] = value.strip()
+            continue
+        if inside and current > prop_indent:
+            m = re.match(r"^\s*([A-Za-z-]+):\s*(.+)$", s)
+            if m:
+                declared[m.group(1)] = m.group(2).strip()
+    return declared
+
+
+def ref_binding_present(condition):
+    return bool(condition) and ("github.ref" in condition or "github.ref_type" in condition)
+
+
+def check_workflows(root: Path, declaration):
     problems = []
     deploy_jobs = 0
     files = sorted(list(root.rglob("*.yml")) + list(root.rglob("*.yaml")))
     if not files:
         problems.append(f"{root}: no workflow files found")
         return problems, deploy_jobs
+
+    authorized = authorized_contexts(declaration)
+    required = required_contexts(declaration)
+    environment = declaration.get("environment") or REQUIRED_ENVIRONMENT
+    permissions = declaration.get("requiredJobPermissions") or REQUIRED_PERMISSIONS
+    declared_dispatch_lane = any(
+        lane["event"] == "workflow_dispatch" for lane in declaration["lanes"]
+    )
+    enforce_identity = bool(declaration.get("declared"))
 
     for path in files:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -476,50 +640,104 @@ def check_workflows(root: Path):
                 deploy_jobs += 1
                 condition = job_if_value(body)
 
-                reachable = False
-                for name, ctx in CONTEXTS:
-                    if not triggered(triggers, ctx["github.event_name"], ctx["github.ref"], ctx["github.base_ref"]):
-                        continue
-                    reachable = True
-                    try:
-                        eligible = True if condition is None else truthy(eval_expr(condition, ctx))
-                    except Unsupported as exc:
-                        problems.append(
-                            f"{path}: deploy job {job_id!r} has a condition this gate cannot analyze "
-                            f"({exc}); use a simple main push/dispatch guard"
-                        )
-                        continue
-                    if eligible and name in UNSAFE_CONTEXTS:
-                        problems.append(
-                            f"{path}: deploy job {job_id!r} can publish Pages for the {name!r} context "
-                            f"(condition: {condition!r})"
-                        )
-                    if not eligible and name in PUBLICATION_CONTEXTS:
-                        problems.append(
-                            f"{path}: deploy job {job_id!r} no longer publishes for the trusted {name!r} context "
-                            f"(condition: {condition!r})"
-                        )
-
-                # A deploy job no modeled event can reach is not evidence of
-                # main-only publication; it is an unread trigger shape.
+                reachable = [
+                    name
+                    for name, ctx in CONTEXTS
+                    if triggered(triggers, ctx["github.event_name"], ctx["github.ref"], ctx["github.base_ref"])
+                ]
                 if not reachable:
                     problems.append(
                         f"{path}: deploy job {job_id!r} is not reachable from any modeled trigger context, "
                         "so this gate cannot confirm it can never publish from staging or a pull request"
                     )
+                    continue
+
+                eligible = {}
+                for name, ctx in CONTEXTS:
+                    if name not in reachable:
+                        continue
+                    try:
+                        eligible[name] = True if condition is None else truthy(eval_expr(condition, ctx))
+                    except Unsupported as exc:
+                        problems.append(
+                            f"{path}: deploy job {job_id!r} has a condition this gate cannot analyze "
+                            f"({exc}); publication authority must be expressible over event, ref, "
+                            "ref_type and branch"
+                        )
+
+                publishing = sorted(name for name, value in eligible.items() if value)
+                for name in publishing:
+                    lane = authorized.get(name)
+                    if name in UNSAFE_CONTEXTS:
+                        problems.append(
+                            f"{path}: deploy job {job_id!r} can publish Pages for the {name!r} context "
+                            f"(condition: {condition!r})"
+                        )
+                    elif lane is None:
+                        problems.append(
+                            f"{path}: deploy job {job_id!r} publishes for the {name!r} context, which no "
+                            f"publication lane declares (condition: {condition!r})"
+                        )
+                for name in required:
+                    if name in eligible and not eligible[name]:
+                        problems.append(
+                            f"{path}: deploy job {job_id!r} no longer publishes for the required "
+                            f"{name!r} lane (condition: {condition!r})"
+                        )
+
+                # A dispatch ref is chosen by the caller, so authority for a
+                # dispatch must come from a declared dispatch lane - a ref shape -
+                # and not from the event alone. This is the tagless-dispatch
+                # publication path: the deploy job is reachable for dispatches,
+                # but no declared dispatch ref can justify publishing.
+                dispatch_eligible = [name for name in publishing if name.startswith("dispatch")]
+                dispatch_authorized = [name for name in dispatch_eligible if name in authorized]
+                if declared_dispatch_lane and dispatch_eligible and not dispatch_authorized:
+                    problems.append(
+                        f"{path}: deploy job {job_id!r} publishes on a workflow_dispatch without reaching "
+                        f"a declared dispatch ref, so a caller-chosen branch could publish "
+                        f"(condition: {condition!r})"
+                    )
+                if declared_dispatch_lane and dispatch_eligible and not ref_binding_present(condition):
+                    problems.append(
+                        f"{path}: deploy job {job_id!r} can publish on a workflow_dispatch without "
+                        f"inspecting github.ref/github.ref_type (condition: {condition!r})"
+                    )
+
+                if not publishing:
+                    problems.append(
+                        f"{path}: deploy job {job_id!r} publishes for no modeled context, so no "
+                        f"publication lane is reachable (condition: {condition!r})"
+                    )
+
+                # Publication identity: the environment that carries the hosted
+                # protection, and the permissions the deploy action needs, must
+                # both be declared by the deploying job itself. Enforced where a
+                # declaration names them, which is the repository run; a fixture
+                # without a declaration isolates the authority logic instead.
+                if not enforce_identity:
+                    job_env = environment
+                else:
+                    job_env = job_environment(body)
+                if enforce_identity and job_env != environment:
+                    problems.append(
+                        f"{path}: deploy job {job_id!r} does not declare environment: {environment} "
+                        f"(found {job_env!r}), so no hosted protection governs the publication"
+                    )
+                declared_permissions = job_permissions(body) if enforce_identity else dict(permissions)
+                for name, value in permissions.items():
+                    if declared_permissions.get(name) != value:
+                        problems.append(
+                            f"{path}: deploy job {job_id!r} does not declare {name}: {value}, which the "
+                            "publication lane requires"
+                        )
 
                 if group_expr is not None:
                     build_ctxs = [
-                        (name, ctx)
-                        for name, ctx in CONTEXTS
-                        if name in UNSAFE_CONTEXTS
-                        and triggered(triggers, ctx["github.event_name"], ctx["github.ref"], ctx["github.base_ref"])
+                        (name, ctx) for name, ctx in CONTEXTS if name in UNSAFE_CONTEXTS and name in reachable
                     ]
                     pub_ctxs = [
-                        (name, ctx)
-                        for name, ctx in CONTEXTS
-                        if name in PUBLICATION_CONTEXTS
-                        and triggered(triggers, ctx["github.event_name"], ctx["github.ref"], ctx["github.base_ref"])
+                        (name, ctx) for name, ctx in CONTEXTS if name in publishing
                     ]
                     if build_ctxs and pub_ctxs:
                         try:
@@ -534,7 +752,7 @@ def check_workflows(root: Path):
                             )
                         else:
                             build_groups = {g for name, g in groups if name in UNSAFE_CONTEXTS}
-                            pub_groups = {g for name, g in groups if name in PUBLICATION_CONTEXTS}
+                            pub_groups = {g for name, g in groups if name in publishing}
                             shared = build_groups & pub_groups
                             if shared:
                                 problems.append(
@@ -543,10 +761,6 @@ def check_workflows(root: Path):
                                     "build-only update could replace a pending publication"
                                 )
 
-        # Vacuity guard: every Pages deploy sink in the file must have been
-        # attributed to a job the gate actually reviewed. An unreadable shape or
-        # indent width would otherwise let a staging or PR deploy job pass
-        # unreviewed and report a clean scan.
         sinks = page_deploy_sinks(lines)
         if sinks > file_deploy_jobs:
             problems.append(
@@ -559,12 +773,26 @@ def check_workflows(root: Path):
 
 def main():
     root = Path(sys.argv[1])
-    problems, deploy_jobs = check_workflows(root)
+    requested = sys.argv[2] if len(sys.argv) > 2 else ""
+    # "-" means "fixture scope": a declaration beside the fixture's workflows
+    # applies if it has one, otherwise the built-in strict default does. Either
+    # way a fixture never inherits the repository's own lanes.
+    if requested == "-":
+        declaration_path = root / "publication-lanes.json"
+    else:
+        declaration_path = Path(requested)
+    declaration = load_declaration(declaration_path)
+    problems, deploy_jobs = check_workflows(root, declaration)
     if problems:
         for problem in problems:
             print(f"pages-publication-policy: FAIL ({problem})")
         raise SystemExit(1)
-    print(f"pages-publication-policy: clean ({deploy_jobs} deploy job(s) reviewed in {root})")
+    identity = ", ".join(sorted({lane["identity"] for lane in declaration["lanes"]}))
+    declared = "declared" if declaration.get("declared") else "default strict"
+    print(
+        f"pages-publication-policy: clean ({deploy_jobs} deploy job(s) reviewed in {root}; "
+        f"{declared} lanes, identities: {identity})"
+    )
 
 
 if __name__ == "__main__":
@@ -576,7 +804,7 @@ expect_accept() {
   local dir="$1"
   local context="$2"
   local output
-  if ! output="$(run_checker "${dir}" 2>&1)"; then
+  if ! output="$(run_checker "${dir}" "-" 2>&1)"; then
     printf '%s\n' "${output}"
     echo "pages-publication-policy: ${context}: expected the checker to pass"
     exit 1
@@ -588,7 +816,7 @@ expect_reject() {
   local needle="$2"
   local context="$3"
   local output
-  if output="$(run_checker "${dir}" 2>&1)"; then
+  if output="$(run_checker "${dir}" "-" 2>&1)"; then
     printf '%s\n' "${output}"
     echo "pages-publication-policy: ${context}: expected the checker to fail"
     exit 1
@@ -731,7 +959,8 @@ jobs:
 YAML
 expect_reject "${shared_group_fixture}" "share concurrency group" "shared publication concurrency group"
 
-# 7. A guard that never publishes is rejected (the main/tag journey must remain).
+# 7. A guard that never publishes is rejected: a deploy job that publishes for no
+#    modeled context means the publication lane is unreachable.
 dead_fixture="$(mktemp -d)"
 tmpdirs+=("${dead_fixture}")
 cat >"${dead_fixture}/dead.yml" <<'YAML'
@@ -749,19 +978,18 @@ jobs:
     steps:
       - uses: actions/deploy-pages@0000000000000000000000000000000000000000
 YAML
-expect_reject "${dead_fixture}" "no longer publishes" "over-restrictive deploy condition"
+expect_reject "${dead_fixture}" "publishes for no modeled context" "over-restrictive deploy condition"
 
-# 8. A main-only publication workflow is accepted (ordinary success control).
+# 8. The declared integration lane is accepted (ordinary success control): a
+#    staging push publishes, and that is an explicit, reviewed decision recorded
+#    in .github/publication-lanes.json rather than an inference from reachability.
 main_only_fixture="$(mktemp -d)"
 tmpdirs+=("${main_only_fixture}")
 cat >"${main_only_fixture}/main-only.yml" <<'YAML'
-name: main-only-pages
+name: integration-pages
 on:
   push:
-    branches: [main]
-  pull_request:
     branches: [staging]
-  workflow_dispatch:
 concurrency:
   group: ${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
   cancel-in-progress: false
@@ -774,11 +1002,120 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    environment: github-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
     steps:
       - uses: actions/deploy-pages@0000000000000000000000000000000000000000
 YAML
-expect_accept "${main_only_fixture}" "main-only publication fixture"
+cat >"${main_only_fixture}/publication-lanes.json" <<'JSON'
+{
+  "environment": "github-pages",
+  "requiredJobPermissions": {"pages": "write", "id-token": "write"},
+  "lanes": [
+    {"id": "integration-staging-push", "identity": "integration", "event": "push", "ref": "refs/heads/staging", "required": true}
+  ]
+}
+JSON
+expect_accept "${main_only_fixture}" "integration staging-push publication fixture"
+
+# 8a. The same fixture without the environment: declared identity is enforced.
+identity_fixture="$(mktemp -d)"
+tmpdirs+=("${identity_fixture}")
+cp "${main_only_fixture}/publication-lanes.json" "${identity_fixture}/publication-lanes.json"
+cat >"${identity_fixture}/no-environment.yml" <<'YAML'
+name: no-environment-pages
+on:
+  push:
+    branches: [staging]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    steps:
+      - uses: actions/deploy-pages@0000000000000000000000000000000000000000
+YAML
+expect_reject "${identity_fixture}" "does not declare environment: github-pages" "deploy job without the publication environment"
+
+# 8b. Declared identity also requires the permissions the deploy action needs.
+permission_fixture="$(mktemp -d)"
+tmpdirs+=("${permission_fixture}")
+cp "${main_only_fixture}/publication-lanes.json" "${permission_fixture}/publication-lanes.json"
+cat >"${permission_fixture}/no-permissions.yml" <<'YAML'
+name: no-permissions-pages
+on:
+  push:
+    branches: [staging]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    permissions:
+      contents: read
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    steps:
+      - uses: actions/deploy-pages@0000000000000000000000000000000000000000
+YAML
+expect_reject "${permission_fixture}" "does not declare pages: write" "deploy job without the publication permissions"
+
+# 8c. THE ROW: the pre-fix deploy guard published on any workflow_dispatch, so a
+#     caller could dispatch a branch and publish it. Under the declared lanes the
+#     same guard is refused twice over: the dispatched branch is not a declared
+#     ref, and the guard never inspects the ref it is authorizing.
+any_dispatch_fixture="$(mktemp -d)"
+tmpdirs+=("${any_dispatch_fixture}")
+cp "${repo_root}/.github/publication-lanes.json" "${any_dispatch_fixture}/publication-lanes.json"
+cat >"${any_dispatch_fixture}/any-dispatch.yml" <<'YAML'
+name: any-dispatch-pages
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/staging') || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/deploy-pages@0000000000000000000000000000000000000000
+YAML
+expect_reject "${any_dispatch_fixture}" "'dispatch on staging' context, which no publication lane declares" "tagless branch dispatch publication"
+
+# 8d. The ref-bound dispatch guard is accepted: a stable tag dispatch is a
+#     declared lane, and the guard re-checks the ref itself.
+tag_dispatch_fixture="$(mktemp -d)"
+tmpdirs+=("${tag_dispatch_fixture}")
+cp "${repo_root}/.github/publication-lanes.json" "${tag_dispatch_fixture}/publication-lanes.json"
+cat >"${tag_dispatch_fixture}/tag-dispatch.yml" <<'YAML'
+name: tag-dispatch-pages
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/staging') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag')
+    steps:
+      - uses: actions/deploy-pages@0000000000000000000000000000000000000000
+YAML
+expect_accept "${tag_dispatch_fixture}" "ref-bound release-tag dispatch publication fixture"
 
 # 9. An unknown context property in a deploy guard. GitHub could evaluate
 #    `github.repository_owner != ''` as true on a staging push; a gate that
@@ -845,10 +1182,7 @@ cat >"${wide_indent_fixture}/wide-indent.yml" <<'YAML'
 name: wide-indent-pages
 on:
     push:
-        branches: [main]
-    pull_request:
         branches: [staging]
-    workflow_dispatch:
 concurrency:
     group: ${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
     cancel-in-progress: false
@@ -861,11 +1195,17 @@ jobs:
     deploy:
         needs: build
         runs-on: ubuntu-latest
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        environment: github-pages
+        permissions:
+            contents: read
+            pages: write
+            id-token: write
+        if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
         steps:
             - uses: actions/deploy-pages@0000000000000000000000000000000000000000
 YAML
-expect_accept "${wide_indent_fixture}" "wide-indentation main-only fixture"
+cp "${main_only_fixture}/publication-lanes.json" "${wide_indent_fixture}/publication-lanes.json"
+expect_accept "${wide_indent_fixture}" "wide-indentation integration fixture"
 
 # 13. The same wide indentation must not blind the gate in the dangerous
 #     direction: an unguarded deploy reachable from a pull request, hidden at a

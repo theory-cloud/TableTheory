@@ -1,0 +1,215 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "uv",
+        "--directory",
+        "py",
+        "sync",
+        "--frozen",
+        "--all-extras"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
+      },
+      "durationSeconds": 4.663,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-11T03:37:26Z",
+      "id": "py-sync",
+      "inputsDigest": "sha256:fe626ed0d1388d2533ff3ed8dc55ee12d28114b03d8cfd6ad13fe4f8e557e526",
+      "logDigest": "sha256:b9fbc82fa349750e6335d8a2f15ab6d26b6aaf1866eb1d9688c0b695cf0105e0",
+      "logRef": "gov-infra/evidence/validation/local/py-py-sync-20261211T033721Z-58163.log",
+      "reused": false,
+      "startedAt": "2026-12-11T03:37:26Z"
+    },
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-python-static.sh"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
+      },
+      "durationSeconds": 9.785,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-11T03:37:36Z",
+      "id": "py-static",
+      "inputsDigest": "sha256:c2bedc7c63c62465aa3fed6fd1d28926f9417ffcb7961823979518e8cbf67dc8",
+      "logDigest": "sha256:b4f505098904df9e34ede8a5b70ba8031ee4d3ab5a9f141c4fe9edf1fb49c6e5",
+      "logRef": "gov-infra/evidence/validation/local/py-py-static-20261211T033726Z-58163.log",
+      "reused": false,
+      "startedAt": "2026-12-11T03:37:29Z"
+    },
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-coverage.sh",
+        "--language",
+        "python",
+        "--suite",
+        "unit",
+        "--record-only"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
+      },
+      "durationSeconds": 8.533,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-11T03:37:44Z",
+      "id": "py-coverage",
+      "inputsDigest": "sha256:711f334f0a44baea5b11023d1a0074cb7589a249a7294340a63f003777732c7c",
+      "logDigest": "sha256:b0dab27cd76c51d584f0d14be9138fea9fec9b10bbec79ecca3b497ce5090839",
+      "logRef": "gov-infra/evidence/validation/local/py-py-coverage-20261211T033736Z-58163.log",
+      "reused": false,
+      "startedAt": "2026-12-11T03:37:39Z"
+    },
+    {
+      "argv": [
+        "uv",
+        "--directory",
+        "py",
+        "run",
+        "pytest",
+        "-q",
+        "tests/integration"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
+      },
+      "durationSeconds": 6.388,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-11T03:37:51Z",
+      "id": "py-integration",
+      "inputsDigest": "sha256:8979237b24755f0100be6258e6122dbd9597613a73645b9f30ed03c6b8fc12fb",
+      "logDigest": "sha256:60c405739363924c1297e2890cf1eba2a60184e84dd76073bb8ddeef2c6efa92",
+      "logRef": "gov-infra/evidence/validation/local/py-py-integration-20261211T033744Z-58163.log",
+      "reused": false,
+      "startedAt": "2026-12-11T03:37:48Z"
+    },
+    {
+      "argv": [
+        "bash",
+        "scripts/verify-consumer-install.sh",
+        "--language",
+        "py"
+      ],
+      "contained": {
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
+        "phase": "execute",
+        "profile": "linux-arm64",
+        "runner": "isolated",
+        "services": [
+          "mirror",
+          "dynamodb"
+        ],
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
+      },
+      "durationSeconds": 8.07,
+      "executed": true,
+      "exitCode": 0,
+      "finishedAt": "2026-12-11T03:37:59Z",
+      "id": "py-consumer-install",
+      "inputsDigest": "sha256:5ec212089486d8cce7820dc0fd73d555bfdce10140d45abadb64d10650745289",
+      "logDigest": "sha256:54095678025c46d2aab1283ac0699a83891c761fb9e1293cbefed97322213aaf",
+      "logRef": "gov-infra/evidence/validation/local/py-py-consumer-install-20261211T033751Z-58163.log",
+      "reused": false,
+      "startedAt": "2026-12-11T03:37:54Z"
+    }
+  ],
+  "consumed": [],
+  "description": "Python package suite per supported interpreter: ruff format and lint, mypy, wheel build, unit coverage, integration, and a clean-consumer install of the built wheel. The Go CLI builds the generated-import fixtures the DMS tests exercise, so the Go pin is part of this gate's environment binding.",
+  "environment": {
+    "go": "go1.27.5",
+    "node": "v24.23.0",
+    "platform": {
+      "arch": "aarch64",
+      "os": "linux"
+    },
+    "python": "3.14.11"
+  },
+  "gate": "py",
+  "kind": "source",
+  "producer": {
+    "registry": "validation-gates.json",
+    "tool": "scripts/evidence/validation_evidence.py"
+  },
+  "profile": "linux-arm64",
+  "reason": "",
+  "recordedAt": "2026-12-11T03:37:59Z",
+  "releaseOnly": {
+    "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
+    "fileCount": 2,
+    "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
+    "version": "7.0.2"
+  },
+  "reviews": [],
+  "schemaVersion": 1,
+  "scope": {
+    "digest": "sha256:826b1e3e5e009baf12c48f6544be593346777cce6d51345ce02eea56b2c5580c",
+    "fileCount": 268,
+    "paths": [
+      "py/",
+      "scripts/verify-python-static.sh",
+      "scripts/verify-consumer-install.sh",
+      "scripts/fixtures/consumer-install/",
+      "scripts/verify-coverage.sh",
+      "scripts/evidence/",
+      "cmd/",
+      "internal/",
+      "go.mod",
+      "go.sum"
+    ],
+    "version": 2
+  },
+  "source": {
+    "digest": "sha256:5ef850578a59abb2ca67d2f2f6638bfe021cfcfd719b47fc4932043bfb75427e",
+    "fileCount": 1497
+  },
+  "verdict": "PASS"
+}

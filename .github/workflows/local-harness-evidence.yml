@@ -1,0 +1,47 @@
+# Purpose: verify the local harness evidence a pull request to staging carries,
+# under a check named for it.
+#
+# The local harness (`make examples-local`, scripts/local/) is executed by the
+# steward on the approved host through the contained path - it captures the
+# pinned toolchain closure, runs the harness with no route off the host, and
+# writes gov-infra/evidence/validation/examples-local/linux-arm64.json bound to
+# the gate's input digests. CI carries no credential and runs no local runner
+# (Factory docs/128 Amendment A-1): the record is produced locally and this job
+# verifies that it applies to this exact tree.
+#
+# It verifies only. It provisions no toolchain, starts no container, needs no
+# Docker daemon, holds no credential beyond the read-only repository token and
+# executes no gate, so it finishes in seconds. A missing, stale, mismatched or
+# failed record fails the job by name and prints the command that produces one.
+#
+# The same record is verified by a step of the required `rubric` job; this job
+# makes that verification legible under its own name rather than moving it.
+name: Local harness evidence
+
+on:
+  pull_request:
+    branches: ["staging"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-harness-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  local-harness-evidence:
+    name: Local harness evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The verifier states its own contract: a record is applicable only when
+      # its recorded input digests, tracked proof profile and approved command
+      # set match this exact tree. Nothing here executes the harness.
+      - name: Verify the recorded local harness
+        run: bash scripts/evidence/verify-gate.sh --gate examples-local --profile linux-arm64
