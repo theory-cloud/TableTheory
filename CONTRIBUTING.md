@@ -72,6 +72,25 @@ make examples-local-down   # remove leftover containers and networks
 
 The harness starts its own local profile on ephemeral loopback ports, sets dummy credentials and endpoint overrides, and never contacts AWS, so no AWS account or credentials are required. Prerequisites are Docker or Colima with Compose v2, Python 3.11+ as `python3`, the Go toolchain pinned by `go.mod`, Node.js 24+ with npm, `uv`, and `bash`/`curl`/`jq`. See [examples/README.md](./examples/README.md) for the full prerequisite list and per-example classes, and [docs/examples/local-harness.md](./docs/examples/local-harness.md) for the harness design.
 
+#### Which Docker daemon the harness uses
+
+The local harness and every evidence collector choose the Docker daemon **per
+command** through `scripts/contained/docker_profile.py`: it discovers the
+registered contexts, an ambient `DOCKER_HOST` and the running Colima profiles,
+asks each daemon its architecture, and selects exactly one arm64 daemon — the
+architecture every proof profile declares and every toolchain image is built for.
+The choice is applied only to the processes the harness starts, and the run log
+names the endpoint, its architecture and how it was chosen.
+
+Nothing in the harness runs `docker context use`, `colima start` or `colima stop`,
+and nothing writes outside its own run scratch, so your `~/.docker/config.json`
+and your running profiles are unchanged afterwards. When the resolver refuses it
+prints the daemons it saw: name the one this run should use with `DOCKER_HOST=...`
+if the table shows an arm64 daemon, ask before starting a profile that is not
+running, and report — with the table — if no arm64 daemon is reachable at all. A
+proof produced under emulation is not the proof the profile claims. See
+[Which daemon the harness runs on](./docs/examples/local-harness.md#which-daemon-the-harness-runs-on).
+
 ## Contributor validation gates
 
 ### Fast local loop
