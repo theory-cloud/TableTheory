@@ -149,7 +149,47 @@ expect_exit 0 "vendored contract fixtures validate offline (2 valid, 19 refused 
 # authoritative readback agrees with every field it claims, and the same document
 # is accepted as eligible once one does.
 # ---------------------------------------------------------------------------
-readback_fixtures="scripts/fixtures/evidence-attestation"
+# digest_of <path> -> the lowercase sha256 hex digest of a file, computed with the
+# same primitive the verifier uses so the controls add no tool dependency of their
+# own.
+digest_of() {
+  python3 - "$1" <<'PY_DIGEST'
+import hashlib
+import sys
+
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY_DIGEST
+}
+
+protected_workflow=".github/workflows/protected-evidence-attestation.yml"
+protected_workflow_digest="sha256:$(digest_of "${protected_workflow}")"
+
+# The readback GitHub returns for a run names the workflow content at the two
+# permanent commits a document binds: the attested head and the verifier checkout.
+# The committed stand-ins are therefore materialised here, with that content filled
+# in from the real pinned workflow, so a workflow change cannot silently make the
+# comparison vacuous and no control pastes a digest that could drift.
+readback_fixtures_src="scripts/fixtures/evidence-attestation"
+readback_fixtures="${sandbox}/readback-fixtures"
+mkdir -p "${readback_fixtures}"
+for fixture in "${readback_fixtures_src}"/api-readback-*.json; do
+  python3 - "$fixture" "${readback_fixtures}/$(basename "${fixture}")" \
+    "${protected_workflow_digest}" <<'PY_FIXTURE'
+import json
+import sys
+
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+# An error payload is answered before any content is compared, and carrying content
+# in it would describe a readback GitHub never returns.
+if not payload.get("error"):
+    payload["workflow_sha256_head"] = sys.argv[3]
+    payload["workflow_sha256_verifier"] = sys.argv[3]
+    # The stand-in names the same head at produce time and at consume time, which is
+    # the shape "identical" states.
+    payload["protected_head_progress"] = "identical"
+json.dump(payload, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY_FIXTURE
+done
 
 expect_refusal "a fully forged contract-valid eligibility claim is refused" \
   "unauthenticated-eligible-claim" \
@@ -623,6 +663,19 @@ pinned_doc="${sandbox}/attestation-pinned.json"
 readback "${sandbox}/readback-pinned.json" \
   "$(git -C "${candidate_pinned}" rev-parse HEAD)" \
   "$(git -C "${candidate_pinned}" rev-parse 'HEAD^{tree}')" 1
+# The consumer's readback names the workflow content at the attested head and at the
+# verifier checkout. This candidate does not edit the workflow, so both copies are
+# the pinned content and the eligibility claim is refused for what it actually is: a
+# candidate that changes a *pinned path*.
+python3 - "${sandbox}/readback-pinned.json" "${protected_workflow_digest}" <<'PY_READBACK'
+import json
+import sys
+
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+payload["workflow_sha256_head"] = sys.argv[2]
+payload["workflow_sha256_verifier"] = sys.argv[2]
+json.dump(payload, open(sys.argv[1], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY_READBACK
 status=0
 env -u GH_TOKEN -u CANDIDATE_BASE_SHA \
   GITHUB_REPOSITORY=theory-cloud/TableTheory \
@@ -745,8 +798,8 @@ expect_refusal "an eligible document is refused while it cannot be authenticated
   bash "${attest}" consume --attestation "${out_open}" \
   --candidate-head "${cand_head}" --candidate-tree "${cand_tree}" --require-merge-eligible
 
-readback_from_document() { # readback_from_document <document> <out>
-  python3 - "$1" "$2" <<'PY'
+readback_from_document() { # readback_from_document <document> <out> <workflow-digest>
+  python3 - "$1" "$2" "$3" <<'PY'
 import json
 import sys
 
@@ -759,6 +812,11 @@ payload = {
     "event": doc["source"]["event_name"],
     "conclusion": "success",
     "workflow_path": ".github/workflows/protected-evidence-attestation.yml",
+    # The two permanent copies the live readback names. The document binds the
+    # attested head and the verifier checkout, and neither side changed the
+    # workflow, so both carry the pinned content.
+    "workflow_sha256_head": sys.argv[3],
+    "workflow_sha256_verifier": sys.argv[3],
     "manifest_sha256": doc["inputs"]["manifest_sha256"],
     "protected_head_sha": verification["protected_ref_readback"]["observed_head_sha"],
     "verifier_ancestor": True,
@@ -767,7 +825,7 @@ json.dump(payload, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys
 PY
 }
 
-readback_from_document "${out_open}" "${sandbox}/readback-open.json"
+readback_from_document "${out_open}" "${sandbox}/readback-open.json" "${protected_workflow_digest}"
 expect_exit 0 "an eligible document is accepted for its exact candidate once authenticated" \
   bash "${attest}" consume --attestation "${out_open}" \
   --candidate-head "${cand_head}" --candidate-tree "${cand_tree}" \
@@ -795,18 +853,6 @@ expect_exit 1 "an eligible document is refused for a different candidate head" \
 #     the release lane all stay refusals, and the review-only refusal is the same
 #     reason it was.
 # ---------------------------------------------------------------------------
-# digest_of <path> -> the lowercase sha256 hex digest of a file, computed with the
-# same primitive the verifier uses so the controls add no tool dependency of their
-# own.
-digest_of() {
-  python3 - "$1" <<'PY_DIGEST'
-import hashlib
-import sys
-
-print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
-PY_DIGEST
-}
-
 make_candidate_workflow() { # make_candidate_workflow <dir>
   local dir="$1"
   git "${git_identity[@]}" -c init.defaultBranch=main init -q "${dir}"
@@ -868,7 +914,7 @@ fi
 # The readback the live consumer composes for such a run: everything the run
 # reports, with the workflow content that actually executed - the candidate's own
 # copy at the merge ref.
-readback_from_document "${cw_doc}" "${sandbox}/readback-workflow-ran.json"
+readback_from_document "${cw_doc}" "${sandbox}/readback-workflow-ran.json" "${protected_workflow_digest}"
 python3 - "${sandbox}/readback-workflow-ran.json" "sha256:${candidate_workflow_digest}" <<'PY'
 import json
 import sys
@@ -983,7 +1029,7 @@ expect_refusal "the release lane does not inherit the review-only workflow toler
 # Review-only evidence for a candidate that changes nothing keeps its existing
 # verdict and says the workflow did not change, so the hosted log states which
 # class a run was in rather than leaving a reviewer to infer it.
-readback_from_document "${out_ok}" "${sandbox}/readback-ok-ran.json"
+readback_from_document "${out_ok}" "${sandbox}/readback-ok-ran.json" "${protected_workflow_digest}"
 python3 - "${sandbox}/readback-ok-ran.json" "sha256:${protected_workflow_digest}" <<'PY'
 import json
 import sys
@@ -1182,8 +1228,270 @@ else
 fi
 
 
+# ---------------------------------------------------------------------------
+# 8b. Release evidence authenticates from references that survive the merge.
+#
+# Two fixed defects, each reproduced through the real readback code rather than
+# described:
+#
+#   * a `pull_request` run executes the workflow content at `refs/pull/<n>/merge`,
+#     and GitHub deletes that ref when the pull request merges. The release runs
+#     strictly after the merge, so it could not read back the content it was asked
+#     to compare and refused every real release as `run-readback-unavailable`;
+#   * the protected branch has necessarily advanced between produce and consume by
+#     the time a release runs, and an equality check refused that as
+#     `authenticated-protected-head-mismatch`.
+#
+# The stand-in `gh` below answers exactly what the API answers for the post-merge
+# state, including a 404 for the deleted merge ref, so `consumer_readback` and
+# `authenticated_readback` - which shell out to `gh` - are exercised as they run in
+# the workflow instead of being described.
+# ---------------------------------------------------------------------------
+fake_gh_bin="${sandbox}/fake-gh"
+mkdir -p "${fake_gh_bin}"
+cat >"${fake_gh_bin}/gh" <<'FAKE_GH'
+#!/usr/bin/env bash
+# Stand-in for `gh api <path>`: answers from files named after the request path.
+# A request with no file is a 404, which is what GitHub returns for a ref it has
+# deleted - the reason the merge ref is unreadable after a merge.
+set -uo pipefail
+data="${FAKE_GH_DATA:?}"
+if [[ "${1:-}" != "api" ]]; then
+  echo "fake gh: only 'api' is supported, got '${1:-}'" >&2
+  exit 64
+fi
+shift
+path="${1:?}"
+shift || true
+expr=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --jq) expr="${2:-}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+name="${path//\//__}"
+name="${name//\?/__q__}"
+name="${name//=/_}"
+file="${data}/${name}.json"
+if [[ ! -f "${file}" ]]; then
+  echo "gh: Not Found (HTTP 404)" >&2
+  exit 1
+fi
+if [[ -n "${expr}" ]]; then
+  jq -r "${expr}" "${file}"
+else
+  cat "${file}"
+fi
+FAKE_GH
+chmod +x "${fake_gh_bin}/gh"
+
+post_merge_head="$(git rev-parse HEAD)"
+post_merge_tree="$(git rev-parse 'HEAD^{tree}')"
+post_merge_verifier="$(git rev-parse HEAD^)"
+post_merge_manifest="$(python3 - <<'PY_MANIFEST'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "scripts/attestation")
+from attest import tree_manifest  # noqa: E402
+
+digest, count, _ = tree_manifest(Path("."))
+if count < 1:
+    raise SystemExit("the released checkout carried no tracked file")
+print(digest)
+PY_MANIFEST
+)"
+
+# make_post_merge <name> <recorded-head> <live-head> <progress>
+#
+# Writes both halves of the post-merge case: the document a pull request produced
+# (named at the real attested head, verifier checkout and tree) and the API answers
+# for the state the repository is in after that pull request merged. The merge ref
+# is deliberately absent from the answers, which is the defect this section pins.
+make_post_merge() { # make_post_merge <name> <recorded> <live> <progress>
+  local name="$1" recorded="$2" live="$3" progress="$4"
+  local data="${sandbox}/api-${name}" document="${sandbox}/attestation-${name}.json"
+  mkdir -p "${data}"
+  python3 - "${document}" "${data}" "${post_merge_head}" "${post_merge_tree}" \
+    "${post_merge_verifier}" "${recorded}" "${live}" "${progress}" \
+    "${post_merge_manifest}" <<'PY_POST_MERGE'
+import base64
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+(
+    document_path,
+    data_dir,
+    head,
+    tree,
+    verifier,
+    recorded,
+    live,
+    progress,
+    manifest,
+) = sys.argv[1:10]
+data = Path(data_dir)
+workflow = ".github/workflows/protected-evidence-attestation.yml"
+
+document = json.load(
+    open("scripts/fixtures/evidence-attestation/protected-eligible.json", encoding="utf-8")
+)
+document["source"].update(
+    {"sha": head, "tree": tree, "ref": "refs/pull/929/head", "event_name": "pull_request"}
+)
+document["producer"].update({"run_id": "929001", "run_attempt": 1})
+document["inputs"]["manifest_sha256"] = manifest
+verification = document["attestation"]["verification"]
+verification.update({"verified": True, "verifier_checkout_sha": verifier})
+verification["protected_ref"] = "refs/heads/staging"
+verification["protected_ref_readback"] = {
+    "ref": "refs/heads/staging",
+    "observed_head_sha": recorded,
+    "verifier_checkout_ancestor": True,
+}
+verification["run_readback"] = {
+    "head_sha": head,
+    "tree_sha": tree,
+    "run_attempt": 1,
+    "artifact_manifest_sha256": manifest,
+}
+document["acceptance"]["merge_eligible"] = False
+document["acceptance"]["reason"] = "review-only: post-merge control document"
+Path(document_path).write_text(
+    json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+)
+
+
+def write(name, payload):
+    target = data / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+prefix = "repos__theory-cloud__TableTheory__"
+write(
+    prefix + "actions__runs__929001.json",
+    {
+        "id": 929001,
+        "head_sha": head,
+        "run_attempt": 1,
+        "event": "pull_request",
+        "conclusion": "success",
+        "path": workflow,
+    },
+)
+write(prefix + "git__commits__%s.json" % head, {"tree": {"sha": tree}})
+for reference in (head, verifier):
+    blob = subprocess.run(
+        ["git", "show", "%s:%s" % (reference, workflow)], check=True, capture_output=True
+    ).stdout
+    write(
+        prefix + "contents__%s__q__ref_%s.json" % (workflow.replace("/", "__"), reference),
+        {"content": base64.b64encode(blob).decode("ascii")},
+    )
+write(prefix + "git__ref__heads__staging.json", {"object": {"sha": live}})
+write(
+    prefix + "compare__%s...%s.json" % (verifier, live),
+    {"status": "ahead" if verifier != live else "identical"},
+)
+write(prefix + "compare__%s...%s.json" % (recorded, live), {"status": progress})
+PY_POST_MERGE
+}
+
+make_post_merge ahead "${post_merge_verifier}" "${post_merge_head}" ahead
+make_post_merge behind "${post_merge_head}" "${post_merge_verifier}" behind
+
+# B1 and B2, positive: the merge ref is gone and the protected branch moved forward
+# to the merge itself. This is the state a promotion is in, and it must bind.
+expect_exit 0 "a release authenticates evidence whose pull request merge ref no longer exists" \
+  env PATH="${fake_gh_bin}:${PATH}" FAKE_GH_DATA="${sandbox}/api-ahead" GH_TOKEN="control" \
+  bash scripts/attestation/release-evidence.sh --release-commit "${post_merge_head}" \
+  --attestation "${sandbox}/attestation-ahead.json" --released-checkout .
+
+# ...and the same readback, with the protected branch no longer containing the head
+# it named at produce time, is refused: the binding survives a merge, not a rewrite.
+expect_refusal "a release refuses a protected branch that no longer contains the recorded head" \
+  "authenticated-protected-head-not-descendant" \
+  env PATH="${fake_gh_bin}:${PATH}" FAKE_GH_DATA="${sandbox}/api-behind" GH_TOKEN="control" \
+  bash scripts/attestation/release-evidence.sh --release-commit "${post_merge_head}" \
+  --attestation "${sandbox}/attestation-behind.json" --released-checkout .
+
+# A pull request still refuses a base that moved while it was being judged: the
+# release reading is a different question, not a looser one.
+expect_refusal "a pull request still refuses a protected head that moved while it was judged" \
+  "authenticated-protected-head-mismatch" \
+  env PATH="${fake_gh_bin}:${PATH}" FAKE_GH_DATA="${sandbox}/api-behind" GH_TOKEN="control" \
+  python3 scripts/attestation/attestation_gate.py consume \
+  --attestation "${sandbox}/attestation-behind.json" --repo-slug theory-cloud/TableTheory \
+  --candidate-head "${post_merge_head}" --candidate-tree "${post_merge_tree}" --api
+
+# The artifact manifest. It is the one statement about *what content* the evidence
+# describes, and the live readback cannot supply it, so a release binds it by
+# re-digesting the checkout of the released commit. A manifest that nothing
+# compared is refused instead of presented as checked.
+python3 - "${sandbox}/attestation-ahead.json" "${sandbox}/attestation-other-manifest.json" <<'PY'
+import json
+import sys
+
+# Both fields, because the contract already requires the document's run readback
+# and its declared input to agree. The disagreement under test is between the
+# document and the content actually being released.
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+document["inputs"]["manifest_sha256"] = "sha256:" + "9" * 64
+document["attestation"]["verification"]["run_readback"]["artifact_manifest_sha256"] = (
+    "sha256:" + "9" * 64
+)
+json.dump(document, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+expect_refusal "a released checkout whose content is not the attested manifest is refused" \
+  "released-manifest-mismatch" \
+  env PATH="${fake_gh_bin}:${PATH}" FAKE_GH_DATA="${sandbox}/api-ahead" GH_TOKEN="control" \
+  bash scripts/attestation/release-evidence.sh --release-commit "${post_merge_head}" \
+  --attestation "${sandbox}/attestation-other-manifest.json" --released-checkout .
+
+python3 - "${readback_fixtures}/api-readback-ok.json" "${sandbox}/readback-no-manifest.json" <<'PY'
+import json
+import sys
+
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+payload.pop("manifest_sha256", None)
+json.dump(payload, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+expect_refusal "a release that binds no artifact manifest refuses instead of skipping the comparison" \
+  "artifact-manifest-unbound" \
+  python3 scripts/attestation/attestation_gate.py release \
+  --attestation "${base}" --released-head "${head}" --released-tree "${tree}" \
+  --api-fixture "${sandbox}/readback-no-manifest.json" --offline-test
+
+# A readback that names no workflow content, or only one of the two permanent
+# copies, cannot authorize anything: the comparison it exists for never ran, which
+# is exactly the shape this lane used to accept.
+expect_refusal "a readback that names no workflow content cannot authorize a merge" \
+  "authenticated-workflow-unreadable" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${readback_fixtures_src}/api-readback-ok.json" --offline-test \
+  --require-merge-eligible
+
+python3 - "${readback_fixtures}/api-readback-ok.json" "${sandbox}/readback-half-workflow.json" <<'PY'
+import json
+import sys
+
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+payload.pop("workflow_sha256_verifier", None)
+json.dump(payload, open(sys.argv[2], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+expect_refusal "a readback that names only one of the two permanent workflow copies is refused" \
+  "authenticated-workflow-unreadable" \
+  bash "${attest}" consume --attestation "${base}" \
+  --candidate-head "${head}" --candidate-tree "${tree}" \
+  --api-fixture "${sandbox}/readback-half-workflow.json" --offline-test --require-merge-eligible
+
 if [[ "${failures}" -ne 0 ]]; then
   printf 'RESULT FAIL: %d of %d evidence-attestation control(s) failed\n' "${failures}" "${cases}"
   exit 1
 fi
-printf 'RESULT PASS: %d evidence-attestation control(s); ordinary execution succeeds, forged/stale/mismatched/candidate-owned/legacy evidence fails closed, and eligibility is a policy read from the protected tree\n' "${cases}"
+printf 'RESULT PASS: %d evidence-attestation control(s); ordinary execution succeeds, forged/stale/mismatched/candidate-owned/legacy evidence fails closed, eligibility is a policy read from the protected tree, and the release lane binds evidence from references that survive the merge\n' "${cases}"
