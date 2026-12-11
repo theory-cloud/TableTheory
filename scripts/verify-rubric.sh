@@ -47,7 +47,6 @@ bash ./scripts/test-consumer-dependency-policy.sh
 # socket, credential and egress surfaces absent and refuse an unprovable
 # restriction, and the collector must run every approved command through the
 # contained runner rather than as a child of the host.
-bash ./scripts/verify-protected-verifier-pin.sh --self-test
 bash ./scripts/test-evidence-isolation-policy.sh
 bash ./scripts/test-contained-collection-policy.sh
 

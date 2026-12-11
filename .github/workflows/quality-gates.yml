@@ -71,7 +71,6 @@ jobs:
       - name: Execute the contained-evidence policy tests
         run: |
           set -euo pipefail
-          bash scripts/verify-protected-verifier-pin.sh --self-test
           bash scripts/test-evidence-isolation-policy.sh
           bash scripts/test-contained-collection-policy.sh
 

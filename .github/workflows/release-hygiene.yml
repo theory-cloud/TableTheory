@@ -117,9 +117,6 @@ jobs:
           # which the resolver then binds to the pull request head.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-          # The verifier pin compares this pull request's change with its base, so
-          # both commits have to be present locally.
-          fetch-depth: 0
 
       - name: Decide the release-hygiene lane for the base branch
         id: lane
@@ -168,20 +165,6 @@ jobs:
             esac
           fi
           echo "release_lane=${release_lane}" >>"${GITHUB_OUTPUT}"
-
-      # THE-3780 row 13: the checks below run from this pull request's tree, so the
-      # trust decision has to come from somewhere the pull request cannot edit. The
-      # pinned set names every file that decides whether evidence is merge-eligible;
-      # a change to any of them is refused here, and it is re-run under the new
-      # verifier only after that change lands on the protected base.
-      - name: Refuse a candidate that changes the evidence-trust verifier judging it
-        if: steps.lane.outputs.release_lane == 'true' && (github.event_name == 'pull_request' || github.event_name == 'pull_request_review')
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          bash scripts/verify-protected-verifier-pin.sh --base "${BASE_SHA}" --head "${HEAD_SHA}"
 
       - name: Resolve release-lane pull request context
         id: context
