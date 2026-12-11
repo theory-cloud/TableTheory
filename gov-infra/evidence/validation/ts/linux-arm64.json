@@ -18,16 +18,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 9.866,
+      "durationSeconds": 10.504,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-11T15:21:57Z",
+      "finishedAt": "2026-12-11T17:07:07Z",
       "id": "ts-deps",
-      "inputsDigest": "sha256:9069356b652ea66f8b805fab69fe8715619b8fd210d26389c49d4d5de9b9eb8f",
-      "logDigest": "sha256:917a5412826259661cca37ccd69a7b6c6de0ac0c911266e1f2b108dc220f08fc",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-deps-20261211T152147Z-28130.log",
+      "inputsDigest": "sha256:df9414d415e398037fbfa401bace0e3a39bb0d0e11a0b631de06f872102b560f",
+      "logDigest": "sha256:5f20b0286c5b498816efd8fc7ef071b8087c66859688b5b955571de3e8798235",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-deps-20261211T170657Z-60919.log",
       "reused": false,
-      "startedAt": "2026-12-11T15:21:52Z"
+      "startedAt": "2026-12-11T17:07:01Z"
     },
     {
       "argv": [
@@ -50,16 +50,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 23.967,
+      "durationSeconds": 19.784,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-11T15:22:20Z",
+      "finishedAt": "2026-12-11T17:07:27Z",
       "id": "ts-check",
-      "inputsDigest": "sha256:75898a046e9681f00beb2fab3bb345f8e56b92567d0d8d136a140fec622fb526",
-      "logDigest": "sha256:7216344f0232b4582be11821499236d114ef92700fc1831c6aeb9ca59b84fb23",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-check-20261211T152157Z-28130.log",
+      "inputsDigest": "sha256:3025da5c0622f0cbc02f7ccbe821f38b2c9238ae32c0b70b30b602902b73282e",
+      "logDigest": "sha256:d3a715821cda2c1e04de1ef20a25752e7b78facac4e558447469a915d3f8141b",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-check-20261211T170707Z-60919.log",
       "reused": false,
-      "startedAt": "2026-12-11T15:22:03Z"
+      "startedAt": "2026-12-11T17:07:11Z"
     },
     {
       "argv": [
@@ -84,16 +84,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 20.446,
+      "durationSeconds": 20.855,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-11T15:22:41Z",
+      "finishedAt": "2026-12-11T17:07:47Z",
       "id": "ts-coverage",
-      "inputsDigest": "sha256:053fa4b3cc148129622b7c55cbbc292c77f730217fb485e056c112ac55c60a54",
-      "logDigest": "sha256:7c84a6a51eb022359ae5a760d0403e27a07ce221fde44588e6b1f9c6a40942de",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-coverage-20261211T152221Z-28130.log",
+      "inputsDigest": "sha256:8f138dafa958fa255cb39d2805296980176ac2214f801c4a9f56239224ef1416",
+      "logDigest": "sha256:8518d18aa93f12d715fb4792d8e08366d88f14aed680ae0614e1b290d0eff6bd",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-coverage-20261211T170727Z-60919.log",
       "reused": false,
-      "startedAt": "2026-12-11T15:22:27Z"
+      "startedAt": "2026-12-11T17:07:33Z"
     },
     {
       "argv": [
@@ -116,16 +116,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 7.635,
+      "durationSeconds": 5.888,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-11T15:22:49Z",
+      "finishedAt": "2026-12-11T17:07:53Z",
       "id": "ts-integration",
-      "inputsDigest": "sha256:889e249290a6497296610910ddbb1adaa5f46bd83c84c10fc8eae39d7c995809",
+      "inputsDigest": "sha256:d4833711fcc837b27aedf78b45c30add0a595e2ccc060ccfeeaadce2dac03766",
       "logDigest": "sha256:f43026e8909a7fc9c7f1bcab37e88fc359622950f736d28cf9fa69ac09041e20",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-integration-20261211T152241Z-28130.log",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-integration-20261211T170748Z-60919.log",
       "reused": false,
-      "startedAt": "2026-12-11T15:22:47Z"
+      "startedAt": "2026-12-11T17:07:52Z"
     },
     {
       "argv": [
@@ -147,16 +147,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 8.277,
+      "durationSeconds": 6.949,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-11T15:22:57Z",
+      "finishedAt": "2026-12-11T17:08:00Z",
       "id": "ts-consumer-install",
-      "inputsDigest": "sha256:f7252ec124d5f785b24a16b7266800b74ba1d829838df733353a7b96e0a37f55",
+      "inputsDigest": "sha256:3a4c89a1d99662383c89be3fc6dfe6a9b525014a4a28e51b1205d3a08c735aac",
       "logDigest": "sha256:be08fa8ca926a8df6f432d961a07c43632f5bde6b09110015eb119aa48d564a2",
-      "logRef": "gov-infra/evidence/validation/local/ts-ts-consumer-install-20261211T152249Z-28130.log",
+      "logRef": "gov-infra/evidence/validation/local/ts-ts-consumer-install-20261211T170754Z-60919.log",
       "reused": false,
-      "startedAt": "2026-12-11T15:22:54Z"
+      "startedAt": "2026-12-11T17:07:58Z"
     }
   ],
   "consumed": [],
@@ -178,7 +178,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-11T15:22:57Z",
+  "recordedAt": "2026-12-11T17:08:01Z",
   "releaseOnly": {
     "digest": "sha256:b6225d3d092751e586135a2d8cb42b3f62db2b326e88bc827b4968d85bab5b43",
     "fileCount": 2,
@@ -188,7 +188,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:39a50326e166fefcebf3136305d9442429d3e586eab10a5b4488b3af74784186",
+    "digest": "sha256:d73f24c7ad4bc38258be5346ce8911e5f8640ba5fca5b7257eadebd513791d1c",
     "fileCount": 145,
     "paths": [
       "ts/",
@@ -202,7 +202,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:6525176eada5611db459d94fb741a61e24f8c8af888380ad5394c020eba2dd6f",
+    "digest": "sha256:8cd8c382f84e9cc3a240beee4bcf9f4825d779aa3c0329fb9a1ec435aa0b183d",
     "fileCount": 1500
   },
   "verdict": "PASS"
