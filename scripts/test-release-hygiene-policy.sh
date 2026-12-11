@@ -666,6 +666,388 @@ expect_failure_contains \
       --body "Release-As: 1.10.2" \
       --dry-run
 
+# THE-3780 / P-THE-127: a premain -> main promotion names the pending stable
+# release in its title and may cite the release candidate in its body. The gate
+# must still refuse every input that would put an RC onto main as a *release*:
+# an RC-shaped title (in any casing), or a Release-As footer that is not plain
+# stable (in any spacing, separator or suffix variant, with or without
+# continuation lines). Body prose and release URLs naming the candidate are
+# prose, not release intent. Promotions #914 and #933 failed the whole-text
+# rule; #933 only passed after its body stopped naming the candidate. AppTheory
+# and FaceTheory (scripts/verify-release-train-promotion.sh) police the title
+# only, and this control set pins that same boundary.
+#
+# The footer cases follow release-please's own footer grammar, which is what
+# decides that a line states release intent: the key is separated from its value
+# by ':' or '#' (the hash with or without whitespace after it), in any casing,
+# with optional whitespace on either side; LF, CRLF and a lone CR all end a
+# line; and a following non-blank line that begins with an indentation character
+# of that grammar continues the footer and contributes the value release-please
+# keeps. Release-please 17.12.0's grammar accepts a tab, a vertical tab, a form
+# feed, a space, a no-break space and a byte-order mark as indentation, so the
+# controls below pin each of those on both the keyed line and the continuation.
+promotion_naming_fixture="$(mktemp -d)"
+tmpdirs+=("${promotion_naming_fixture}")
+cp -R "${pending_fixture}/." "${promotion_naming_fixture}/"
+cat >"${promotion_naming_fixture}/.release-please-manifest.json" <<'JSON'
+{".":"7.1.0-rc.2"}
+JSON
+
+run_in_promotion_naming_fixture() (
+  cd "${promotion_naming_fixture}"
+  "$@"
+)
+
+# Runs the driver in the fixture with the interpreter floor raised above the
+# shell running this test, which is how the shell guard's refusal is proven
+# from a modern shell. The override may only raise the floor, so this cannot
+# weaken the guard.
+run_in_promotion_naming_fixture_with_min_bash() (
+  cd "${promotion_naming_fixture}"
+  PROMOTION_RELEASE_DRIVER_MIN_BASH_MAJOR="$1"
+  export PROMOTION_RELEASE_DRIVER_MIN_BASH_MAJOR
+  shift
+  "$@"
+)
+
+# Positive control shaped like promotion #933: the title names the stable
+# release, the body names the candidate bare, numbered, and inside a release
+# URL, and the only Release-As footer is the plain stable version.
+expect_success_contains \
+  "premain -> main pending stable promotion 7.1.0-rc.2 -> 7.1.0; explicit stable Release-As" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Promotes the pending release candidate v7.1.0-rc.2 (v7.1.0-rc) to the stable release 7.1.0.\n\nCandidate: https://github.com/theory-cloud/TableTheory/releases/tag/v7.1.0-rc.2\n\nRelease-As: 7.1.0' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# The title refusal is unchanged: an RC-shaped promotion title still fails, and
+# the message now says the title must name the stable release.
+expect_failure_contains \
+  "premain -> main PR title must not be RC-shaped" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory v7.1.0-rc.2 to main" \
+      --body "Release-As: 7.1.0" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# Every Release-As-keyed line fails closed unless it is a plain stable version.
+# These are the variants the strict footer matcher does not parse, so removing
+# the whole-text rule leaves no gap only because each is refused by this rule.
+
+# A space before the colon still states release intent.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As : 7.1.0-rc" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# No space after the colon still states release intent.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As:7.1.0-rc.1" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A non-numeric prerelease suffix still states release intent.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As: 7.1.0-rc-beta" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A stable Release-As that is not the pending stable version is still refused.
+expect_failure_contains \
+  "pending RC base 7.1.0" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As: 7.2.0" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# release-please's footer grammar also separates a keyed footer with '#', with
+# or without whitespace after the hash. Release-please's own parser records the
+# note "RELEASE AS 7.1.0-rc.2" for each of these, so each states release intent
+# and must be refused rather than read as body prose.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As #7.1.0-rc.2" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As # 7.1.0-rc.2" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "release-as #7.1.0-rc.2" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# An indented keyed line is judged wherever it stands. Release-please folds a
+# footer line indented by any character of its footer grammar -- release-please
+# 17.12.0's parser accepts a tab, a vertical tab, a form feed, a space, a
+# no-break space and a byte-order mark, and no other character -- so a keyed
+# Release-As line indented by a no-break space or a byte-order mark is release
+# intent exactly as a space-indented one is, and fails closed.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Signed-off-by: someone\n\xc2\xa0Release-As: 7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Signed-off-by: someone\n\xef\xbb\xbfRelease-As #7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A following non-blank line indented by any character of that same class
+# continues the footer, and release-please keeps the last text node of the
+# folded value. A stable footer continued by the candidate therefore releases on
+# the candidate.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n  7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\t7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A stable continuation fails closed too: it is the same folded-footer shape, it
+# says the same version twice, and the rule stays the simplest one that holds.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n  7.1.0' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# The continuation rule is that same whitespace class, so a vertical tab, a form
+# feed, a no-break space and a byte-order mark each indent a continuation line
+# for release-please and each releases on the candidate.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\x0b7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\x0c7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\xc2\xa07.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\xef\xbb\xbf7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A lone CR ends a line for release-please's parser, so a footer delimited only
+# by CR states release intent even though it is not a separate LF line.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Prose naming the release candidate v7.1.0-rc.2.\rRelease-As: 7.1.0-rc' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# Release-please replaces a commit message with the BEGIN_COMMIT_OVERRIDE block
+# from the pull request body, so a keyed footer inside that block is release
+# intent too: the rule covers the whole pull request text, block and code fence
+# included.
+expect_failure_contains \
+  "every Release-As-keyed line must be a plain stable version" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'BEGIN_COMMIT_OVERRIDE\nfix(release): promote TableTheory 7.1.0 to main\n\nRelease-As #7.1.0-rc.2\nEND_COMMIT_OVERRIDE' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# The title rule is case-insensitive, as AppTheory's is: an RC-shaped token in
+# the promotion title is refused whatever its casing. Nothing else about the
+# title rule moves; the generated-PR title checks keep their lowercase matcher.
+expect_failure_contains \
+  "premain -> main PR title must not be RC-shaped" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0-RC.1 to main" \
+      --body "Release-As: 7.1.0" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "premain -> main PR title must not be RC-shaped" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0-RC to main" \
+      --body "Release-As: 7.1.0" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# The driver refuses on a shell too old to run it, instead of checking nothing
+# and exiting 0 as it does under stock macOS bash 3.2. The floor is raised above
+# the shell running this test so the refusal is provable from any modern shell;
+# the message must name the minimum it needs and the shell it found.
+expect_failure_contains \
+  "promotion-release-driver: FAIL (requires bash >= $((BASH_VERSINFO[0] + 1)); found bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" \
+  run_in_promotion_naming_fixture_with_min_bash "$((BASH_VERSINFO[0] + 1))" \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As: 7.1.0" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# Prose after a blank line is not a continuation line: a stable footer followed
+# by a blank line and prose naming the candidate still passes.
+expect_success_contains \
+  "explicit stable Release-As" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\nPromotes the pending release candidate v7.1.0-rc.2 (v7.1.0-rc) to the stable release 7.1.0.\n\nCandidate: https://github.com/theory-cloud/TableTheory/releases/tag/v7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A trailer stack is an ordinary footer shape, not a folded one: a Signed-off-by
+# trailer followed by an unindented Release-As line states plain stable release
+# intent and passes.
+expect_success_contains \
+  "explicit stable Release-As" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Signed-off-by: someone\nRelease-As: 7.1.0' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# An override block that names the candidate in prose and carries no Release-As
+# line is a promotion with no release intent of its own: it passes.
+expect_success_contains \
+  "manifest-derived stable Release-As" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'BEGIN_COMMIT_OVERRIDE\nfix(release): promote TableTheory 7.1.0 to main\n\nPromotes the release candidate v7.1.0-rc.2 to the stable release 7.1.0.\nEND_COMMIT_OVERRIDE' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
 expect_success_contains \
   "manifest-derived stable Release-As" \
   run_in_pending_fixture \
@@ -675,6 +1057,196 @@ expect_success_contains \
       --title "Promote premain to main" \
       --body "" \
       --published-baseline 1.10.0 \
+      --dry-run
+
+# Review round 1 found two inputs in the same class still passing at
+# 6ba90016: a footer whose value continues on an indented line after one or
+# more blank lines, and a footer whose token carries a scope or a bang. Both
+# were reproduced against release-please 17.12.0's own parser, which derives
+# RELEASE AS 7.1.0-rc.2 from each; the base's whole-text rule refused them and
+# the footer rule as it stood did not. These controls pin the grammar the
+# parser implements, and each one passes against the script at 6ba90016.
+#
+# A value does not end at a blank line. release-please folds blank and
+# whitespace-only lines and continues at the next indented line, keeping the
+# last text node -- so the candidate after the blank line is the version it
+# forces.
+
+# One blank line, then a two-space-indented continuation.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\n  7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# Two blank lines, then a tab-indented continuation.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\n\n\t7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A spaces-only line is a blank line to the parser, not the end of the value.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n \t \n  7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# The same continuation with CRLF line ends: the blank line is a CRLF pair, and
+# a CRLF pair is one line break to the parser.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\r\n\r\n  7.1.0-rc.2' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# Inside a BEGIN_COMMIT_OVERRIDE block, which replaces the commit message, the
+# same continuation is the same release intent.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'BEGIN_COMMIT_OVERRIDE\nfix(release): promote TableTheory 7.1.0 to main\n\nRelease-As: 7.1.0\n\n  7.1.0-rc.2\nEND_COMMIT_OVERRIDE' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A stable continuation is refused too, exactly as every continuation is: the
+# driver cannot tell a repeated stable version from a mistake, and the parser
+# keeps the last text node either way.
+expect_failure_contains \
+  "must be a plain stable version with no continuation line" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\n  7.1.0' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A footer's token is a type, an optional scope and an optional bang, then the
+# separator. The parser reads the type, sees release-as whatever the token also
+# carried, and forces the version -- and a bang also publishes the value as a
+# breaking change -- so a decorated footer is refused outright, before any
+# version is derived from it, and the message says the footer is written plainly.
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As(promote): 7.1.0-rc.2" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As!: 7.1.0-rc.2" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As(x)!: 7.1.0-rc.2" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As(promote) #7.1.0-rc.2" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "release-as(main): 7.1.0-rc.2" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A scoped, banged footer carrying a stable value is refused as well: the plain
+# form is the only form a promotion writes, whatever the value is.
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body "Release-As(promote)!: 7.1.0" \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# And the shape that must keep passing, which the two rules above sit beside: a
+# non-blank, unindented line ends the value, so prose that names the candidate
+# after any number of blank lines is prose.
+expect_success_contains \
+  "explicit stable Release-As" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\n\n\nPromotes the pending release candidate v7.1.0-rc.2 (v7.1.0-rc) to the stable release 7.1.0.' \
+      --published-baseline 7.0.2 \
+      --dry-run
+
+# A trailer stack is an ordinary footer shape in either order: the Release-As
+# trailer may precede the other trailers, and the following unindented trailer
+# ends its value.
+expect_success_contains \
+  "explicit stable Release-As" \
+  run_in_promotion_naming_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base main \
+      --head premain \
+      --title "fix(release): promote TableTheory 7.1.0 to main for the stable release" \
+      --body $'Release-As: 7.1.0\nSigned-off-by: someone' \
+      --published-baseline 7.0.2 \
       --dry-run
 
 # TTSEC2-M3-T3: every next-version candidate must be strictly greater than the
