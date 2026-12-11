@@ -419,6 +419,35 @@ def refuse_decorated_footer(footer: ReleaseAsFooter) -> None:
     )
 
 
+def refuse_value_less_footer(footer: ReleaseAsFooter) -> None:
+    """Refuse one Release-As footer that states no version at all.
+
+    Release-please records a ``RELEASE AS`` note for *every* keyed footer, so a
+    footer with neither an inline value nor a continuation produces a note whose
+    text is empty. ``build/src/strategies/base.js`` still selects that commit --
+    ``conventionalCommits.find(conventionalCommit =>
+    conventionalCommit.notes.find(note => note.title === 'RELEASE AS'))`` -- and
+    then calls ``Version.parse(note.text)`` on the empty text, which throws. It
+    does **not** fall through to an older commit's footer, to a later footer in
+    the same message, or to the bump.
+
+    The lane therefore cannot treat such a footer as stating nothing and keep
+    looking: that is exactly the assumption that certified an older version
+    release-please would never use. It is refused as the non-RC-shaped footer it
+    is, on the pull-request text and on the effective commit footer alike, so one
+    message names the same defect wherever release-please would have read it.
+    """
+    fail(
+        "staging -> premain Release-As footers must be RC-shaped "
+        "X.Y.Z-rc or X.Y.Z-rc.N, got the value-less footer "
+        f"{footer.line!r} with no inline version and no continuation line; "
+        "release-please records an empty RELEASE AS note for a keyed footer "
+        "like this and fails on the empty version, so it does not fall "
+        "through to an older footer, to a later footer in the same message, "
+        "or to the release-eligible driver"
+    )
+
+
 def enforce_plain_release_as_footers(text: str) -> None:
     """A Release-As footer is written plainly: no scope, no bang.
 
@@ -563,9 +592,27 @@ def effective_premain_release_as(
     each footer, so the **first** keyed footer of a message is the one taken and
     a later keyed footer in the same message is superseded exactly as an older
     commit's footer is -- release-please does not consume it.
+
+    A *keyed* footer is selected whether or not it states a version. A footer
+    with no inline value and no continuation still yields a ``RELEASE AS`` note,
+    whose text is empty, and release-please takes that note and fails on
+    ``Version.parse('')`` instead of falling through. The selected footer is
+    therefore judged directly and in order -- decoration, then continuation, then
+    an empty value, then the version itself -- and the search never moves past it
+    to an older commit or to a later footer of the same message to find a version
+    release-please would not use. A footer with an empty value is refused by name
+    rather than skipped, on the pull-request text too, because the pull-request
+    text is where the promotion's own release intent is stated and a value-less
+    footer there states release intent that release-please cannot parse.
     """
     pr_text = "\n\n".join([title, body])
     enforce_rc_release_as(pr_text)
+    for footer in release_as_footers(pr_text):
+        if not footer.value:
+            # The pull-request text states the promotion's own intent, so a
+            # value-less footer in it is not superseded by anything: it is the
+            # footer release-please would read, and it states no version.
+            refuse_value_less_footer(footer)
     pr_versions = keyed_release_as_versions(pr_text)
     commit_footers = [release_as_footers(commit) for commit in commits]
     commit_versions = [keyed_release_as_versions(commit) for commit in commits]
@@ -582,21 +629,26 @@ def effective_premain_release_as(
         footers = commit_footers[index]
         if not footers:
             continue
-        if footers[0].decorated:
-            refuse_decorated_footer(footers[0])
-        versions = commit_versions[index]
-        if not versions:
-            # A keyed footer with no value states no version, so it is not the
-            # effective footer either; an older commit's still is, exactly as
-            # before this change.
-            continue
+        # This is the commit release-please selects, and footers[0] is the note
+        # it takes from it. Judge that one footer, and judge it before deriving a
+        # version from anything: a decorated footer is refused for carrying extra
+        # syntax, a continued footer for letting a folded line decide the
+        # version, and a value-less footer for stating no version at all -- each
+        # of which release-please reads as this lane's release intent. None of
+        # the three falls through to an older commit's footer or to a later
+        # footer of the same message, because release-please does not.
+        effective_footer = footers[0]
+        if effective_footer.decorated:
+            refuse_decorated_footer(effective_footer)
         enforce_rc_release_as(commits[index])
+        if not effective_footer.value:
+            refuse_value_less_footer(effective_footer)
         superseded = [
             version
             for older_versions in commit_versions[:index]
             for version in older_versions
         ]
-        return versions, superseded
+        return commit_versions[index], superseded
 
     return [], []
 
