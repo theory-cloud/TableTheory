@@ -214,6 +214,11 @@ stable_version_re = re.compile(r"^v?\d+\.\d+\.\d+$")
 rc_title_re = re.compile(r"^chore\(premain\): release \d+\.\d+\.\d+-rc(?:\.\d+)?$")
 stable_title_re = re.compile(r"^chore\(main\): release \d+\.\d+\.\d+$")
 any_rc_re = re.compile(r"\d+\.\d+\.\d+-rc(?:[.\-\w]*)?")
+# Any line that keys a Release-As footer, whatever its spacing or suffix. This
+# is deliberately looser than the footer matcher below: a line that keys
+# Release-As states release intent even when the strict matcher refuses to parse
+# it, so it must fail closed rather than be read as body prose.
+release_as_keyed_re = re.compile(r"(?im)^[ \t]*Release-As[ \t]*:(.*)$")
 
 
 def fail(message: str) -> None:
@@ -259,6 +264,29 @@ def release_as_versions(text: str) -> list[str]:
             text,
         )
     ]
+
+
+def enforce_stable_release_as(text: str) -> None:
+    """Every Release-As-keyed line must be a plain stable version.
+
+    A premain -> main promotion promotes a release candidate to stable, so its
+    body is free to name the candidate. What it may not do is *release* on one:
+    a Release-As footer is release intent, and on this lane that intent must be
+    plain stable. Only the strict matcher above is used to derive the version,
+    so a line it cannot parse (``Release-As :``, ``Release-As:`` with no space,
+    a non-numeric prerelease suffix) would otherwise slip through as prose.
+    Every keyed line is therefore checked here, and anything that is not a plain
+    stable X.Y.Z fails closed.
+    """
+    for match in release_as_keyed_re.finditer(text):
+        if stable_version_re.match(match.group(1).strip()):
+            continue
+        fail(
+            "premain -> main Release-As footers must be stable X.Y.Z; "
+            "every Release-As-keyed line must be a plain stable version "
+            "(the title and body may still name the release candidate), got "
+            f"{match.group(0).strip()!r}"
+        )
 
 
 def effective_premain_release_as(
@@ -424,16 +452,17 @@ if base == "main":
     if head != "premain":
         fail(f"main promotion PR head must be premain, got {head!r}")
     if any_rc_re.search(title):
-        fail(f"premain -> main PR title must not be RC-shaped, got {title!r}")
-    versions = release_as_versions(pr_text)
-    rc_versions = [version for version in versions if rc_version_re.match(version)]
-    if rc_versions:
         fail(
-            "premain -> main Release-As footers must be stable X.Y.Z, "
-            f"not RC-shaped ({', '.join(rc_versions)})"
+            "premain -> main PR title must not be RC-shaped, got "
+            f"{title!r}; the title must name the stable release (for example "
+            "'fix(release): promote TableTheory 7.1.0 to main for the stable "
+            "release'), and the body may cite the release candidate"
         )
-    if any_rc_re.search(pr_text):
-        fail("premain -> main PR title/body must not be RC-shaped")
+    # Body prose may name the candidate; a Release-As footer may not release on
+    # one. This replaces the whole-text refusal that failed promotions #914 and
+    # #933, and closes the same gap for footers the strict matcher cannot parse.
+    enforce_stable_release_as(pr_text)
+    versions = release_as_versions(pr_text)
     invalid = [
         version
         for version in versions
