@@ -44,14 +44,14 @@ trigger_branches() {
       in_sub = 0
       in_branches = 0
     }
-    in_on && /^[[:space:]]{2}[^[:space:]]/ {
-      in_sub = ($0 ~ "^[[:space:]]{2}" key ":[[:space:]]*($|#)")
+    in_on && /^[[:space:]][[:space:]][^[:space:]]/ {
+      in_sub = ($0 ~ "^[[:space:]][[:space:]]" key ":[[:space:]]*($|#)")
       in_branches = 0
       next
     }
-    in_on && in_sub && /^[[:space:]]{4}branches:[[:space:]]*/ {
+    in_on && in_sub && /^[[:space:]][[:space:]][[:space:]][[:space:]]branches:[[:space:]]*/ {
       rest = $0
-      sub(/^[[:space:]]{4}branches:[[:space:]]*/, "", rest)
+      sub(/^[[:space:]][[:space:]][[:space:]][[:space:]]branches:[[:space:]]*/, "", rest)
       if (rest ~ /^($|#)/) {
         in_branches = 1
       } else {
@@ -60,9 +60,9 @@ trigger_branches() {
       }
       next
     }
-    in_on && in_sub && in_branches && /^[[:space:]]{6}-/ {
+    in_on && in_sub && in_branches && /^[[:space:]][[:space:]][[:space:]][[:space:]][[:space:]][[:space:]]-/ {
       rest = $0
-      sub(/^[[:space:]]{6}-[[:space:]]*/, "", rest)
+      sub(/^[[:space:]][[:space:]][[:space:]][[:space:]][[:space:]][[:space:]]-[[:space:]]*/, "", rest)
       print rest
       next
     }
@@ -78,7 +78,7 @@ trigger_declared() {
   local key="$1" wf="$2"
   awk -v key="${key}" '
     /^[^[:space:]]/ { in_on = ($0 ~ /^on:[[:space:]]*($|#)/) }
-    in_on && $0 ~ "^[[:space:]]{2}" key ":[[:space:]]*($|#|\\{|\\[)" { found = 1 }
+    in_on && $0 ~ "^[[:space:]][[:space:]]" key ":[[:space:]]*($|#|\\{|\\[)" { found = 1 }
     END { exit found ? 0 : 1 }
   ' "${wf}"
 }
@@ -123,6 +123,42 @@ publish_push_workflows=(
   ".github/workflows/release-pr.yml"
   ".github/workflows/release.yml"
   ".github/workflows/theorycloud-tabletheory-publish.yml"
+)
+
+# The entry points that execute gates and write a record rather than verify one:
+# each one builds the digest-pinned toolchain image family, captures the closure
+# and runs every approved command. A workflow that names one is a producer, and a
+# producer is a regression however it is triggered: the record would be written by
+# the run that exists to read it, locally produced evidence would no longer be the
+# source, and the job could not finish in minutes.
+#
+# Each entry is `needle|entry point`, and the list is closed over the whole
+# producing surface, not over the two wrappers the removed producer workflow
+# happened to call:
+#   - one record writer exists, scripts/evidence/validation_evidence.py, whose
+#     `collect`, `run` and `finalize` subcommands call write_record. Its needle is
+#     the module name: that one token refuses the path form, `python3 -m
+#     validation_evidence`, and an inline import or runpy call, none of which name
+#     the file a path-shaped needle would look for;
+#   - every wrapper that reaches it is listed by basename rather than by path, so
+#     `./scripts/evidence/...` is refused as well: collect.sh (host collector),
+#     contained-collect.sh (the producing path), floor-run.sh (the floor
+#     compatibility surface), build-toolchains.sh (the image family a contained run
+#     requires before it can execute), and the contained runner in both spellings,
+#     isolated_run by module name for the same reason.
+# Verification entry points are deliberately absent: verify-gate.sh, verify.sh,
+# reuse-if-recorded.sh and check-policy.py read a record, execute no recorded
+# command and write none, and quality-gates.yml runs them on every pull request to
+# staging. Nothing else in the repository writes a record: no Makefile target
+# reaches a producer, and the policy tests write only into their own scratch trees.
+evidence_producers=(
+  "validation_evidence|scripts/evidence/validation_evidence.py"
+  "contained-collect.sh|scripts/evidence/contained-collect.sh"
+  "collect.sh|scripts/evidence/collect.sh"
+  "floor-run.sh|scripts/evidence/floor-run.sh"
+  "build-toolchains.sh|scripts/evidence/build-toolchains.sh"
+  "isolated-run.sh|scripts/contained/isolated-run.sh"
+  "isolated_run|scripts/contained/isolated_run.py"
 )
 
 is_exempt() {
@@ -261,10 +297,14 @@ for needle in dict.fromkeys(needles):
 PY
 }
 
-# The verify-only CI shape. Three properties, each failing closed:
+# The verify-only CI shape. Four properties, each failing closed:
 #   1. a push trigger is allowed only on a publish workflow;
 #   2. no workflow executes a gate command from the tracked registry;
-#   3. a workflow that verifies the record runs on pull requests to staging and
+#   3. no workflow runs an entry point that writes a record, in any spelling: the
+#      producing wrappers, and the validation_evidence module behind them, which
+#      would execute the gates the registry names without writing one of those
+#      command lines;
+#   4. a workflow that verifies the record runs on pull requests to staging and
 #      never on a promotion pull request, where release hygiene is the only
 #      allowed class.
 check_verify_only_trigger_shape() {
@@ -302,10 +342,32 @@ check_verify_only_trigger_shape() {
         failures=$((failures + 1))
       fi
     fi
+
+    local entry needle point line matched_needle matched_point
+    while IFS= read -r line; do
+      [[ -n "${line}" ]] || continue
+      # A line can satisfy several needles (collect.sh is a suffix of
+      # contained-collect.sh). Report the longest match once, because that is the
+      # most specific entry point the line names.
+      matched_needle=""
+      matched_point=""
+      for entry in "${evidence_producers[@]}"; do
+        needle="${entry%%|*}"
+        point="${entry#*|}"
+        if [[ "${line}" == *"${needle}"* ]] && (( ${#needle} > ${#matched_needle} )); then
+          matched_needle="${needle}"
+          matched_point="${point}"
+        fi
+      done
+      if [[ -n "${matched_point}" ]]; then
+        echo "${wf}: produces evidence in CI by running ${matched_point}; evidence is produced locally through the contained path and CI verifies only"
+        failures=$((failures + 1))
+      fi
+    done <<< "${runs}"
   done <<< "${workflows}"
 
   if [[ "${failures}" -eq "${failed_before}" ]]; then
-    echo "ci-verify-only-shape: PASS (push is publish-only, no gate executes in CI, verification is staging-only)"
+    echo "ci-verify-only-shape: PASS (push is publish-only, no gate executes in CI, no workflow produces evidence, verification is staging-only)"
   fi
 }
 

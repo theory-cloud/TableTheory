@@ -350,3 +350,51 @@ func TestCreationTimeLookupKeysDistinguishItems(t *testing.T) {
 	_, ok = creationTimeLookupKey("t", "createdAt", map[string]types.AttributeValue{"PK": nil}, []string{"PK"})
 	assert.False(t, ok)
 }
+
+// A key *value* that contains the identity framing must not render another
+// item's identity. Before the length prefix, `PK:"x\x00SK=S:y", SK:"z"` and
+// `PK:"x", SK:"y\x00SK=S:z"` rendered byte-identical identities, so only the
+// first key was read and the second item was written with the first item's
+// stored creation time instead of its own.
+func TestReproROW09KeyFramingInsideAValueKeepsIdentitiesDistinct(t *testing.T) {
+	first := map[string]types.AttributeValue{
+		"PK": &types.AttributeValueMemberS{Value: "x\x00SK=S:y"},
+		"SK": &types.AttributeValueMemberS{Value: "z"},
+	}
+	second := map[string]types.AttributeValue{
+		"PK": &types.AttributeValueMemberS{Value: "x"},
+		"SK": &types.AttributeValueMemberS{Value: "y\x00SK=S:z"},
+	}
+
+	firstKey, ok := creationTimeLookupKey("t", "createdAt", first, []string{"PK", "SK"})
+	require.True(t, ok)
+	secondKey, ok := creationTimeLookupKey("t", "createdAt", second, []string{"PK", "SK"})
+	require.True(t, ok)
+	assert.NotEqual(t, firstKey, secondKey,
+		"two distinct items must not share a creation-time identity")
+
+	// The binary form needs no NUL in an S value to collide: any byte sequence
+	// renders verbatim, so the same framing test applies to B key values.
+	binaryFirst := map[string]types.AttributeValue{
+		"PK": &types.AttributeValueMemberB{Value: []byte("x\x00SK=B:y")},
+		"SK": &types.AttributeValueMemberS{Value: "z"},
+	}
+	binarySecond := map[string]types.AttributeValue{
+		"PK": &types.AttributeValueMemberB{Value: []byte("x")},
+		"SK": &types.AttributeValueMemberS{Value: "y"},
+	}
+	binaryFirstKey, ok := creationTimeLookupKey("t", "createdAt", binaryFirst, []string{"PK", "SK"})
+	require.True(t, ok)
+	binarySecondKey, ok := creationTimeLookupKey("t", "createdAt", binarySecond, []string{"PK", "SK"})
+	require.True(t, ok)
+	assert.NotEqual(t, binaryFirstKey, binarySecondKey,
+		"two distinct binary-keyed items must not share a creation-time identity")
+
+	// Distinct identities still collapse for the same key, in any name order.
+	repeated, ok := creationTimeLookupKey("t", "createdAt", map[string]types.AttributeValue{
+		"SK": &types.AttributeValueMemberS{Value: "z"},
+		"PK": &types.AttributeValueMemberS{Value: "x\x00SK=S:y"},
+	}, []string{"PK", "SK"})
+	require.True(t, ok)
+	assert.Equal(t, firstKey, repeated)
+}

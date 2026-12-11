@@ -17,11 +17,18 @@ source scripts/lib/retry.sh
 while IFS= read -r mod; do
   dir="$(dirname "${mod}")"
   echo "==> govulncheck: ${dir}"
-  # govulncheck queries vuln.go.dev on every run and has no retry of its own;
+  # govulncheck reads its database from a fixed default and has no environment
+  # variable for it, so the origin is passed explicitly: GOVULNDB when the caller
+  # declares one (a contained run pins it at its replay authority, where the
+  # advisory data was captured and hashed during provisioning), and the tool's own
+  # public database otherwise.
+  #
+  # govulncheck queries that database on every run and has no retry of its own;
   # absorb a bounded transient window and keep failing closed afterwards.
   (
     cd "${dir}"
-    theorydb_retry_bounded 3 5 "govulncheck(${dir})" -- govulncheck ./...
+    theorydb_retry_bounded 3 5 "govulncheck(${dir})" -- \
+      govulncheck -db "${GOVULNDB:-https://vuln.go.dev}" ./...
   )
 done <<< "${mods}"
 

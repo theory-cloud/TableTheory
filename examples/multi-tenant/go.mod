@@ -2,7 +2,7 @@ module github.com/theory-cloud/tabletheory/v7/examples/multi-tenant
 
 go 1.27
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/aws/aws-lambda-go v1.55.1
@@ -12,7 +12,7 @@ require (
 	github.com/rs/cors v1.11.1
 	github.com/stretchr/testify v1.12.1
 	github.com/theory-cloud/tabletheory/v7 v7.0.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 )
 
 require (

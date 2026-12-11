@@ -50,13 +50,18 @@ run:
 token:
 	go run ./cmd/token -base-url $(or $(BASE_URL),http://127.0.0.1:8080) -org $(ORG) -email $(EMAIL) -password $(PASSWORD)
 
-# Run tests
+# Run tests.
+#
+# Each package declares its own table namespace in TestMain, so the packages
+# create and delete different tables and a bare `go test ./...` is safe. -p 1 is
+# kept because it is the cheapest scheduling against one shared local backend, and
+# the repository's example-integration lane runs the same way.
 test:
 	AWS_ENDPOINT_URL=http://localhost:8000 \
 	AWS_REGION=us-east-1 \
 	AWS_ACCESS_KEY_ID=dummy \
 	AWS_SECRET_ACCESS_KEY=dummy \
-	go test -v ./...
+	go test -p 1 -v ./...
 
 # Run specific test
 test-one:
@@ -64,7 +69,7 @@ test-one:
 	AWS_REGION=us-east-1 \
 	AWS_ACCESS_KEY_ID=dummy \
 	AWS_SECRET_ACCESS_KEY=dummy \
-	go test -v -run $(TEST) ./...
+	go test -p 1 -v -run $(TEST) ./...
 
 # Clean up. `rm -rf bin` without a trailing slash removes a symlinked bin
 # instead of resolving through it, and the cd anchors the delete to this example

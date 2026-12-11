@@ -14,22 +14,10 @@
     }
   },
   "proofProfiles": {
-    "default": {
-      "description": "Approved producing host for portable source, packaging and suite proof; Go pin, Node 24, Python 3.14 on macOS arm64",
-      "environment": {
-        "go": "go1.27.4",
-        "node": "24",
-        "python": "3.14",
-        "platform": {
-          "os": "darwin",
-          "arch": "arm64"
-        }
-      }
-    },
     "floor-node22": {
       "description": "Node 22 runtime-floor proof for the TypeScript package and its integration suite, produced in a digest-pinned Linux arm64 container",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "22",
         "python": "3.14",
         "platform": {
@@ -41,7 +29,7 @@
     "floor-node26": {
       "description": "Node 26 runtime-floor proof for the TypeScript package, its integration suite and a clean-consumer install of the packed tarball, produced in a digest-pinned Linux arm64 container",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "26",
         "python": "3.14",
         "platform": {
@@ -53,7 +41,7 @@
     "floor-py3.12": {
       "description": "Python 3.12 runtime-floor proof for the Python package and its integration suite, produced in a digest-pinned Linux arm64 container",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.12",
         "platform": {
@@ -65,7 +53,7 @@
     "floor-py3.15": {
       "description": "Python 3.15 runtime-floor proof for the Python package, its integration suite and a clean-consumer install of the built wheel, produced in a digest-pinned Linux arm64 container",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.15",
         "platform": {
@@ -75,9 +63,9 @@
       }
     },
     "linux-arm64": {
-      "description": "Linux arm64 producer for the Go integration suite against digest-pinned DynamoDB Local; a record under this profile is labelled Linux and never substitutes for the macOS default",
+      "description": "Contained producing profile: the gate executes inside the digest-pinned Linux arm64 toolchain image with no host home, no container socket, no ambient credential and no route off the host. The recorded environment is the container's own probe.",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.14",
         "platform": {
@@ -209,7 +197,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Catch-all rubric gate used by the staging required context: it composes independently produced records and executes only the rubric-unique checks",
       "resource": "repo-write",
@@ -236,7 +224,8 @@
           },
           "consumeLog": true
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "unit": {
       "kind": "source",
@@ -246,7 +235,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Cross-language unit suite: Go unit tests with the race detector, TypeScript unit tests, Python unit tests",
       "resource": "repo-write",
@@ -274,7 +263,8 @@
             "scripts/verify-unit-tests.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "integration": {
       "kind": "source",
@@ -284,7 +274,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Cross-language integration and contract suite against digest-pinned DynamoDB Local: Go integration, TypeScript integration, Python integration, shared contract tests",
       "resources": [
@@ -302,9 +292,16 @@
         "ts/",
         "py/",
         "contract-tests/",
+        "examples/",
         "docker-compose.yml",
         "Makefile",
         "scripts/verify-integration-tests.sh",
+        "scripts/verify-example-integration.sh",
+        "scripts/example-integration-lanes.txt",
+        "scripts/example-integration-exemptions.txt",
+        "scripts/example_integration_lanes.py",
+        "scripts/test-example-integration-lane-policy.sh",
+        "scripts/fixtures/example-integration-lanes/",
         "scripts/verify-typescript-integration.sh",
         "scripts/verify-python-integration.sh",
         "scripts/verify-contract-tests.sh",
@@ -321,7 +318,8 @@
             "scripts/verify-integration-tests.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "coverage": {
       "kind": "source",
@@ -331,7 +329,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Coverage measurement and raise-only thresholds across Go, TypeScript and Python, plus the offline Go unit coverage profile",
       "resource": "repo-write",
@@ -366,7 +364,8 @@
             "scripts/verify-coverage.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "format": {
       "kind": "source",
@@ -376,7 +375,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Canonical formatting: gofmt, the TypeScript format check and ruff format",
       "resource": "cpu",
@@ -399,7 +398,8 @@
             "scripts/verify-formatting.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "lint": {
       "kind": "source",
@@ -409,7 +409,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Canonical lint: golangci-lint with the tracked config, the TypeScript ESLint run and ruff check",
       "resource": "cpu",
@@ -434,7 +434,8 @@
             "scripts/verify-lint.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "builds": {
       "kind": "source",
@@ -444,7 +445,7 @@
         "python"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
       "description": "Package and module builds: Go modules and semantic import version, TypeScript build and typecheck, Python wheel build, branch version alignment, CDK synth",
       "resources": [
@@ -480,7 +481,8 @@
             "scripts/verify-builds.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "ts": {
       "kind": "source",
@@ -489,7 +491,7 @@
         "platform"
       ],
       "profiles": [
-        "default",
+        "linux-arm64",
         "floor-node22",
         "floor-node26"
       ],
@@ -556,7 +558,8 @@
             "ts"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "py": {
       "kind": "source",
@@ -566,7 +569,7 @@
         "platform"
       ],
       "profiles": [
-        "default",
+        "linux-arm64",
         "floor-py3.12",
         "floor-py3.15"
       ],
@@ -639,7 +642,8 @@
             "py"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "go-integration": {
       "kind": "source",
@@ -676,7 +680,8 @@
             "scripts/verify-go-integration.sh"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     },
     "examples-local": {
       "kind": "source",
@@ -687,11 +692,10 @@
         "platform"
       ],
       "profiles": [
-        "default"
+        "linux-arm64"
       ],
-      "description": "Local examples harness: every classified example runs against the checked-in, digest-pinned local profile and asserts its real outcome",
+      "description": "Local examples harness: every classified example against the digest-pinned local backend topology, with Lambda handlers executed under the runtime interface emulator inside the contained toolchain image",
       "resources": [
-        "docker",
         "repo-write",
         "network"
       ],
@@ -717,7 +721,8 @@
             "examples-local"
           ]
         }
-      ]
+      ],
+      "runner": "isolated"
     }
   }
 }

@@ -68,6 +68,7 @@ groups:
   - label: FaceTheory
     items:
       - { id: face-isr-schema,       title: ISR Cache Schema,        url: /facetheory/isr-cache-schema/,      icon: database }
+      - { id: face-isr-creation,     title: ISR Creation Accounting,  url: /facetheory/isr-creation-accounting/, icon: layers }
       - { id: face-isr-tx,           title: ISR Transaction Recipes, url: /facetheory/isr-transaction-recipes/, icon: shuffle }
       - { id: face-isr-idempotency,  title: ISR Idempotency,         url: /facetheory/isr-idempotency/,       icon: repeat }
       - { id: face-ttl,              title: TTL Cache Patterns,      url: /facetheory/ttl-cache-patterns/,    icon: hourglass }
@@ -214,6 +215,7 @@ url_to_id:
   /features/encryption/:                   feature-encryption
   /features/transactions/:                 feature-transactions
   /facetheory/isr-cache-schema/:           face-isr-schema
+  /facetheory/isr-creation-accounting/:    face-isr-creation
   /facetheory/isr-transaction-recipes/:    face-isr-tx
   /facetheory/isr-idempotency/:            face-isr-idempotency
   /facetheory/ttl-cache-patterns/:         face-ttl

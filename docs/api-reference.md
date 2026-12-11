@@ -99,6 +99,7 @@ type Param struct{ ... }
 type Query interface{ ... }
 type RetryPolicy struct{ ... }
     func DefaultRetryPolicy() *RetryPolicy
+type TableOwnershipReporter interface{ ... }
 type TransactCondition struct{ ... }
 type TransactConditionKind string
     const TransactConditionKindField TransactConditionKind = "field" ...
@@ -359,6 +360,7 @@ type GSIUpdatePlan struct{ ... }
 type Manager struct{ ... }
     func NewManager(session *session.Session, registry *model.Registry) *Manager
 type ModelTransformFunc interface{}
+type TableCreation struct{ ... }
 type TableOption func(*dynamodb.CreateTableInput)
     func WithBillingMode(mode types.BillingMode) TableOption
     func WithGSICreate(indexName string, partitionKey string, sortKey string, ...) TableOption

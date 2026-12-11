@@ -86,6 +86,27 @@ type TypedExtendedDB interface {
 	CreateTableWithOptions(model any, opts ...schema.TableOption) error
 }
 
+// TableOwnershipReporter is an additive extension interface for explicit
+// created-versus-existing table identity. It is intentionally separate from
+// DB/ExtendedDB so existing mocks and implementations of those exported
+// interfaces remain source-compatible.
+//
+// CreateTable deliberately returns a nil error for a table that already exists,
+// because a repeated create is a no-op rather than a failure. That makes the
+// error useless as an ownership signal: a caller that reads ownership off it
+// claims every table it touches, including one an earlier run, another lane, or
+// a foreign holder created. A caller that deletes what it created asks this
+// interface instead, and a value that does not implement it confers no
+// ownership at all - the fail-closed answer, because the cost of being wrong is
+// deleting somebody else's table.
+type TableOwnershipReporter interface {
+	// CreateTableWithOwnership creates the model's table and reports whether
+	// this call created it or found it already there. schema.TableCreation's
+	// Created field is true only for a create this call performed and
+	// confirmed.
+	CreateTableWithOwnership(model any, opts ...schema.TableOption) (schema.TableCreation, error)
+}
+
 // TransactGetter is an additive extension interface for DynamoDB TransactGetItems
 // support. It is intentionally separate from DB/ExtendedDB so existing mocks and
 // implementations of those exported interfaces remain source-compatible.

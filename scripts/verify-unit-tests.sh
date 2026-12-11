@@ -11,12 +11,19 @@ if bash scripts/evidence/reuse-if-recorded.sh unit; then
   exit 0
 fi
 
+# The root Go suite compiles this repository's TypeScript: the detached-work
+# scanner loads the TypeScript compiler from ts/. That dependency tree is part of
+# this gate's inputs, and it used to be ambient host state - a checkout where
+# `npm ci` had run at some point. A contained run starts from a fresh clone, so the
+# tree is installed here, by the same script the ts gate uses, before the suite that
+# needs it runs.
+if [[ -f "ts/package.json" && ! -d "ts/node_modules" ]]; then
+  bash scripts/verify-typescript-deps.sh
+fi
+
 make test-unit
 
 if [[ -f "ts/package.json" ]]; then
-  if [[ ! -d "ts/node_modules" ]]; then
-    bash scripts/verify-typescript-deps.sh
-  fi
   npm --prefix ts run test:unit
 fi
 

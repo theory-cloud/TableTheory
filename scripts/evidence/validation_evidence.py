@@ -165,7 +165,14 @@ COMMAND_KEYS = {
     "inputsDigest",
     "executed",
     "reused",
+    "contained",
 }
+
+# A record states which runner executed each command. The declaration is data
+# rather than prose, so a record cannot describe an isolated execution without
+# naming the image, toolchain lock, phase, and service topology that performed
+# it, and cannot claim a containment level the runner does not implement.
+CONTAINED_RUNNERS = {"isolated"}
 
 
 class EvidenceError(Exception):
@@ -1287,6 +1294,178 @@ class ResourcePool:
             self._semaphores[name].release()
 
 
+class ContainedRunner:
+    """Execute every approved command through the isolated runner.
+
+    The collector used to start gate commands as child processes of the trusted
+    host: the steward's environment, real ``$HOME``, a reachable container socket
+    and unrestricted egress. It now delegates to
+    ``scripts/contained/isolated_run.py``, so
+
+    * the command runs in the profile's digest-pinned toolchain image;
+    * the container is attached to the encoded internal network only, and the
+      only origin it can reach is the declared replay authority;
+    * the recorded ``environment`` is the container's own probe, not the host's;
+    * the log, the exit code and the consume log the collector binds all come from
+      that contained execution.
+
+    Delegation is not optional and has no fallback: a missing runner, an unbuilt
+    image, an unpinned image, a failed isolation probe or an unprovisioned replay
+    request is refused by name rather than executed here.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        registry: Registry,
+        phase: str = "execute",
+        state_root: Path | None = None,
+        closure: Path | None = None,
+        runner: Path | None = None,
+    ) -> None:
+        self.root = root
+        self.registry = registry
+        self.phase = phase
+        # The runner is a separate program with a small CLI, and the collector is
+        # its client. Naming it here (rather than inlining a container call) is what
+        # lets the collector's own policy tests exercise this client hermetically,
+        # with a test double, on a machine that has no container runtime.
+        self.runner = Path(runner) if runner else root / "scripts" / "contained" / "isolated_run.py"
+        if not self.runner.is_file():
+            raise EvidenceError("contained runner is missing: " + str(self.runner))
+        if state_root is None:
+            parent = Path(os.path.expandvars("${HOME}/.tabletheory-isolated")).expanduser()
+            parent.mkdir(parents=True, exist_ok=True)
+            state_root = Path(tempfile.mkdtemp(prefix="collection-", dir=str(parent)))
+        self.state_root = Path(state_root)
+        self.closure = Path(closure) if closure else self.state_root / "closure"
+        self._states: dict[str, dict[str, Any]] = {}
+        self._environments: dict[str, dict[str, Any]] = {}
+
+    def _invoke(self, argv: list[str], label: str) -> dict[str, Any]:
+        completed = subprocess.run(
+            [sys.executable, str(self.runner), *argv],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or "").strip() or (completed.stdout or "").strip()
+            raise EvidenceError(
+                f"contained runner refused to {label}: " + detail[-1500:]
+            )
+        try:
+            return json.loads(completed.stdout)
+        except ValueError:
+            raise EvidenceError(
+                f"contained runner returned no result for {label}: "
+                + (completed.stdout or "").strip()[-1500:]
+            )
+
+    def state_for(self, profile_id: str) -> dict[str, Any]:
+        if profile_id in self._states:
+            return self._states[profile_id]
+        state_dir = self.state_root / ("state-" + profile_id)
+        state = self._invoke(
+            [
+                "prepare",
+                "--profile",
+                profile_id,
+                "--state",
+                str(state_dir),
+                "--closure",
+                str(self.closure),
+                "--phase",
+                self.phase,
+            ],
+            f"prepare profile {profile_id}",
+        )
+        self._states[profile_id] = state
+        return state
+
+    def environment(self, profile_id: str) -> dict[str, Any]:
+        """The container's own probe of the environment its commands run in."""
+        if profile_id in self._environments:
+            return self._environments[profile_id]
+        state = self.state_for(profile_id)
+        result = self._invoke(
+            ["probe", "--state", str(self.state_root / ("state-" + profile_id))],
+            f"probe profile {profile_id}",
+        )
+        observed = result.get("environment")
+        if not isinstance(observed, dict):
+            raise EvidenceError(f"contained probe for profile {profile_id} reported no environment")
+        declared = profile_environment(self.registry, profile_id)
+        mismatch = environment_mismatch(observed, declared, list(ENVIRONMENT_DIMENSIONS))
+        if mismatch:
+            raise EvidenceError(
+                f"contained toolchain for profile {profile_id} does not satisfy the tracked "
+                f"declaration: {mismatch} (image {state.get('image', {}).get('ref', '?')})"
+            )
+        self._environments[profile_id] = observed
+        return observed
+
+    def finalize_closure(self) -> dict[str, Any]:
+        """Pin the captured closure so the execute phase can only replay it."""
+        states = sorted(self.state_root.glob("state-*"))
+        if not states:
+            raise EvidenceError("no captured state to finalize")
+        pinned: dict[str, Any] = {}
+        for state_dir in states:
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(self.runner),
+                    "finalize-closure",
+                    "--state",
+                    str(state_dir),
+                ],
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if completed.returncode != 0:
+                raise EvidenceError(
+                    "the captured closure could not be pinned: "
+                    + ((completed.stderr or "").strip() or (completed.stdout or "").strip())[-1000:]
+                )
+            pinned.update(json.loads(completed.stdout))
+        return pinned
+
+    def run(
+        self,
+        gate_id: str,
+        profile_id: str,
+        argv: list[str],
+        extra_env: dict[str, str],
+        log_path: Path,
+        consume_log: str | None = None,
+    ) -> dict[str, Any]:
+        state = self.state_for(profile_id)
+        command = [
+            "exec",
+            "--state",
+            str(self.state_root / ("state-" + profile_id)),
+            "--gate",
+            gate_id,
+            "--phase",
+            self.phase,
+            "--argv",
+            json.dumps(argv),
+            "--log",
+            str(log_path),
+        ]
+        for key, value in sorted(extra_env.items()):
+            command += ["--env", f"{key}={value}"]
+        if consume_log:
+            command += ["--consume-log", consume_log]
+        result = self._invoke(command, f"execute {gate_id}")
+        result["state"] = state
+        return result
+
+
 def execute_command(
     root: Path,
     registry: Registry,
@@ -1296,7 +1475,22 @@ def execute_command(
     processes: ProcessRegistry,
     cancel: threading.Event,
     extra_env: dict[str, str] | None = None,
+    executor: ContainedRunner | None = None,
+    profile_id: str = "default",
 ) -> dict[str, Any]:
+    """Execute one approved command in the contained runner.
+
+    There is no host fallback. The previous implementation started the command as
+    a child of this process, which is exactly the property the isolation contract
+    forbids: the command would inherit the steward's ambient environment, home and
+    (if it asked) a container socket. Passing ``executor`` is therefore required,
+    and a caller that has none is refused rather than downgraded.
+    """
+    if executor is None:
+        raise EvidenceError(
+            f"gate {gate_id} command {command['id']} has no contained runner; "
+            "evidence is never produced by executing an approved command on the host"
+        )
     if cancel.is_set():
         raise RunCancelled()
     started = utc_now()
@@ -1304,66 +1498,55 @@ def execute_command(
     log_directory.mkdir(parents=True, exist_ok=True)
     log_name = f"{gate_id}-{command['id']}-{started.strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}.log"
     log_path = log_directory / log_name
-    env = os.environ.copy()
-    env.update(command_environment({}, command))
+    env = command_environment({}, command)
     if extra_env:
         env.update(extra_env)
-    consume_log_path: Path | None = None
+    consume_relative: str | None = None
     if command.get("consumeLog"):
-        handle_fd, consume_name = tempfile.mkstemp(
-            prefix=f".consumed-{gate_id}-", suffix=".log", dir=log_directory
-        )
-        os.close(handle_fd)
-        consume_log_path = Path(consume_name)
-        env["TABLE_THEORY_EVIDENCE_CONSUME_LOG"] = str(consume_log_path)
-    print(f"validation-evidence: running gate={gate_id} command={command['id']}", file=sys.stderr)
-    with log_path.open("wb") as handle:
-        process = subprocess.Popen(
-            command["argv"],
-            cwd=root,
-            stdout=handle,
-            stderr=subprocess.STDOUT,
-            shell=False,
-            start_new_session=True,
-            env=env,
-        )
-        processes.add(process)
-        if cancel.is_set():
-            try:
-                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
-        try:
-            exit_code = process.wait()
-        finally:
-            processes.remove(process)
+        consume_relative = f".tt-cache/consumed-{gate_id}-{command['id']}.log"
+        env["TABLE_THEORY_EVIDENCE_CONSUME_LOG"] = "/work/" + consume_relative
+    result = executor.run(
+        gate_id=gate_id,
+        profile_id=profile_id,
+        argv=list(command["argv"]),
+        extra_env=env,
+        log_path=log_path,
+        consume_log=consume_relative,
+    )
     if cancel.is_set():
         raise RunCancelled()
+    exit_code = int(result.get("exitCode", 1))
     finished = utc_now()
-    result: dict[str, Any] = {
+    entry: dict[str, Any] = {
         "id": command["id"],
         "argv": command["argv"],
         "exitCode": exit_code,
-        "startedAt": format_timestamp(started),
-        "finishedAt": format_timestamp(finished),
+        "startedAt": result.get("startedAt") or format_timestamp(started),
+        "finishedAt": result.get("finishedAt") or format_timestamp(finished),
         "durationSeconds": round((finished - started).total_seconds(), 3),
         "logDigest": sha256_bytes(log_path.read_bytes()),
         "logRef": str(log_path.relative_to(root)),
         "executed": True,
         "reused": False,
+        "contained": {
+            "runner": "isolated",
+            "profile": profile_id,
+            "image": (result.get("image") or {}).get("ref", ""),
+            "imageId": (result.get("image") or {}).get("id", ""),
+            "toolchainLock": (result.get("image") or {}).get("lockDigest", ""),
+            "phase": result.get("phase", ""),
+            "services": [service.get("name") for service in result.get("services", [])],
+            "isolationProbeLogSha256": (result.get("probe") or {}).get("logSha256", ""),
+        },
     }
-    if consume_log_path is not None:
-        consumed = parse_consumed_log(consume_log_path)
-        result["_consumed"] = consumed
-        try:
-            consume_log_path.unlink()
-        except FileNotFoundError:
-            pass
+    consumed_path = result.get("consumeLog")
+    if consumed_path:
+        entry["_consumed"] = parse_consumed_log(Path(consumed_path))
     print(
         f"validation-evidence: gate={gate_id} command={command['id']} exit={exit_code}",
         file=sys.stderr,
     )
-    return result
+    return entry
 
 
 def parse_consumed_log(path: Path) -> list[dict[str, str]]:
@@ -1477,6 +1660,7 @@ def execute_gate_commands(
     environment: dict[str, Any],
     processes: ProcessRegistry,
     cancel: threading.Event,
+    executor: ContainedRunner | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], int, int, list[str]]:
     """Execute (or reuse) a plan's commands and return the honest command entries."""
     command_entries: list[dict[str, Any]] = []
@@ -1511,6 +1695,8 @@ def execute_gate_commands(
             processes=processes,
             cancel=cancel,
             extra_env=extra_env,
+            executor=executor,
+            profile_id=plan.profile_id,
         )
         consumed.extend(entry.pop("_consumed", []))
         entry["inputsDigest"] = command_plan.inputs_digest
@@ -1617,6 +1803,7 @@ def run_gate_plan(
     processes: ProcessRegistry,
     cancel: threading.Event,
     reviews: list[dict[str, str]],
+    executor: "ContainedRunner | None" = None,
 ) -> GateRunResult:
     commands, consumed, _executed, _reused, failures = execute_gate_commands(
         root=root,
@@ -1625,6 +1812,7 @@ def run_gate_plan(
         environment=environment,
         processes=processes,
         cancel=cancel,
+        executor=executor,
     )
     verdict = "FAIL" if failures else "PASS"
     reason = ("command failed: " + ", ".join(failures)) if failures else ""
@@ -1653,12 +1841,20 @@ class Scheduler:
         max_workers: int,
         cancel: threading.Event,
         processes: ProcessRegistry,
+        executor: "ContainedRunner | None" = None,
     ) -> None:
         self.root = root
         self.registry = registry
         self.snapshot = snapshot
+        # One probe per producing profile: a gate's recorded environment is the
+        # container it actually ran in, so a floor and the default gate in the
+        # same collection must not share a single host-wide probe.
+        self.environments = environment if isinstance(environment, dict) and all(
+            isinstance(value, dict) for value in environment.values()
+        ) else {}
         self.environment = environment
         self.reviews = reviews
+        self.executor = executor
         self.max_workers = max_workers
         self.cancel = cancel
         self.processes = processes
@@ -1716,16 +1912,20 @@ class Scheduler:
                     acquired = self.pool.acquire(plan.resources)
                     if acquired is None:
                         continue
+                    gate_environment = (
+                        self.environments.get(plan.gate_id) if self.environments else self.environment
+                    )
                     future = executor.submit(
                         run_gate_plan,
                         self.root,
                         self.registry,
                         plan,
                         self.snapshot,
-                        self.environment,
+                        gate_environment,
                         self.processes,
                         self.cancel,
                         self.reviews,
+                        self.executor,
                     )
                     futures[future] = (gate_id, acquired)
                     del pending[gate_id]
@@ -1820,26 +2020,32 @@ def require_live_environment(
     registry: Registry,
     gate_ids: list[str],
     profile_ids: dict[str, str],
-    environment: dict[str, Any],
+    environments: dict[str, Any],
 ) -> None:
-    """Refuse to collect a profile the live host does not actually satisfy.
+    """Refuse to collect a profile the executing toolchain does not satisfy.
 
-    This is what makes a receipt's environment truthful: a Node 24 host cannot
-    record the Node 22 floor, and ambient Python 3.15 cannot record the tracked
-    Python 3.14 profile.
+    The environment a record binds is the one the command ran in, so this compares
+    the *container's* probe against the tracked declaration. A Node 24 image
+    cannot record the Node 22 floor, and an image whose Python major drifted
+    cannot record the tracked Python profile: both are refused rather than
+    relabelled.
     """
     mismatches: list[str] = []
     for gate_id in gate_ids:
         dimensions = environment_dimensions(registry.gates[gate_id], gate_id)
         declared = profile_environment(registry, profile_ids[gate_id])
+        environment = environments.get(gate_id)
+        if not isinstance(environment, dict):
+            mismatches.append(f"{gate_id}: no contained probe was taken for its profile")
+            continue
         mismatch = environment_mismatch(environment, declared, dimensions)
         if mismatch:
             mismatches.append(f"{gate_id} (profile {profile_ids[gate_id]}): {mismatch}")
     if mismatches:
         raise EvidenceError(
-            "live environment does not satisfy the requested proof profile: "
+            "the contained toolchain does not satisfy the requested proof profile: "
             + "; ".join(mismatches[:5])
-            + " (select the governed toolchain for that profile before collecting)"
+            + " (build the profile's toolchain image with scripts/evidence/build-toolchains.sh)"
         )
 
 
@@ -1868,7 +2074,7 @@ def collect(args: argparse.Namespace) -> int:
                 print(
                     f"validation-evidence: gate={gate_id} action=skipped "
                     f"(no default profile; collect it with "
-                    f"scripts/evidence/floor-run.sh --profile {allowed[0]})",
+                    f"scripts/evidence/collect.sh --all --profile {allowed[0]})",
                     file=sys.stderr,
                 )
                 continue
@@ -1882,10 +2088,37 @@ def collect(args: argparse.Namespace) -> int:
         raise EvidenceError(f"working tree must be clean before collecting evidence (dirty: {preview})")
 
     reviews = [{"ref": ref, "kind": "review-reference"} for ref in args.review_ref]
-    environment = probe_environment()
-    require_live_environment(registry, gate_ids, profile_ids, environment)
+    phase = str(getattr(args, "phase", "execute"))
+    executor = ContainedRunner(
+        root,
+        registry,
+        phase=phase,
+        state_root=getattr(args, "state_dir", None),
+        closure=getattr(args, "closure", None),
+        runner=getattr(args, "runner", None),
+    )
+    # The environment bound to a record is the probe of the container that ran the
+    # command, so it is taken per producing profile rather than once per host.
+    environments: dict[str, dict[str, Any]] = {}
+    for gate_id in gate_ids:
+        gate = registry.gates[gate_id]
+        if str(gate.get("runner", "isolated")) != "isolated":
+            # There is one approved runner. A gate that names another one is
+            # refused by name rather than executed here, because "which runner"
+            # is the whole of the isolation claim a record makes.
+            raise EvidenceError(
+                f"gate {gate_id} declares runner {gate.get('runner')!r}; the only approved "
+                "runner is 'isolated'"
+            )
+        environments[gate_id] = executor.environment(profile_ids[gate_id])
+    require_live_environment(registry, gate_ids, profile_ids, environments)
     before = load_snapshot(root, registry)
-    plans = build_plans(root, registry, gate_ids, before, profile_ids, force=args.force)
+    # A capture run exists to populate the replay closure: it re-executes every
+    # command instead of reusing a record, and a command that fails still leaves
+    # the closure it produced for the execute phase to judge.
+    plans = build_plans(
+        root, registry, gate_ids, before, profile_ids, force=args.force or phase == "capture"
+    )
 
     if args.dry_run:
         print_plan(plans, registry)
@@ -1894,6 +2127,43 @@ def collect(args: argparse.Namespace) -> int:
             "validation-evidence: dry-run "
             f"gates={len(plans)} verified={len(verified)} would-execute={len(plans) - len(verified)}"
         )
+        return EXIT_PASS
+
+    if phase == "capture":
+        # The capture phase may reach the declared origins through the replay
+        # authority; it produces the closure the execute phase is confined to and
+        # writes no record, because a record is a statement about an execution
+        # that could not reach the network at all.
+        failures: list[str] = []
+        for plan in plans:
+            try:
+                commands, _consumed, _executed, _reused, command_failures = execute_gate_commands(
+                    root=root,
+                    registry=registry,
+                    plan=plan,
+                    environment=environments[plan.gate_id],
+                    processes=ProcessRegistry(),
+                    cancel=threading.Event(),
+                    executor=executor,
+                )
+            except RunCancelled:
+                raise EvidenceError("capture run was cancelled")
+            failures.extend(f"{plan.gate_id}/{item}" for item in command_failures)
+            print(
+                "validation-evidence: capture "
+                f"gate={plan.gate_id} profile={plan.profile_id} commands={len(commands)} "
+                f"failed={len(command_failures)}",
+                file=sys.stderr,
+            )
+        pinned = executor.finalize_closure()
+        print(
+            "validation-evidence: capture summary "
+            f"gates={len(plans)} failedCommands={len(failures)} "
+            f"closure={pinned.get('digest', '?')} entries={pinned.get('entries', 0)} "
+            f"state={executor.state_root}"
+        )
+        for item in failures[:20]:
+            print(f"validation-evidence: capture-failure {item}", file=sys.stderr)
         return EXIT_PASS
 
     cancel = threading.Event()
@@ -1926,11 +2196,12 @@ def collect(args: argparse.Namespace) -> int:
                 root=root,
                 registry=registry,
                 snapshot=before,
-                environment=environment,
+                environment=environments,
                 reviews=reviews,
                 max_workers=max_workers,
                 cancel=cancel,
                 processes=processes,
+                executor=executor,
             )
             summary.executed = scheduler.run(to_run)
         if cancel.is_set():
@@ -1993,6 +2264,48 @@ def collect(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     return code
+
+
+def validate_contained_declaration(declaration: Any, command_id: str, profile_id: str) -> None:
+    """Fail closed on a containment claim the producing run cannot back."""
+    label = f"recorded command {command_id!r} containment"
+    if not isinstance(declaration, dict):
+        raise EvidenceError(f"{label} declaration is missing")
+    extra = set(declaration) - {
+        "runner",
+        "profile",
+        "image",
+        "imageId",
+        "toolchainLock",
+        "phase",
+        "services",
+        "isolationProbeLogSha256",
+    }
+    if extra:
+        raise EvidenceError(f"{label} declaration has unknown keys: {', '.join(sorted(extra))}")
+    runner = declaration.get("runner")
+    if runner not in CONTAINED_RUNNERS:
+        raise EvidenceError(f"{label} names unknown runner {runner!r}")
+    if declaration.get("profile") != profile_id:
+        raise EvidenceError(
+            f"{label} profile {declaration.get('profile')!r} does not match proof profile {profile_id!r}"
+        )
+    # An isolated claim is only credible with the image, lock, phase, service
+    # topology, and isolation-probe log that produced the command.
+    for key in ("image", "imageId", "toolchainLock", "phase", "isolationProbeLogSha256"):
+        if not isinstance(declaration.get(key), str) or not declaration.get(key):
+            raise EvidenceError(f"{label} is missing {key} for an isolated run")
+    if not declaration["imageId"].startswith("sha256:"):
+        raise EvidenceError(f"{label} image id is not a digest")
+    if not DIGEST_RE.fullmatch(declaration["toolchainLock"]):
+        raise EvidenceError(f"{label} toolchain lock digest is malformed")
+    if not DIGEST_RE.fullmatch(declaration["isolationProbeLogSha256"]):
+        raise EvidenceError(f"{label} isolation probe log digest is malformed")
+    if declaration["phase"] not in {"capture", "execute"}:
+        raise EvidenceError(f"{label} names unknown phase {declaration['phase']!r}")
+    services = declaration.get("services")
+    if not isinstance(services, list) or not all(isinstance(item, str) and item for item in services):
+        raise EvidenceError(f"{label} service topology is malformed")
 
 
 def validate_record_shape(
@@ -2079,6 +2392,7 @@ def validate_record_shape(
             raise EvidenceError(f"recorded command {expected['id']!r} log digest is malformed")
         if not DIGEST_RE.fullmatch(str(recorded.get("inputsDigest", ""))):
             raise EvidenceError(f"recorded command {expected['id']!r} inputs digest is malformed")
+        validate_contained_declaration(recorded.get("contained"), expected["id"], profile_id)
         started = parse_timestamp(recorded.get("startedAt"), f"command {expected['id']} startedAt")
         finished = parse_timestamp(recorded.get("finishedAt"), f"command {expected['id']} finishedAt")
         if finished < started:
@@ -2326,7 +2640,14 @@ def run_gate(args: argparse.Namespace) -> int:
             "(the CI fallback path always does)"
         )
     generated_delta = gate.get("kind") == "generated-delta"
-    environment = probe_environment()
+    executor = ContainedRunner(
+        root,
+        registry,
+        state_root=getattr(args, "state_dir", None),
+        closure=getattr(args, "closure", None),
+        runner=getattr(args, "runner", None),
+    )
+    environment = executor.environment(requested_profile)
 
     if generated_delta:
         # A generated-delta smoke is deliberately never reusable evidence: it
@@ -2340,13 +2661,11 @@ def run_gate(args: argparse.Namespace) -> int:
             raise EvidenceError(
                 f"working tree must be clean before executing gate evidence (dirty: {preview})"
             )
-        profile_id = select_producing_profile(registry, gate_id, requested_profile, environment)
-        if profile_id != requested_profile:
-            print(
-                f"validation-evidence: requested profile {requested_profile!r} cannot be produced on this host; "
-                f"producing tracked fallback profile {profile_id!r} with its real environment",
-                file=sys.stderr,
-            )
+        # The requested profile is the one produced: its toolchain image is what
+        # the profile declares, and the probe above already refused an image that
+        # does not satisfy it. There is no host-dependent fallback to explain.
+        profile_id = requested_profile
+        require_live_environment(registry, [gate_id], {gate_id: profile_id}, {gate_id: environment})
 
     before = load_snapshot(root, registry)
     plan = build_plans(root, registry, [gate_id], before, {gate_id: profile_id}, force=True)[0]
@@ -2369,6 +2688,7 @@ def run_gate(args: argparse.Namespace) -> int:
             environment=environment,
             processes=processes,
             cancel=cancel,
+            executor=executor,
         )
     except RunCancelled:
         processes.terminate_all()
@@ -2431,7 +2751,28 @@ def run_gate(args: argparse.Namespace) -> int:
 
 
 def probe(args: argparse.Namespace) -> int:
-    print(json.dumps(probe_environment(), indent=2, sort_keys=True))
+    registry = load_registry(args.registry)
+    root = repo_root(args.root)
+    profile_id = str(getattr(args, "profile", "default") or "default")
+    profile_environment(registry, profile_id)
+    executor = ContainedRunner(
+        root,
+        registry,
+        state_root=getattr(args, "state_dir", None),
+        runner=getattr(args, "runner", None),
+    )
+    observed = executor.environment(profile_id)
+    print(
+        json.dumps(
+            {
+                "profile": profile_id,
+                "environment": observed,
+                "image": executor.state_for(profile_id).get("image", {}),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
     return EXIT_PASS
 
 
@@ -2507,6 +2848,22 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument("--dry-run", action="store_true", help="print the schedule without executing")
     collect_parser.add_argument("--jobs", type=int, help="bounded worker count (1-8)")
     collect_parser.add_argument("--review-ref", action="append", default=[])
+    collect_parser.add_argument(
+        "--phase",
+        choices=("execute", "capture"),
+        default="execute",
+        help=(
+            "execute records evidence from a run that cannot reach the network; "
+            "capture populates the replay closure through the authority and writes no record"
+        ),
+    )
+    collect_parser.add_argument(
+        "--runner",
+        type=Path,
+        help="contained runner program (default: scripts/contained/isolated_run.py; a test double is allowed here)",
+    )
+    collect_parser.add_argument("--state-dir", help="contained run state directory (default: a fresh one)")
+    collect_parser.add_argument("--closure", help="replay closure directory (default: <state-dir>/closure)")
     collect_parser.set_defaults(handler=collect)
 
     verify_parser = subparsers.add_parser("verify", help="verify evidence without executing the recorded commands")
@@ -2520,7 +2877,13 @@ def build_parser() -> argparse.ArgumentParser:
     project_parser.add_argument("--root", type=Path)
     project_parser.set_defaults(handler=project)
 
-    probe_parser = subparsers.add_parser("probe", help="print the probed live environment")
+    probe_parser = subparsers.add_parser(
+        "probe", help="print the environment probe taken inside a profile's toolchain"
+    )
+    probe_parser.add_argument("--root", type=Path)
+    probe_parser.add_argument("--profile", default="default")
+    probe_parser.add_argument("--state-dir")
+    probe_parser.add_argument("--runner", type=Path)
     probe_parser.set_defaults(handler=probe)
 
     run_parser = subparsers.add_parser(
@@ -2531,6 +2894,9 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--gate", required=True)
     run_parser.add_argument("--profile", help="tracked proof profile to record (requests a fallback when the host cannot produce it)")
     run_parser.add_argument("--forced", action="store_true", help="required: execute every command and refuse nested composition")
+    run_parser.add_argument("--state-dir", help="contained run state directory (default: a fresh one)")
+    run_parser.add_argument("--runner", type=Path)
+    run_parser.add_argument("--closure", help="replay closure directory (default: <state-dir>/closure)")
     run_parser.set_defaults(handler=run_gate)
 
     finalize_parser = subparsers.add_parser("finalize", help="add review references to an existing record")

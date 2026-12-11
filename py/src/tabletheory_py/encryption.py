@@ -229,6 +229,11 @@ def unmarshal_attribute_value_json(enc: Any) -> dict[str, Any]:
 
 _KMS_ENCRYPTION_CONTEXT_AAD_KEY = "theorydb:encryption:aad"
 
+# The AES-GCM nonce length every envelope carries. A nonce of any other length
+# cannot be opened, so it is refused while parsing the envelope instead of after a
+# KMS Decrypt call.
+_AEAD_NONCE_BYTES = 12
+
 
 def _kms_encryption_context(aad: bytes, version: int) -> dict[str, str] | None:
     """Bind the AAD into the wrapped data key for v2 envelopes.
@@ -323,6 +328,16 @@ def decrypt_attribute_value(
     edk = _as_bytes(envelope.get("edk"), field="edk")
     nonce = _as_bytes(envelope.get("nonce"), field="nonce")
     ct = _as_bytes(envelope.get("ct"), field="ct")
+
+    # The AEAD is opened with this nonce, so a length other than the AEAD nonce
+    # size is not decryptable at all. Go and TypeScript both refuse it before any
+    # key operation; without the check this runtime paid for a KMS Decrypt call and
+    # then reported a generic decrypt failure, so a corrupted nonce was both a
+    # wasted key operation and a less specific error (scan row 18, Python parity).
+    if len(nonce) != _AEAD_NONCE_BYTES:
+        raise InvalidEncryptedEnvelopeError(
+            f"encrypted envelope field has an invalid length: nonce ({len(nonce)})"
+        )
 
     decrypt_kwargs: dict[str, Any] = {"CiphertextBlob": edk, "KeyId": kms_key_arn}
     encryption_context = _kms_encryption_context(aad, version_int)

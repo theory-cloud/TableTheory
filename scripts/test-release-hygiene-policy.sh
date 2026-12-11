@@ -11,7 +11,10 @@ tmpdirs=()
 
 cleanup() {
   local tmpdir
-  for tmpdir in "${tmpdirs[@]}"; do
+  # Guarded expansion: bash 3.2 (the host shell on macOS) treats an empty array
+  # as unset under `set -u`, which turned cleanup into a failure on a control that
+  # succeeds in the container's bash 5.
+  for tmpdir in ${tmpdirs[@]+"${tmpdirs[@]}"}; do
     rm -rf "${tmpdir}"
   done
 }
@@ -200,9 +203,23 @@ with tarfile.open(root / f"theory-cloud-tabletheory-ts-{version}.tgz", "w:gz") a
     archive.addfile(info, io.BytesIO(npm_package))
 
 metadata = f"Metadata-Version: 2.1\nName: tabletheory-py\nVersion: {pep440}\n".encode("utf-8")
+
+
+def write_entry(archive, name, payload):
+    # Python 3.14.11's ZipInfo no longer initialises CRC, so ZipFile.writestr(name,
+    # data) raises in FileHeader before the writer can fill it in. An explicit
+    # ZipInfo with the fields the header packs set is the same archive by the same
+    # writer, and it is what makes this fixture buildable on the pinned Python.
+    info = zipfile.ZipInfo(name)
+    info.CRC = 0
+    info.compress_size = 0
+    info.file_size = 0
+    archive.writestr(info, payload)
+
+
 with zipfile.ZipFile(root / f"tabletheory_py-{pep440}-py3-none-any.whl", "w") as archive:
-    archive.writestr(f"tabletheory_py-{pep440}.dist-info/METADATA", metadata)
-    archive.writestr("tabletheory_py/version.json", version_json)
+    write_entry(archive, f"tabletheory_py-{pep440}.dist-info/METADATA", metadata)
+    write_entry(archive, "tabletheory_py/version.json", version_json)
 
 with tarfile.open(root / f"tabletheory_py-{pep440}.tar.gz", "w:gz") as archive:
     for name, payload in (
@@ -1050,8 +1067,14 @@ touch \
   "${pending_major_fixture}/scripts/watch-release-cycle.sh" \
   "${pending_major_fixture}/scripts/verify-go-semantic-import-version.sh"
 
-expect_failure_contains \
-  "pending v3 semantic import transition is not allowed on push ref release-please--branches--premain" \
+# THE-3780 row 39. Release Hygiene dispatches this verification against the
+# generated release branch and binds it to that pull request before any check
+# runs. Classified by the dispatched ref alone, a pending-major transition read as
+# a push to an unlisted ref and failed, so the generated RC pull request could
+# never carry the context it needs; the resolved, verified base is now used, and
+# the same dispatched sha passes exactly as it does as a pull_request.
+expect_success_contains \
+  "go-semantic-import: PASS (pending-major-transition=2->3, manifest=2.0.6, module=github.com/theory-cloud/tabletheory/v3, target=premain, event=pr" \
   env \
     -u GITHUB_BASE_REF \
     -u GITHUB_HEAD_REF \
@@ -1060,6 +1083,22 @@ expect_failure_contains \
     GITHUB_REF_NAME=release-please--branches--premain \
     RELEASE_CYCLE_PR_BASE_REF=premain \
     RELEASE_CYCLE_PR_HEAD_REF=release-please--branches--premain \
+    RELEASE_CYCLE_REPO_ROOT="${pending_major_fixture}" \
+    bash "${repo_root}/scripts/verify-release-cycle-state.sh"
+
+# The dispatched ref by itself is still not authorization: without a resolved,
+# verified pull request base the push rules apply unchanged and the pending-major
+# transition is refused.
+expect_failure_contains \
+  "pending v3 semantic import transition is not allowed on push ref release-please--branches--premain" \
+  env \
+    -u GITHUB_BASE_REF \
+    -u GITHUB_HEAD_REF \
+    -u GITHUB_EVENT_PATH \
+    -u RELEASE_CYCLE_PR_BASE_REF \
+    -u RELEASE_CYCLE_PR_HEAD_REF \
+    GITHUB_EVENT_NAME=workflow_dispatch \
+    GITHUB_REF_NAME=release-please--branches--premain \
     RELEASE_CYCLE_REPO_ROOT="${pending_major_fixture}" \
     bash "${repo_root}/scripts/verify-release-cycle-state.sh"
 
@@ -1540,7 +1579,7 @@ if grep -Fq "+refs/heads/premain:refs/remotes/origin/premain" "${repo_root}/.git
   exit 1
 fi
 
-grep -Fq "bash scripts/evidence/verify-gate.sh --gate rubric --profile default" "${repo_root}/.github/workflows/quality-gates.yml" || {
+grep -Fq "bash scripts/evidence/verify-gate.sh --gate rubric --profile linux-arm64" "${repo_root}/.github/workflows/quality-gates.yml" || {
   echo "release-hygiene-policy-test: quality gates must verify the recorded rubric instead of executing it"
   exit 1
 }

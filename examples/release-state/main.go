@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/theory-cloud/tabletheory/v7"
 	"github.com/theory-cloud/tabletheory/v7/pkg/core"
+	theorydbErrors "github.com/theory-cloud/tabletheory/v7/pkg/errors"
 	"github.com/theory-cloud/tabletheory/v7/pkg/model"
 	"github.com/theory-cloud/tabletheory/v7/pkg/releasestate"
 	"github.com/theory-cloud/tabletheory/v7/pkg/session"
@@ -159,9 +161,24 @@ func main() {
 	}
 
 	// A stale optimistic-lock version must be rejected by the same transaction
-	// path, proving the condition is live rather than decorative.
-	if err := promoteRelease(ctx, db, cmd); err == nil {
-		log.Fatal("stale promoteRelease succeeded, want a condition failure")
+	// path, proving the version condition is live rather than decorative.
+	//
+	// The retry carries fresh event and outbox keys on purpose. Replaying the
+	// original command reuses the immutable row keys, and `TransactWriteItems`
+	// cancels on any failed condition: the duplicate-row conditions alone would
+	// reject the transaction, so "any error" could pass with the version
+	// condition deleted (scan row 41). With fresh keys the version condition is
+	// the only one that can fail, and the disposition is asserted by code.
+	stale := cmd
+	stale.ObservedAt = cmd.ObservedAt.Add(time.Second)
+	if err := promoteRelease(ctx, db, stale); !staleVersionRejected(err) {
+		log.Fatalf("stale promoteRelease error = %v, want a condition failure on the version update", err)
+	}
+
+	if reread, err := readActual(db, actual.PK); err != nil {
+		log.Fatalf("re-read actual-state row: %v", err)
+	} else if reread.Version != stored.Version {
+		log.Fatalf("a rejected stale write changed the version to %d, want %d", reread.Version, stored.Version)
 	}
 
 	fmt.Printf(
@@ -314,4 +331,28 @@ func deployAuthorityMetadata(cmd PromoteCommand) (map[string]any, map[string]any
 		"reasons": []any{"operator_command_authority"},
 	}
 	return provenance, confidence
+}
+
+// staleVersionRejected reports whether a stale promote failed on the version
+// condition rather than on an immutable-row condition.
+//
+// The transaction cancels on any failed condition, so "it returned an error" is
+// not evidence that the optimistic lock is live: the event and outbox creates
+// carry `attribute_not_exists` conditions of their own. The cancellation reason
+// for the actual-state update — operation 0 — is what distinguishes them, so the
+// assertion is on that reason instead of on the error's existence.
+func staleVersionRejected(err error) bool {
+	if !errors.Is(err, theorydbErrors.ErrConditionFailed) {
+		return false
+	}
+	var txErr *theorydbErrors.TransactionError
+	if !errors.As(err, &txErr) {
+		return false
+	}
+	for _, reason := range txErr.Reasons {
+		if reason.Index == 0 {
+			return reason.Code == "ConditionalCheckFailed" || reason.Code == "ConditionalCheckFailedException"
+		}
+	}
+	return false
 }

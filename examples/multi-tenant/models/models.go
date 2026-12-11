@@ -2,12 +2,19 @@ package models
 
 import (
 	"time"
+
+	"github.com/theory-cloud/tabletheory/v7/examples/multi-tenant/internal/tablenames"
 )
 
 // Organization represents a tenant in the multi-tenant system
 type Organization struct {
-	ID             string      `theorydb:"pk" json:"id"`
-	Slug           string      `theorydb:"index:gsi-slug,pk,sparse" json:"slug"`
+	ID string `theorydb:"pk" json:"id"`
+	// Slug is a sparse GSI key: an organization without a slug must omit the
+	// attribute entirely. `sparse` allocates an index slot only for items that
+	// carry a value, but only `omitempty` keeps the attribute out of the item —
+	// without it an empty slug was written as "" into the index key and DynamoDB
+	// rejected the whole write (adversary ADV-M3TT-R4-02).
+	Slug           string      `theorydb:"index:gsi-slug,pk,sparse,omitempty" json:"slug,omitempty"`
 	Name           string      `json:"name"`
 	Domain         string      `theorydb:"index:gsi-domain,pk,sparse,omitempty" json:"domain,omitempty"`
 	Plan           string      `json:"plan"`   // free, starter, pro, enterprise
@@ -340,3 +347,38 @@ const (
 	ResourceTypeCompute   = "compute"
 	ResourceTypeBandwidth = "bandwidth"
 )
+
+// Table names.
+//
+// Every model names its own table so the name can carry this process's table
+// namespace (internal/tablenames). A test package declares a namespace in its
+// TestMain, which is what keeps its tables distinct from another package's when a
+// bare `go test ./...` runs packages in parallel; a process that declares none -
+// the example's local server, its Lambda entrypoint, anything outside a test
+// binary - gets the name written here, unchanged.
+//
+// The names are the example's contract, not an implementation detail: they are the
+// names the framework derives from these types (the type name, pluralised). The
+// models test pins that equality so adding a method here can never quietly rename a
+// deployed table.
+func (Organization) TableName() string { return tablenames.Apply("Organizations") }
+
+func (User) TableName() string { return tablenames.Apply("Users") }
+
+func (Project) TableName() string { return tablenames.Apply("Projects") }
+
+func (Resource) TableName() string { return tablenames.Apply("Resources") }
+
+func (APIKey) TableName() string { return tablenames.Apply("APIKeies") }
+
+func (AuditLog) TableName() string { return tablenames.Apply("AuditLogs") }
+
+func (Invitation) TableName() string { return tablenames.Apply("Invitations") }
+
+func (UsageReport) TableName() string { return tablenames.Apply("UsageReports") }
+
+func (Session) TableName() string { return tablenames.Apply("Sessions") }
+
+func (Credential) TableName() string { return tablenames.Apply("Credentials") }
+
+func (RateLimitWindow) TableName() string { return tablenames.Apply("RateLimitWindows") }

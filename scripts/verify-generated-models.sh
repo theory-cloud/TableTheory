@@ -16,6 +16,11 @@ cd "${repo_root}"
 specs=(
   # structured-profile-user is intentionally excluded: P0 scenarios 16/17
   # require hand-authored record carriers to exercise representation parity.
+  # isr-creation is intentionally excluded too: its two rows are pinned as DMS
+  # (contract-tests/dms/v0.2/models/isr-creation.yml) against the hand-authored
+  # runtime models by pkg/isrcreation/dms_test.go, because the accounting rows
+  # carry access-pattern semantics (lease ownership, counted states) that a
+  # generated carrier would express but nothing would exercise.
   "user"
   "order"
   "number-precision"

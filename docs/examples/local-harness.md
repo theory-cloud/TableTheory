@@ -15,25 +15,47 @@ make examples-local        # run everything that is classified
 make examples-local-down   # remove leftover containers/networks from any run
 ```
 
+## Where the work runs
+
+The gate's commands never execute on the host. `make examples-local` runs them
+inside the digest-pinned toolchain image (the same image family the contained
+collector uses, resolved from `.github/trust/isolation.json`), in two phases:
+
+1. **provisioning** — the phase that installs packages. It may resolve names,
+   because that is what installing needs: `npm ci` for `ts/` and
+   `examples/cdk-multilang/`, the TypeScript runtime build, the envelope-key
+   round-trip, and the first `go run` that populates the module cache. It claims
+   nothing about a row.
+2. **execution** — the phase that runs the gate. The resolver is pointed at
+   `127.0.0.2`, an address nothing listens on, so a name the run did not declare
+   does not resolve at all; the provisioning phase's packages and caches are
+   already on disk, so nothing needs a network.
+
+Both phases mount only the checkout and a run-scoped cache tree under
+`build/tmp/examples-local/cache` (the same six directories the contained run
+materializes in its closure, at the policy's cache path), with `HOME` on a
+scratch filesystem. No host home, no container socket and no ambient
+credential file are mounted in either phase.
+
+Inside a contained evidence run the same gate runs in one phase: the collector
+has already captured the replay closure, so the container executes the gate's
+commands with no resolver and no route off the host, and no provisioning run is
+needed. `bash scripts/evidence/contained-collect.sh --profile linux-arm64`
+produces the recorded evidence.
+
 ## Prerequisites
 
 - Docker Engine with Compose v2, either Docker Desktop or a running Colima with
-  the `docker` CLI. The profile is a real compose stack; a missing daemon stops
-  the run at preflight.
+  the `docker` CLI. The backends are a real compose stack; a missing daemon
+  stops the run before it starts.
 - `make`, the documented entry point.
-- Python 3.11 or newer, available as `python3`. The `Makefile` invokes the
-  harness with it, and the harness imports `tomllib`, which is Python 3.11+.
-- The Go toolchain pinned by the root `go.mod`; the harness exports
-  `GOTOOLCHAIN` from that `toolchain` directive.
-- Node.js 24 or newer and npm. The `ts/` package supports Node 22+, but the
-  `examples/cdk-multilang/` toolchain the harness installs and runs declares
-  Node 24+. The harness installs both trees from their checked-in lockfiles when
-  their dependencies are missing, then builds the TypeScript runtime.
-- `uv`; the Python example rows run through `uv --directory py run ...`, except
-  `py-lambda-stream`, which runs inside the pinned Lambda Python 3.14 runtime
-  image.
-- `bash`, `curl` and `jq`; the cdk-multilang local runner and smoke script use
-  them.
+- Python 3.11 or newer, available as `python3`. The wrapper's self-test runs on
+  the host with it, and `run_examples_local.py` imports `tomllib`, which is
+  Python 3.11+.
+- The digest-pinned toolchain image family, built once with
+  `bash scripts/evidence/build-toolchains.sh`. The Go toolchain, Node 24, Python
+  3.14, `uv`, `bash`, `curl` and `jq` the rows need all come from the image, not
+  from the host.
 
 No AWS account, AWS credentials or operator-set environment variables are
 required: the harness sets its own dummy credentials and loopback endpoint

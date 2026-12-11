@@ -216,17 +216,29 @@ def _key_identity(item: Mapping[str, Any], key_names: Sequence[str]) -> str | No
         if not isinstance(value, Mapping):
             return None
         if isinstance(value.get("S"), str):
-            parts.append(f"{name}=S:{value['S']}")
+            parts.append(_identity_part(name, f"S:{value['S']}"))
         elif isinstance(value.get("N"), str):
             canonical = _canonical_number_text(value["N"])
             # A number this runtime cannot read is matched by its exact text: it
             # can only answer for a response that spells it the same way.
-            parts.append(f"{name}=N:{canonical if canonical is not None else value['N']}")
+            parts.append(_identity_part(name, f"N:{canonical if canonical is not None else value['N']}"))
         elif isinstance(value.get("B"), (bytes, bytearray)):
-            parts.append(f"{name}=B:{bytes(value['B'])!r}")
+            parts.append(_identity_part(name, f"B:{bytes(value['B'])!r}"))
         else:
             return None
     return "\x00".join(parts)
+
+
+def _identity_part(name: str, part: str) -> str:
+    """Render one key component so two different keys cannot share an identity.
+
+    The value is length-prefixed, so a separator that occurs inside a key
+    *value* cannot make two distinct items render one identity. Without the
+    prefix, a string key holding the separator and the next component's framing
+    renders another key's identity, and the second item is written with the first
+    item's stored creation time instead of its own.
+    """
+    return f"{name}={len(part)}:{part}"
 
 
 def _canonical_number_text(text: str) -> str | None:

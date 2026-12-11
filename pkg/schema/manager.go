@@ -32,6 +32,25 @@ func NewManager(session *session.Session, registry *model.Registry) *Manager {
 // TableOption configures table creation options
 type TableOption func(*dynamodb.CreateTableInput)
 
+// TableCreation reports what one create call actually did: whether this caller
+// made the table, or found one already there.
+//
+// The distinction is ownership. A caller that created the table may delete it
+// again; a caller that found it - because an earlier run, another lane, or a
+// foreign holder made it - may use it but never delete it. CreateTable returns
+// a nil error in both cases, and deliberately always has: making an existing
+// table an error would break every caller that treats a repeated create as a
+// no-op. Ownership therefore cannot be inferred from that error, so callers
+// that clean up after themselves ask for the identity explicitly instead.
+type TableCreation struct {
+	// TableName is the DynamoDB table the call addressed.
+	TableName string
+	// Created is true only when this call created the table. It is false when
+	// the table already existed, and false when the call failed: an unconfirmed
+	// create confers nothing.
+	Created bool
+}
+
 // WithBillingMode sets the billing mode for the table
 func WithBillingMode(mode types.BillingMode) TableOption {
 	return func(input *dynamodb.CreateTableInput) {
@@ -68,11 +87,29 @@ func WithSSESpecification(spec types.SSESpecification) TableOption {
 	}
 }
 
-// CreateTable creates a DynamoDB table based on the model struct
+// CreateTable creates a DynamoDB table based on the model struct.
+//
+// A table that already exists is not an error: the call returns nil so a
+// repeated create stays a no-op. Callers that need to know which of the two
+// happened - because they delete tables they own and must never delete one they
+// do not - call CreateTableWithOwnership instead.
 func (m *Manager) CreateTable(model any, opts ...TableOption) error {
+	_, err := m.CreateTableWithOwnership(model, opts...)
+	return err
+}
+
+// CreateTableWithOwnership creates a DynamoDB table based on the model struct
+// and reports whether this call created it or found it already there.
+//
+// The identity is the service's own answer, not an inference: the create is
+// attempted unconditionally and only the typed ResourceInUseException says the
+// table already existed. A caller that reads ownership off a nil error would
+// claim the table every time, which is exactly the case an interrupted run or a
+// foreign holder produces.
+func (m *Manager) CreateTableWithOwnership(model any, opts ...TableOption) (TableCreation, error) {
 	metadata, err := m.registry.GetMetadata(model)
 	if err != nil {
-		return fmt.Errorf("failed to get model metadata: %w", err)
+		return TableCreation{}, fmt.Errorf("failed to get model metadata: %w", err)
 	}
 
 	input := &dynamodb.CreateTableInput{
@@ -104,7 +141,7 @@ func (m *Manager) CreateTable(model any, opts ...TableOption) error {
 	ctx := context.Background()
 	client, err := m.session.API()
 	if err != nil {
-		return fmt.Errorf("failed to get client for table creation: %w", err)
+		return TableCreation{}, fmt.Errorf("failed to get client for table creation: %w", err)
 	}
 
 	_, err = client.CreateTable(ctx, input)
@@ -112,20 +149,30 @@ func (m *Manager) CreateTable(model any, opts ...TableOption) error {
 		// Check if table already exists
 		var existsErr *types.ResourceInUseException
 		if errors.As(err, &existsErr) {
-			return m.syncModelTTL(ctx, client, metadata)
+			// The table pre-dates this call, so this call owns nothing. The TTL
+			// reconciliation still runs - a caller that adopted the table asked
+			// for the model's TTL shape - but the identity stays uncreated.
+			return TableCreation{TableName: metadata.TableName}, m.syncModelTTL(ctx, client, metadata)
 		}
-		return fmt.Errorf("failed to create table %s: %w", metadata.TableName, err)
+		return TableCreation{}, fmt.Errorf("failed to create table %s: %w", metadata.TableName, err)
 	}
 
-	// Wait for table to be active
+	// Wait for table to be active. A create that the service accepted but never
+	// confirmed is not an ownership claim: the caller gets the error and no
+	// identity, and the table is resolved by the next observer rather than
+	// assumed by this one.
 	waiter := dynamodb.NewTableExistsWaiter(client)
 	if err := waiter.Wait(ctx, &dynamodb.DescribeTableInput{
 		TableName: aws.String(metadata.TableName),
 	}, 5*time.Minute); err != nil {
-		return err
+		return TableCreation{}, err
 	}
 
-	return m.syncModelTTL(ctx, client, metadata)
+	if err := m.syncModelTTL(ctx, client, metadata); err != nil {
+		return TableCreation{TableName: metadata.TableName, Created: true}, err
+	}
+
+	return TableCreation{TableName: metadata.TableName, Created: true}, nil
 }
 
 // buildKeySchema builds the primary key schema

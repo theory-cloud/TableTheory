@@ -80,6 +80,42 @@ func TestEncryptedTag_DecryptBindsEnvelopeToRecord(t *testing.T) {
 		require.ErrorIs(t, err, theorydbErrors.ErrInvalidEncryptedEnvelope)
 	})
 
+	t.Run("a replayed envelope fails on another table", func(t *testing.T) {
+		// Scan row 27 (commit:ff…/internal/encryption/service.go:84-155): the v2
+		// binding carries the table name as well as the record key, so moving a
+		// valid envelope to the same key values in a *different* model must fail —
+		// otherwise a credential could be replayed between models that happen to
+		// share a key shape. Only the same-table case was pinned before this.
+		otherDB, err := New(session.Config{
+			Region:    "us-east-1",
+			KMSKeyARN: keyARN,
+			KMSClient: fakeKMS{
+				edk:       []byte("edk"),
+				plaintext: plaintextKey,
+			},
+		})
+		require.NoError(t, err)
+		other := mustDB(t, otherDB)
+		require.NoError(t, other.registry.Register(&encryptedTagOtherModel{}))
+		otherMetadata, err := other.registry.GetMetadata(&encryptedTagOtherModel{})
+		require.NoError(t, err)
+
+		otherExecutor := &queryExecutor{
+			db:       other,
+			metadata: otherMetadata,
+			ctx:      context.Background(),
+		}
+		item := map[string]types.AttributeValue{
+			"pk":     &types.AttributeValueMemberS{Value: "pk1"},
+			"sk":     &types.AttributeValueMemberS{Value: "sk1"},
+			"secret": envelope,
+		}
+
+		err = otherExecutor.decryptItem(item)
+		require.Error(t, err)
+		require.ErrorIs(t, err, theorydbErrors.ErrInvalidEncryptedEnvelope)
+	})
+
 	t.Run("a projected item without the key fails closed", func(t *testing.T) {
 		item := map[string]types.AttributeValue{
 			"secret": envelope,
@@ -102,3 +138,13 @@ func TestEncryptedTag_DecryptBindsEnvelopeToRecord(t *testing.T) {
 		require.NoError(t, executor.decryptItem(item))
 	})
 }
+
+// encryptedTagOtherModel has the same key shape and the same encrypted attribute
+// name as encryptedTagWriteModel, and a different table.
+type encryptedTagOtherModel struct {
+	PK     string `theorydb:"pk,attr:pk" json:"pk"`
+	SK     string `theorydb:"sk,attr:sk" json:"sk"`
+	Secret string `theorydb:"encrypted,attr:secret" json:"secret"`
+}
+
+func (encryptedTagOtherModel) TableName() string { return "EncryptedTagOtherModels" }

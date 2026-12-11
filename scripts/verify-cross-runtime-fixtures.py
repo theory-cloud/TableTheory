@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin the two shared, language-neutral cross-runtime contract fixtures.
+"""Pin the shared, language-neutral cross-runtime contract fixtures.
 
 The nil/empty serialization table and the transaction-cancellation fixture are
 consumed by the Go, TypeScript and Python suites. Each runtime asserts its own
@@ -44,6 +44,7 @@ LIFECYCLE_TIMESTAMPS_PATH = (
 ATOMIC_PRIMITIVES_PATH = (
     REPO_ROOT / "contract-tests" / "serialization" / "atomic-primitives.yml"
 )
+ISR_CREATION_PATH = REPO_ROOT / "contract-tests" / "isr-creation" / "accounting.yml"
 
 # The vocabulary and shape both fixtures must keep. These are the contract the
 # three runtimes are written against; widening them is a deliberate change that
@@ -159,6 +160,74 @@ EXPECTED_ATOMIC_FACTS = [
     "increment_reports_the_written_value",
 ]
 
+# The ISR creation-accounting fixture pins the fleet-wide creation cap every
+# runtime must implement identically: key derivation that scopes a budget to a
+# tenant + route pattern + policy version (not to a process), the refusal
+# vocabulary consumers branch on, the admission decision for a strongly
+# consistent snapshot, and the expiry rule that keeps reaping away from fresh
+# content. Widening any list below is a deliberate contract change that must
+# update all three runtimes and this pin together.
+EXPECTED_ISR_SCHEMA = "isr_creation_accounting.v1"
+EXPECTED_ISR_RUNTIME_KEYS = ["go", "python", "typescript"]
+EXPECTED_ISR_KEY_VECTORS = [
+    "scope canonical string",
+    "scope digest",
+    "budget key",
+    "entry key for a param variant",
+    "entry key for another query variant",
+    "tenant scopes the budget",
+    "route scopes the budget",
+    "policy version scopes the budget",
+]
+EXPECTED_ISR_KEY_OPS = {"scope_canonical", "scope_digest", "budget_key", "entry_key"}
+EXPECTED_ISR_REFUSAL_CODES = [
+    "isr_creation_capacity_exceeded",
+    "isr_creation_already_fresh",
+    "isr_creation_lease_held",
+    "isr_creation_lease_expired",
+    "isr_creation_not_owner",
+    "isr_creation_capacity_config_mismatch",
+    "isr_creation_schema_unsupported",
+    "isr_creation_contended",
+    "isr_creation_invalid_request",
+]
+EXPECTED_ISR_RETRY_CLASSES = ["condition_failed", "transaction_conflict"]
+EXPECTED_ISR_PROPAGATE_CLASSES = [
+    "throttled",
+    "transaction_failed",
+    "item_not_found",
+    "unknown_error",
+]
+EXPECTED_ISR_READ_CONSISTENCY = [
+    "the entry read is strongly consistent",
+    "the budget read is strongly consistent",
+    "the expired-row query is strongly consistent",
+]
+EXPECTED_ISR_READ_OPS = {"get_item", "query"}
+EXPECTED_ISR_DECISION_CASES = [
+    "no scope yet admits and asks for the budget row",
+    "below the cap admits a counted entry",
+    "at the cap with no entry is the capacity refusal",
+    "a fresh entry is served and never rewritten",
+    "a stale entry is renewed in place even at the cap",
+    "a live lease held by another owner is not stolen",
+    "a live lease held by the same owner is renewed with its own token",
+    "an expired lease is taken over without a second slot",
+    "a foreign capacity configuration fails closed",
+    "an unsupported budget schema fails closed",
+    "an absent schema version is read as v1",
+]
+EXPECTED_ISR_DECISION_KINDS = {"admit_new", "admit_takeover", "renew", "refuse", "error"}
+EXPECTED_ISR_REAP_CASES = [
+    "a fresh entry inside its window is not reclaimable",
+    "a fresh entry at its boundary is reclaimable",
+    "a fresh entry past its window is reclaimable",
+    "a fresh row without a boundary is not reclaimable",
+    "a live lease is not reclaimable",
+    "an expired lease is reclaimable",
+    "an unknown state is not reclaimable",
+]
+
 CONSUMERS = [
     ("go", TABLE_PATH.name, "pkg/marshal/preflight_conformance_test.go"),
     ("ts", TABLE_PATH.name, "ts/test/unit/preflight-conformance.test.ts"),
@@ -237,6 +306,21 @@ CONSUMERS = [
         "py",
         ATOMIC_PRIMITIVES_PATH.name,
         "py/tests/unit/test_atomic_primitives_conformance.py",
+    ),
+    (
+        "go",
+        ISR_CREATION_PATH.name,
+        "pkg/isrcreation/fixture_test.go",
+    ),
+    (
+        "ts",
+        ISR_CREATION_PATH.name,
+        "ts/test/unit/isr-creation-conformance.test.ts",
+    ),
+    (
+        "py",
+        ISR_CREATION_PATH.name,
+        "py/tests/unit/test_isr_creation_conformance.py",
     ),
 ]
 
@@ -537,6 +621,217 @@ def check_atomic_primitives_table(problems: list[str]) -> None:
     print(f"cross-runtime-fixtures: atomic-primitives facts={len(EXPECTED_ATOMIC_FACTS)}")
 
 
+def check_isr_creation_table(problems: list[str]) -> None:
+    fixture = load_yaml(ISR_CREATION_PATH)
+    if not isinstance(fixture, dict):
+        problems.append(f"{ISR_CREATION_PATH.name}: not a mapping")
+        return
+
+    if fixture.get("schema") != EXPECTED_ISR_SCHEMA:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: schema must be {EXPECTED_ISR_SCHEMA}, "
+            f"got {fixture.get('schema')!r}"
+        )
+
+    # The fixture names the document it is the executable form of. A fixture
+    # whose source document vanished is a contract with no statement behind it.
+    source = fixture.get("source")
+    if not isinstance(source, str) or not (REPO_ROOT / source).is_file():
+        problems.append(f"{ISR_CREATION_PATH.name}: source {source!r} is not a file in this repo")
+
+    runtimes = fixture.get("runtimes")
+    if not isinstance(runtimes, dict) or sorted(runtimes) != EXPECTED_ISR_RUNTIME_KEYS:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: runtimes must be {EXPECTED_ISR_RUNTIME_KEYS}, "
+            f"got {sorted(runtimes) if isinstance(runtimes, dict) else runtimes!r}"
+        )
+    else:
+        for runtime, consumer in runtimes.items():
+            if not (REPO_ROOT / consumer).is_file():
+                problems.append(
+                    f"{ISR_CREATION_PATH.name}: {runtime} consumer {consumer} is missing"
+                )
+
+    def rows(key: str) -> list[dict[str, Any]]:
+        value = fixture.get(key)
+        if not isinstance(value, list) or not value:
+            problems.append(f"{ISR_CREATION_PATH.name}: {key} must be a non-empty list")
+            return []
+        if not all(isinstance(row, dict) for row in value):
+            problems.append(f"{ISR_CREATION_PATH.name}: {key} rows must be mappings")
+            return []
+        return value
+
+    key_vectors = rows("key_vectors")
+    names = [row.get("name") for row in key_vectors]
+    if names != EXPECTED_ISR_KEY_VECTORS:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: key_vectors changed; expected "
+            f"{EXPECTED_ISR_KEY_VECTORS}, got {names}"
+        )
+    for row in key_vectors:
+        name = row.get("name", "<unnamed>")
+        op = row.get("op")
+        if op not in EXPECTED_ISR_KEY_OPS:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/key_vectors/{name}: op {op!r} is not one of "
+                f"{sorted(EXPECTED_ISR_KEY_OPS)}"
+            )
+            continue
+        # Every vector must pin an observable: a value, a key, or the fact that a
+        # scope input moves the budget partition.
+        if op in {"scope_canonical", "scope_digest"} and not row.get("expect"):
+            problems.append(f"{ISR_CREATION_PATH.name}/key_vectors/{name}: missing expect")
+        if op == "budget_key" and not (row.get("expect_partition") or row.get("expect_partition_not")):
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/key_vectors/{name}: budget_key must pin "
+                "expect_partition or expect_partition_not"
+            )
+        if op == "entry_key" and not (row.get("cache_key") and row.get("expect_sort")):
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/key_vectors/{name}: entry_key must pin "
+                "cache_key and expect_sort"
+            )
+
+    refusal_codes = fixture.get("refusal_codes")
+    if refusal_codes != EXPECTED_ISR_REFUSAL_CODES:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: refusal_codes changed; expected "
+            f"{EXPECTED_ISR_REFUSAL_CODES}, got {refusal_codes}"
+        )
+
+    decision_cases = rows("decision_cases")
+    names = [row.get("name") for row in decision_cases]
+    if names != EXPECTED_ISR_DECISION_CASES:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: decision_cases changed; expected "
+            f"{EXPECTED_ISR_DECISION_CASES}, got {names}"
+        )
+    for row in decision_cases:
+        name = row.get("name", "<unnamed>")
+        if not isinstance(row.get("now"), int) or not isinstance(row.get("capacity_limit"), int):
+            problems.append(f"{ISR_CREATION_PATH.name}/decision_cases/{name}: now and capacity_limit must be ints")
+        expect = row.get("expect")
+        if not isinstance(expect, dict):
+            problems.append(f"{ISR_CREATION_PATH.name}/decision_cases/{name}: expect must be a mapping")
+            continue
+        kind = expect.get("kind")
+        if kind not in EXPECTED_ISR_DECISION_KINDS:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/decision_cases/{name}: kind {kind!r} is not one of "
+                f"{sorted(EXPECTED_ISR_DECISION_KINDS)}"
+            )
+            continue
+        # A refusal or an error must name a code the vocabulary declares; an
+        # admission must not.
+        code = expect.get("code")
+        if kind in {"refuse", "error"} and code not in EXPECTED_ISR_REFUSAL_CODES:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/decision_cases/{name}: code {code!r} is not a "
+                "declared refusal code"
+            )
+        if kind in {"admit_new", "admit_takeover", "renew"} and code is not None:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/decision_cases/{name}: admission must not carry a code"
+            )
+
+    classification = fixture.get("conflict_classification")
+    if not isinstance(classification, dict):
+        problems.append(f"{ISR_CREATION_PATH.name}: conflict_classification must be a mapping")
+    else:
+        retry_classes = classification.get("retry_classes")
+        if retry_classes != EXPECTED_ISR_RETRY_CLASSES:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}: retry_classes changed; expected "
+                f"{EXPECTED_ISR_RETRY_CLASSES}, got {retry_classes}"
+            )
+        propagate_classes = classification.get("propagate_classes")
+        if propagate_classes != EXPECTED_ISR_PROPAGATE_CLASSES:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}: propagate_classes changed; expected "
+                f"{EXPECTED_ISR_PROPAGATE_CLASSES}, got {propagate_classes}"
+            )
+        if isinstance(retry_classes, list) and isinstance(propagate_classes, list):
+            overlap = set(retry_classes) & set(propagate_classes)
+            if overlap:
+                problems.append(
+                    f"{ISR_CREATION_PATH.name}: {sorted(overlap)} cannot be both retried "
+                    "and propagated"
+                )
+        exhaustion = classification.get("exhaustion")
+        if not isinstance(exhaustion, dict):
+            problems.append(
+                f"{ISR_CREATION_PATH.name}: conflict_classification.exhaustion must be a mapping"
+            )
+        else:
+            if not isinstance(exhaustion.get("attempts"), int) or exhaustion.get("attempts", 0) <= 0:
+                problems.append(
+                    f"{ISR_CREATION_PATH.name}: exhaustion.attempts must be a positive int"
+                )
+            if exhaustion.get("expect_code") != "isr_creation_contended":
+                problems.append(
+                    f"{ISR_CREATION_PATH.name}: exhaustion.expect_code must be "
+                    "isr_creation_contended"
+                )
+
+    read_consistency = rows("read_consistency")
+    names = [row.get("name") for row in read_consistency]
+    if names != EXPECTED_ISR_READ_CONSISTENCY:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: read_consistency changed; expected "
+            f"{EXPECTED_ISR_READ_CONSISTENCY}, got {names}"
+        )
+    declared_ops: set[str] = set()
+    for row in read_consistency:
+        name = row.get("name", "<unnamed>")
+        op = row.get("op")
+        if op not in EXPECTED_ISR_READ_OPS:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/read_consistency/{name}: op {op!r} is not one of "
+                f"{sorted(EXPECTED_ISR_READ_OPS)}"
+            )
+            continue
+        # The whole section exists to forbid an eventually consistent read; a row
+        # that declares consistent_read: false would pin the regression.
+        if row.get("consistent_read") is not True:
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/read_consistency/{name}: consistent_read must be true"
+            )
+        declared_ops.add(op)
+    missing_ops = EXPECTED_ISR_READ_OPS - declared_ops
+    if missing_ops:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: read_consistency must declare {sorted(missing_ops)}"
+        )
+
+    reap_cases = rows("reap_cases")
+    names = [row.get("name") for row in reap_cases]
+    if names != EXPECTED_ISR_REAP_CASES:
+        problems.append(
+            f"{ISR_CREATION_PATH.name}: reap_cases changed; expected "
+            f"{EXPECTED_ISR_REAP_CASES}, got {names}"
+        )
+    for row in reap_cases:
+        name = row.get("name", "<unnamed>")
+        if not isinstance(row.get("now"), int):
+            problems.append(f"{ISR_CREATION_PATH.name}/reap_cases/{name}: now must be an int")
+        if not isinstance(row.get("row"), dict):
+            problems.append(f"{ISR_CREATION_PATH.name}/reap_cases/{name}: row must be a mapping")
+        if not isinstance(row.get("expect_reapable"), bool):
+            problems.append(
+                f"{ISR_CREATION_PATH.name}/reap_cases/{name}: expect_reapable must be a boolean"
+            )
+
+    print(
+        f"cross-runtime-fixtures: isr-creation key_vectors={len(key_vectors)} "
+        f"decision_cases={len(decision_cases)} reap_cases={len(reap_cases)} "
+        f"read_consistency={len(read_consistency)} "
+        f"retry_classes={len(EXPECTED_ISR_RETRY_CLASSES)} "
+        f"propagate_classes={len(EXPECTED_ISR_PROPAGATE_CLASSES)} "
+        f"refusal_codes={len(EXPECTED_ISR_REFUSAL_CODES)}"
+    )
+
+
 def _check_fact_columns(
     fixture_name: str,
     facts: Any,
@@ -588,6 +883,7 @@ def main() -> int:
     check_lifecycle_table(problems)
     check_lifecycle_timestamps_table(problems)
     check_atomic_primitives_table(problems)
+    check_isr_creation_table(problems)
     check_consumers(problems)
 
     if problems:

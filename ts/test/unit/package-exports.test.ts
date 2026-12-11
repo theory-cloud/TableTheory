@@ -85,6 +85,25 @@ const domainSubpaths = [
       },
     },
   },
+  {
+    subpath: './isr-creation',
+    specifier: '@theory-cloud/tabletheory-ts/isr-creation',
+    runtimeSymbols: [
+      'createIsrCreationStore',
+      'IsrCreationStore',
+      'decideIsrCreation',
+    ],
+    expected: {
+      import: {
+        types: './dist/isr-creation.d.ts',
+        default: './dist/isr-creation.js',
+      },
+      require: {
+        types: './dist/cjs/isr-creation.d.ts',
+        default: './dist/cjs/isr-creation.js',
+      },
+    },
+  },
 ] as const;
 
 const rootExcludedDomainSymbols = [
@@ -94,6 +113,9 @@ const rootExcludedDomainSymbols = [
   'transitionReleaseState',
   'validateDeployAuthorityMetadata',
   'LeaseManager',
+  'createIsrCreationStore',
+  'IsrCreationStore',
+  'decideIsrCreation',
 ] as const;
 
 void test('package exposes domain subpath exports', () => {

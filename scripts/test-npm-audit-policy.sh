@@ -1184,4 +1184,31 @@ for finding_id in \
   fi
 done
 
+# The bundled copy is held to the advisory's own behaviour, not to the version a
+# lockfile claims. `npm audit` reads the lockfile, so a lockfile-only bump reports
+# zero findings over a vulnerable tree; the behavioural control below reads the
+# installed package and reproduces the advisory. Its own self-test proves the
+# decision is not vacuous, and the synth gate must actually run it — a control that
+# nothing invokes is a comment.
+bundled_control="scripts/verify-cdk-bundled-minimatch.mjs"
+if [[ ! -f "${bundled_control}" ]]; then
+  echo "npm-audit-policy-test: ${bundled_control} is missing"
+  exit 1
+fi
+if ! node "${bundled_control}" --self-test >"${tmpdir}/bundled-control.log" 2>&1; then
+  cat "${tmpdir}/bundled-control.log"
+  echo "npm-audit-policy-test: the bundled minimatch control self-test failed"
+  exit 1
+fi
+required_invocations=(
+  'node scripts/verify-cdk-bundled-minimatch.mjs --self-test'
+  'node scripts/verify-cdk-bundled-minimatch.mjs "${app_dir}"'
+)
+for required_invocation in "${required_invocations[@]}"; do
+  if ! grep -Fq -- "${required_invocation}" scripts/verify-cdk-synth.sh; then
+    echo "npm-audit-policy-test: scripts/verify-cdk-synth.sh must invoke ${required_invocation}"
+    exit 1
+  fi
+done
+
 echo "npm-audit-policy-test: PASS"

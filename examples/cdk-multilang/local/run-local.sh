@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local, no-AWS variant of the cdk-multilang demo.
 #
-# Proves the cross-language "no drift" property against a throwaway DynamoDB
+# Proves the cross-language "no drift" property against the run's DynamoDB
 # Local and the local KMS: the Go runtime writes one shared item with an
 # encrypted secret, then the TypeScript and Python runtimes read it back,
 # decrypt the secret through KMS, and assert the same shape and plaintext. It
@@ -14,7 +14,6 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 LOCAL_DIR="${REPO_ROOT}/examples/cdk-multilang/local"
-PORT="${CDK_LOCAL_PORT:-}"
 
 if [[ -z "${KMS_KEY_ARN:-}" ]]; then
   echo "KMS_KEY_ARN is required for the encrypted local variant" >&2
@@ -26,14 +25,6 @@ export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-dummy}"
 export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-dummy}"
 export DEMO_TABLE_NAME="${DEMO_TABLE_NAME:-demo_multilang_local}"
 export GOTOOLCHAIN="$(awk '/^toolchain /{print $2; exit}' "$REPO_ROOT/go.mod")"
-
-CID=""
-cleanup() {
-  if [[ -n "$CID" ]]; then
-    docker stop "$CID" >/dev/null 2>&1 || true
-  fi
-}
-trap cleanup EXIT
 
 echo "==> drift-checking generated CDK construct against dms/demo.yml"
 generated="$(cd "$REPO_ROOT" && go run ./cmd/tabletheory gen --cdk examples/cdk-multilang/dms/demo.yml)"
@@ -48,28 +39,26 @@ if [[ ! -x "${REPO_ROOT}/ts/node_modules/.bin/tsx" ]]; then
   npm --prefix "${REPO_ROOT}/ts" ci --ignore-scripts
 fi
 
-echo "==> starting throwaway DynamoDB Local"
-# Publish on loopback only: DynamoDB Local enforces no authentication, so the
-# throwaway instance must not be reachable from other network interfaces. Unless
-# the caller pinned a port, Docker chooses an ephemeral one so two local runs
-# cannot collide.
-DDB_IMAGE="amazon/dynamodb-local@sha256:7ef4a2c45b58c2901e70a4f28e0953a422c2c631baaaf5e2c15e0805740c7752"
-if [[ -n "$PORT" ]]; then
-  CID="$(docker run -d --rm -p "127.0.0.1:${PORT}:8000" "$DDB_IMAGE" \
-    -jar DynamoDBLocal.jar -sharedDb -inMemory)"
-else
-  CID="$(docker run -d --rm -p "127.0.0.1::8000" "$DDB_IMAGE" \
-    -jar DynamoDBLocal.jar -sharedDb -inMemory)"
+echo "==> using the DynamoDB Local this run declared"
+# The backend is provided by whoever started the run: `make examples-local`
+# provisions the checked-in profile, and a contained run receives it from the
+# isolation policy. Starting a private instance here would require a container
+# runtime, which the sandbox this row runs in does not have (and must not have).
+# The row keeps its own table name, so a shared backend still holds nothing it
+# did not write.
+if [[ -z "${DYNAMODB_ENDPOINT:-}" && -n "${AWS_ENDPOINT_URL_DYNAMODB:-}" ]]; then
+  DYNAMODB_ENDPOINT="${AWS_ENDPOINT_URL_DYNAMODB}"
 fi
-if [[ -z "$PORT" ]]; then
-  PORT="$(docker port "$CID" 8000 | head -n1 | sed 's/.*://')"
+if [[ -z "${DYNAMODB_ENDPOINT:-}" ]]; then
+  echo "DYNAMODB_ENDPOINT is required: this row runs against the backend its run declared" >&2
+  exit 1
 fi
-ENDPOINT="http://127.0.0.1:${PORT}"
-export DYNAMODB_ENDPOINT="$ENDPOINT"
+export DYNAMODB_ENDPOINT
+ENDPOINT="${DYNAMODB_ENDPOINT%/}"
 
 echo "==> waiting for DynamoDB Local on ${ENDPOINT}"
 ready=""
-for _ in $(seq 1 30); do
+for _ in $(seq 1 60); do
   if curl -sS --max-time 2 -o /dev/null "$ENDPOINT"; then
     ready="yes"
     break

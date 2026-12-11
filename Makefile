@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 
-.PHONY: all build test test-unit unit-cover clean lint fmt fmt-check docker-up docker-down docker-clean integration contract-tests example-local examples-local examples-lint examples-lint-selftest examples-local-selftest examples-local-down generate-contract-models verify-generated-models generate-api-reference verify-api-reference sync-runtime-docs-site verify-runtime-docs-site verify-generative-artifacts benchmark stress test-all verify-coverage verify-go-modules verify-ci-toolchain verify-planning-docs sec rubric rubric-fast stage-theorycloud-tabletheory-subtree verify-theorycloud-tabletheory-subtree sync-theorycloud-tabletheory-subtree trigger-theorycloud-publish
+.PHONY: all build test test-unit unit-cover clean lint fmt fmt-check docker-up docker-down docker-clean integration example-integration contract-tests example-local examples-local examples-lint examples-lint-selftest examples-local-selftest examples-local-down generate-contract-models verify-generated-models generate-api-reference verify-api-reference sync-runtime-docs-site verify-runtime-docs-site verify-generative-artifacts benchmark stress test-all verify-coverage verify-go-modules verify-ci-toolchain verify-planning-docs sec rubric rubric-fast stage-theorycloud-tabletheory-subtree verify-theorycloud-tabletheory-subtree sync-theorycloud-tabletheory-subtree trigger-theorycloud-publish
 
 # Variables
 GOMOD := github.com/theory-cloud/tabletheory/v7
@@ -24,12 +24,35 @@ DYNAMODB_LOCAL_IMAGE ?= amazon/dynamodb-local:3.1.0@sha256:7ef4a2c45b58c2901e70a
 # shared :8000 convention). docker-up resolves the same endpoint so a suite run
 # on another port never silently starts a second, unused local backend.
 DYNAMODB_ENDPOINT ?= http://localhost:8000
+# DYNAMODB_ENDPOINT is interpolated into shell commands below, so a value carrying
+# a shell metacharacter was a command-injection surface: `make docker-up
+# DYNAMODB_ENDPOINT='http://localhost:8000; rm -rf ...'` ran the second command as
+# part of the `if` condition list (scan row 43). The value must be a plain http(s)
+# URL; anything else is refused before a recipe runs.
+#
+# The check uses make's own functions, so no candidate value is ever spliced into
+# shell text by the check itself. Make's `$(shell ...)` expansion inside a
+# command-line variable assignment happens before this line and cannot be
+# prevented from a Makefile; that limit is recorded with the scan disposition.
+DYNAMODB_ENDPOINT_FORBIDDEN := ; & | $ ` ' " ( ) < > { } \\ * ? ! ~ # % ^
+DYNAMODB_ENDPOINT_BADCHAR := $(firstword $(strip $(foreach c,$(DYNAMODB_ENDPOINT_FORBIDDEN),$(if $(findstring $(c),$(DYNAMODB_ENDPOINT)),<$(c)>))))
+DYNAMODB_ENDPOINT_SCHEME_OK := $(if $(filter http://% https://%,$(DYNAMODB_ENDPOINT)),ok)
+DYNAMODB_ENDPOINT_WORD_COUNT := $(words $(DYNAMODB_ENDPOINT))
+ifneq ($(DYNAMODB_ENDPOINT_BADCHAR),)
+$(error DYNAMODB_ENDPOINT must be a plain http(s) URL with no shell metacharacters, got $(DYNAMODB_ENDPOINT_BADCHAR) in '$(DYNAMODB_ENDPOINT)')
+endif
+ifeq ($(DYNAMODB_ENDPOINT_SCHEME_OK),)
+$(error DYNAMODB_ENDPOINT must start with http:// or https://, got '$(DYNAMODB_ENDPOINT)')
+endif
+ifneq ($(DYNAMODB_ENDPOINT_WORD_COUNT),1)
+$(error DYNAMODB_ENDPOINT must be one word with no whitespace, got '$(DYNAMODB_ENDPOINT)')
+endif
 # Deletes below are repository-relative. Anchoring them to the directory that
 # holds this Makefile is what stops `make -f /path/to/Makefile clean` (or any
 # other invocation from a foreign working directory) from removing an unrelated
 # project's ts/coverage, py/build or build/lambda trees.
 REPO_DIR := $(patsubst %/,%,$(dir $(abspath $(firstword $(MAKEFILE_LIST)))))
-DDB_LOCAL_PROBE := go run ./internal/dynamodbprobe/cmd/dynamodb-local-check -endpoint $(DYNAMODB_ENDPOINT)
+DDB_LOCAL_PROBE := go run ./internal/dynamodbprobe/cmd/dynamodb-local-check -endpoint '$(DYNAMODB_ENDPOINT)'
 
 # Default target
 all: fmt lint test build
@@ -62,6 +85,16 @@ verify-coverage:
 integration: docker-up
 	@echo "Running integration tests..."
 	@go test -v $(INTEGRATION_PACKAGES)
+	@echo "Running the example integration lane..."
+	@DYNAMODB_ENDPOINT='$(DYNAMODB_ENDPOINT)' bash ./scripts/verify-example-integration.sh
+
+# Run the example modules whose suites need a live DynamoDB. They are separate Go
+# modules, so `go list ./tests/integration/...` cannot reach them: this lane is
+# how `make integration` covers them. scripts/example_integration_lanes.py fails
+# closed when an example module with DynamoDB-backed tests is in no lane, and
+# `make rubric` runs it.
+example-integration:
+	@DYNAMODB_ENDPOINT='$(DYNAMODB_ENDPOINT)' bash ./scripts/verify-example-integration.sh
 
 # Run the shared Go/TypeScript/Python contract suite (requires DynamoDB Local)
 contract-tests: docker-up
@@ -73,16 +106,20 @@ example-local: docker-up
 		DYNAMODB_ENDPOINT=$${DYNAMODB_ENDPOINT:-http://localhost:8000} \
 		go run ./examples/local-quickstart
 
-# Run every classified example against the checked-in local profile. The
-# harness starts a private compose stack (DynamoDB Local plus the pinned
-# KMS/STS/S3/SQS emulators) with a per-run project name and ephemeral ports,
-# owns the endpoint/credential environment, asserts each example's real
-# outcome, and fails on any skip or unclassified entrypoint.
-examples-local: examples-local-selftest
-	@python3 ./scripts/local/run_examples_local.py
+# Run every classified example against a declared local backend topology.
+#
+# A contained evidence run is handed that topology by the collector, which starts
+# the digest-pinned backends on an internal network; on a developer machine the
+# wrapper below provisions the checked-in compose profile and runs the same
+# commands inside the same toolchain image. The harness itself never starts a
+# container: the Lambda emulator it drives is a Linux binary from the pinned
+# runtime images, so there is one execution path and it is the contained one.
+examples-local:
+	@python3 ./scripts/local/examples_local_backends.py
 
-# Mutation self-tests for the harness: classification, profile validation and a
-# real two-instance concurrency isolation test (needs Docker).
+# Mutation self-tests for the harness: classification, profile validation, the
+# declared-topology rules, and - where a container runtime is available - a real
+# two-instance concurrency test of the provisioning wrapper.
 examples-local-selftest:
 	@python3 ./scripts/local/test_examples_local.py
 
@@ -99,7 +136,7 @@ examples-lint-selftest:
 
 # Remove leftover harness containers and networks from any run.
 examples-local-down:
-	@python3 ./scripts/local/run_examples_local.py --cleanup
+	@python3 ./scripts/local/examples_local_backends.py --cleanup
 
 # Generate and verify DMS-derived contract-runner model files.
 generate-contract-models:

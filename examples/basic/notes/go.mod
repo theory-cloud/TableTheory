@@ -2,7 +2,7 @@ module github.com/theory-cloud/tabletheory/v7/examples/basic/notes
 
 go 1.27
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.27

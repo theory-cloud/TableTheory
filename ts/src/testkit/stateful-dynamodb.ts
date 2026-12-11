@@ -62,6 +62,10 @@ export class StatefulDynamoDBFake {
   private readonly tables = new Map<string, Table>();
   private nextCancellation: CancellationReasonInput[] | undefined;
   private nextTransactionError: unknown = undefined;
+  private readonly readRequests: Array<{
+    readonly op: 'get_item' | 'query';
+    readonly consistentRead: boolean;
+  }> = [];
 
   readonly client = {
     send: async (command: SupportedCommand): Promise<unknown> =>
@@ -72,6 +76,19 @@ export class StatefulDynamoDBFake {
     this.tables.clear();
     this.nextCancellation = undefined;
     this.nextTransactionError = undefined;
+    this.readRequests.length = 0;
+  }
+
+  /**
+   * The read requests this fake has served, in order, reduced to the read mode
+   * each one asked for. A store that leaves ConsistentRead at its eventually
+   * consistent default shows up here as consistentRead: false.
+   */
+  reads(): ReadonlyArray<{
+    readonly op: 'get_item' | 'query';
+    readonly consistentRead: boolean;
+  }> {
+    return this.readRequests.map((request) => ({ ...request }));
   }
 
   /**
@@ -200,6 +217,10 @@ export class StatefulDynamoDBFake {
 
   private get(command: GetItemCommand): object {
     const input = command.input;
+    this.readRequests.push({
+      op: 'get_item',
+      consistentRead: input.ConsistentRead === true,
+    });
     const table = this.table(input.TableName);
     const item = table.items.get(keyFromMap(table, input.Key ?? {}));
     return {
@@ -268,6 +289,10 @@ export class StatefulDynamoDBFake {
 
   private query(command: QueryCommand): object {
     const input = command.input;
+    this.readRequests.push({
+      op: 'query',
+      consistentRead: input.ConsistentRead === true,
+    });
     const table = this.table(input.TableName);
     return readResponse(table, [...table.items.values()], {
       keyExpression: input.KeyConditionExpression,

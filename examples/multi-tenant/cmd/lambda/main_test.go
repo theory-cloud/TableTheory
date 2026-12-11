@@ -388,3 +388,20 @@ func TestTemplate_DeclaresWhatTheEntrypointServes(t *testing.T) {
 	assert.NotContains(t, text, "audit_cleanup")
 	assert.NotContains(t, text, "FUNCTION_TYPE: billing")
 }
+
+// Scan row TT-AUTHORIZER-CACHE (the deployed authorizer-cache caveat preserved
+// through M3-TT R4): API Gateway caches a successful authorizer result for
+// `ReauthorizeEvery` seconds, so a session revoked — or an API key deleted —
+// inside that window still authorized. Both authorizers resolve the credential
+// against the stored record on every invocation and never cache a success, so the
+// cache only ever buys the delay.
+func TestReproAuthorizerCacheRevocationDelayIsDisabled(t *testing.T) {
+	template, err := os.ReadFile(filepath.Join("..", "..", "deployment", "template.yaml"))
+	require.NoError(t, err)
+	text := string(template)
+
+	assert.Equal(t, 2, strings.Count(text, "ReauthorizeEvery: 0"),
+		"both authorizers must disable the API Gateway result cache so revocation is immediate")
+	assert.NotContains(t, text, "ReauthorizeEvery: 300")
+	assert.NotContains(t, text, "ReauthorizeEvery: 60")
+}
