@@ -10,8 +10,8 @@
         "--all-extras"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -20,18 +20,18 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 3.848,
+      "durationSeconds": 3.652,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:31:51Z",
+      "finishedAt": "2026-12-11T00:57:31Z",
       "id": "py-sync",
-      "inputsDigest": "sha256:d64feadb99045466be4f80048b8b5576e0e5a26275596b980f06d5a6e8409e5f",
-      "logDigest": "sha256:ed98f085b08cd6f6af00419b7ddd4b5a9762fc3cc6bdaf74bc08a10b37518c60",
-      "logRef": "gov-infra/evidence/validation/local/py-py-sync-20261210T153148Z-19333.log",
+      "inputsDigest": "sha256:9314875cf96b463fe8d88dcf526f8f3be2e216fcb25ed6de21a8925f3f154737",
+      "logDigest": "sha256:20d8689c0ca0e309e07a48704b5903d132b9859e9f8f789045ad485bf05aaea6",
+      "logRef": "gov-infra/evidence/validation/local/py-py-sync-20261211T005728Z-46492.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:31:51Z"
+      "startedAt": "2026-12-11T00:57:31Z"
     },
     {
       "argv": [
@@ -39,8 +39,8 @@
         "scripts/verify-python-static.sh"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -49,18 +49,18 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 9.775,
+      "durationSeconds": 10.827,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:32:01Z",
+      "finishedAt": "2026-12-11T00:57:42Z",
       "id": "py-static",
-      "inputsDigest": "sha256:ec71aa7899f344ce0649a5265312455d24240620242d5d5b442010b40ea8a5ed",
-      "logDigest": "sha256:ebc0fd745f8c2a043a2a77b25764f58097df8628e21e80b0064571d03526b27b",
-      "logRef": "gov-infra/evidence/validation/local/py-py-static-20261210T153152Z-19333.log",
+      "inputsDigest": "sha256:4b96ed12bcd6ec1d4ecb3b983824c4b0b2bc6cc06995b1552f86b743e1de9ab6",
+      "logDigest": "sha256:ab0d3daa01de51f16aebf3bafad5fcf361701b870d539cc69a19d7a637062fff",
+      "logRef": "gov-infra/evidence/validation/local/py-py-static-20261211T005732Z-46492.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:31:55Z"
+      "startedAt": "2026-12-11T00:57:36Z"
     },
     {
       "argv": [
@@ -73,8 +73,8 @@
         "--record-only"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -83,18 +83,18 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 8.572,
+      "durationSeconds": 8.391,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:32:10Z",
+      "finishedAt": "2026-12-11T00:57:51Z",
       "id": "py-coverage",
-      "inputsDigest": "sha256:e1fc79ec74db4589865002218a640c9844ca07feb71730d4b00f15cffb4ab41a",
-      "logDigest": "sha256:76727d50bb736a5227826f7189248f4317f16ca302b3e521ebc51edff3dff2d7",
-      "logRef": "gov-infra/evidence/validation/local/py-py-coverage-20261210T153201Z-19333.log",
+      "inputsDigest": "sha256:fe6fd8d84fab82a62e1a73e958f138922f0b539d9af361c3aee0d93fe7c17ac5",
+      "logDigest": "sha256:f8d1156cffd5868337fec9dcc32aa0afff012a9ed8dc1a13f2879c0766179260",
+      "logRef": "gov-infra/evidence/validation/local/py-py-coverage-20261211T005743Z-46492.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:32:05Z"
+      "startedAt": "2026-12-11T00:57:46Z"
     },
     {
       "argv": [
@@ -107,8 +107,8 @@
         "tests/integration"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -117,18 +117,18 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 5.625,
+      "durationSeconds": 6.15,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:32:15Z",
+      "finishedAt": "2026-12-11T00:57:57Z",
       "id": "py-integration",
-      "inputsDigest": "sha256:1ebeded9d40c83de9599a215a5098e7f68f7163d13138739208cee898ab5ab87",
-      "logDigest": "sha256:348ea32cdd2d004c8f037c804b463b88586f47c31ffba1a5265453ca7f7078fa",
-      "logRef": "gov-infra/evidence/validation/local/py-py-integration-20261210T153210Z-19333.log",
+      "inputsDigest": "sha256:23bf078899d855589b339673439a4830d2f13605864fb1758cc8017fcbd9f2e8",
+      "logDigest": "sha256:4e89801d93a1d4d888af939ce50836f0f2b881497c9f208fcad780cf3d309891",
+      "logRef": "gov-infra/evidence/validation/local/py-py-integration-20261211T005751Z-46492.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:32:13Z"
+      "startedAt": "2026-12-11T00:57:54Z"
     },
     {
       "argv": [
@@ -138,8 +138,8 @@
         "py"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -148,24 +148,24 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 8.009,
+      "durationSeconds": 8.82,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:32:23Z",
+      "finishedAt": "2026-12-11T00:58:06Z",
       "id": "py-consumer-install",
-      "inputsDigest": "sha256:cb5755912d25ea258cd404f78fcf9f5f35f05365eb2858474ea7a1daefd783d5",
-      "logDigest": "sha256:9d90605ad379c710a79bb50d138f6fe016d92269405195c63e0a927ddbcc52f5",
-      "logRef": "gov-infra/evidence/validation/local/py-py-consumer-install-20261210T153216Z-19333.log",
+      "inputsDigest": "sha256:b13ed641f356dc350ff14c538feeb4339131969473a63e281aec5a7c2c1e1dea",
+      "logDigest": "sha256:30e3224d5762ea7117eeb2dd07a2a340d4ec6ec79a37e897a42faac6cfa10a2e",
+      "logRef": "gov-infra/evidence/validation/local/py-py-consumer-install-20261211T005757Z-46492.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:32:19Z"
+      "startedAt": "2026-12-11T00:58:00Z"
     }
   ],
   "consumed": [],
   "description": "Python package suite per supported interpreter: ruff format and lint, mypy, wheel build, unit coverage, integration, and a clean-consumer install of the built wheel. The Go CLI builds the generated-import fixtures the DMS tests exercise, so the Go pin is part of this gate's environment binding.",
   "environment": {
-    "go": "go1.27.4",
+    "go": "go1.27.5",
     "node": "v24.23.0",
     "platform": {
       "arch": "aarch64",
@@ -181,7 +181,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-10T15:32:24Z",
+  "recordedAt": "2026-12-11T00:58:06Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -191,7 +191,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:9c56ed623d57564eb7294eda14c2e92d1bc425cea4d15c66061bfecc3d6f28d2",
+    "digest": "sha256:6f8af82db1687da4412715613ff5a45d00821a2893b697b543ac68d96de99290",
     "fileCount": 268,
     "paths": [
       "py/",
@@ -208,7 +208,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:8e2d6e4bee45f70c4fca938bd57968a0a9338102abf37a4ad78d18f5a54a9361",
+    "digest": "sha256:9ac9ea8919dc086006ad102a0d050388a77234a2cb30c36c4c8b1125269f397c",
     "fileCount": 1544
   },
   "verdict": "PASS"

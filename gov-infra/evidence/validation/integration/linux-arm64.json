@@ -6,8 +6,8 @@
         "scripts/verify-integration-tests.sh"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -16,24 +16,24 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 37.253,
+      "durationSeconds": 38.759,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T15:31:28Z",
+      "finishedAt": "2026-12-11T00:57:06Z",
       "id": "integration",
-      "inputsDigest": "sha256:2bf5c3a985b840c3076064d6d1c14bf2df10acd74b8dc0cf18f2e39c346f08cb",
-      "logDigest": "sha256:26a94649ed68f3513898375ca4401b0c3b4bc525dda2bf5ffd45b903663cb073",
-      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261210T153051Z-19333.log",
+      "inputsDigest": "sha256:0605fcbe88fb57abe64ef19cad734431c55d04d0af8f427df3288cb93187d8e0",
+      "logDigest": "sha256:8094fba38c4535813207c584315c3d42bcbb0cc9221650de54c1a4505e86e0c0",
+      "logRef": "gov-infra/evidence/validation/local/integration-integration-20261211T005627Z-46492.log",
       "reused": false,
-      "startedAt": "2026-12-10T15:30:54Z"
+      "startedAt": "2026-12-11T00:56:30Z"
     }
   ],
   "consumed": [],
   "description": "Cross-language integration and contract suite against digest-pinned DynamoDB Local: Go integration, TypeScript integration, Python integration, shared contract tests",
   "environment": {
-    "go": "go1.27.4",
+    "go": "go1.27.5",
     "node": "v24.23.0",
     "platform": {
       "arch": "aarch64",
@@ -49,7 +49,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-10T15:31:28Z",
+  "recordedAt": "2026-12-11T00:57:06Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -59,7 +59,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:9071ef3f91fd151b2a3ad0beb76d229690913f5913898a22f2c3639e589bb510",
+    "digest": "sha256:41f45959144dad8eeaa3c76208520b4af3fe9ca2b07a83f9d5748ebc2ea1343c",
     "fileCount": 1118,
     "paths": [
       "*.go",
@@ -93,7 +93,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:8e2d6e4bee45f70c4fca938bd57968a0a9338102abf37a4ad78d18f5a54a9361",
+    "digest": "sha256:9ac9ea8919dc086006ad102a0d050388a77234a2cb30c36c4c8b1125269f397c",
     "fileCount": 1544
   },
   "verdict": "PASS"

@@ -6,8 +6,8 @@
         "rubric"
       ],
       "contained": {
-        "image": "tabletheory-evidence:go1.27.4-node24-py3.14",
-        "imageId": "sha256:c098af95bf7e5976516d936a405087c7215a2a1f5adb45132c4686a832a12ca0",
+        "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
+        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -16,24 +16,24 @@
           "mirror",
           "dynamodb"
         ],
-        "toolchainLock": "sha256:ecfd07d2ceb79de5e255a3f693ec6ccc36f41d2b587ee5296cefaa7c218470df"
+        "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 420.287,
+      "durationSeconds": 452.49,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-10T20:02:38Z",
+      "finishedAt": "2026-12-11T01:06:58Z",
       "id": "rubric",
-      "inputsDigest": "sha256:65322d38bd1acc7a3142f5db6a411d60e308178393100ce551dbac077f2d2e14",
-      "logDigest": "sha256:a25ef2cd76f822fe34a84d5d377802bae3b37926c6308895d35afe65a68a7d29",
-      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261210T195538Z-7914.log",
+      "inputsDigest": "sha256:1b7f80edd3921425cb49683044e164675ca7ec26b19caf2f4f6376fc2c29811f",
+      "logDigest": "sha256:a0a64204817d2be21043a1e1956f642ee55ec50361563c59dc38087eb0c9cb77",
+      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261211T005926Z-46492.log",
       "reused": false,
-      "startedAt": "2026-12-10T19:55:42Z"
+      "startedAt": "2026-12-11T00:59:30Z"
     }
   ],
   "consumed": [],
   "description": "Catch-all rubric gate used by the staging required context: it composes independently produced records and executes only the rubric-unique checks",
   "environment": {
-    "go": "go1.27.4",
+    "go": "go1.27.5",
     "node": "v24.23.0",
     "platform": {
       "arch": "aarch64",
@@ -49,7 +49,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-10T20:02:38Z",
+  "recordedAt": "2026-12-11T01:06:58Z",
   "releaseOnly": {
     "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
     "fileCount": 2,
@@ -59,7 +59,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:4d40e098c47bb341e5bf7e44b22f2518c379f75e7143354776cfc4cc2f4ffc19",
+    "digest": "sha256:8f61512e06b5ac5f9d3ae05d78997516ce1e9eb0ac19d7afcf2f2d0c42290b17",
     "fileCount": 1546,
     "paths": [
       "**"
@@ -67,7 +67,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:d970f5d0f2d40039e8d55afa989806663c60d34f9ea81a5eeaffb99652a606bf",
+    "digest": "sha256:9ac9ea8919dc086006ad102a0d050388a77234a2cb30c36c4c8b1125269f397c",
     "fileCount": 1544
   },
   "verdict": "PASS"
