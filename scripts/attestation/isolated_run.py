@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Run declared commands in a contained workspace and record what happened.
 
-This is the TableTheory-local half of the accepted isolated-execution contract
-(Factory ``docs/164`` R3-1 F1, contract invariant 4; contract package vendored at
-``gov-infra/contracts/gov-evidence/execution-attestation/v0.1``). It exists because
-the pre-existing collector executed PR-controlled commands as child processes of
+This is the contained runner: the program `scripts/evidence/contained-collect.sh`
+delegates every approved gate command to, so a record can only be produced by a
+run that happened inside a pinned image with a declared environment. It exists
+because the collector used to execute PR-controlled commands as child processes of
 the trusted host: full ambient environment, the steward's real ``$HOME``, a
 reachable docker socket and unrestricted egress.
 
 Two things make a gate set that installs packages and reads advisory data
-executable under that contract without changing what the gates prove:
+executable that way without changing what the gates prove:
 
 * the run is split into a **capture** phase and an **execute** phase. Both use the
   same topology: the gate container is attached only to an internal docker
@@ -35,7 +35,7 @@ network, a service that is not ready, a probe that cannot prove the surfaces are
 absent, or a replay miss all end with a named refusal.
 
 Usage:
-  isolated_run.py plan --plan <plan.json> --out <attestation.json> [--tree <rev>]
+  isolated_run.py plan --plan <plan.json> [--out <run-record.json>] [--tree <rev>]
   isolated_run.py prepare --profile <id> --state <dir> [--tree <rev>]
   isolated_run.py probe --state <dir> [--result <file>]
   isolated_run.py exec --state <dir> --gate <id> --phase capture|execute \
@@ -61,7 +61,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 REPO_ROOT = Path(__file__).resolve().parents[2]
 POLICY_PATH = REPO_ROOT / ".github" / "trust" / "isolation.json"
 TOOLCHAIN_LOCK = REPO_ROOT / "scripts" / "evidence" / "toolchain-lock.json"
-CONTRACT = "theorycloud_execution_attestation.v0.1"
 NONCLAIMS = [
     "deployment",
     "customer_workload",
@@ -932,45 +931,6 @@ def materialize(tree_rev: str, destination: Path) -> Dict[str, str]:
     return {"sha": head_sha, "tree": tree_sha}
 
 
-def verifier_revision(source_sha: str) -> str:
-    """Identify the verifier the local run was measured against.
-
-    The contract refuses a document whose verifier checkout is the candidate
-    itself, because a candidate cannot verify itself. A local run is not an
-    independent producer either, so it names the revision that last changed the
-    pinned verifier set - the policy in force - rather than the tree under test.
-    """
-    pinned = [
-        str(entry)
-        for entry in json.loads(
-            (REPO_ROOT / ".github" / "trust" / "verifier-pin.json").read_text(encoding="utf-8")
-        )["pinnedPaths"]
-    ]
-    completed = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "log", "-1", "--format=%H", "--", *pinned],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    revision = completed.stdout.strip()
-    if completed.returncode != 0 or not revision:
-        raise Refusal("verifier-revision-unavailable", "pinned verifier set has no commit")
-    if revision == source_sha:
-        parent = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "rev-parse", revision + "^"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if parent.returncode != 0 or not parent.stdout.strip():
-            raise Refusal(
-                "verifier-revision-is-candidate",
-                "the run's own commit is the only revision that carries the pinned verifier set",
-            )
-        revision = parent.stdout.strip()
-    return revision
-
-
 # ---------------------------------------------------------------------------
 # services
 # ---------------------------------------------------------------------------
@@ -1819,9 +1779,7 @@ def plan_mode(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     completed_at = utc_now()
-    verifier_rev = verifier_revision(identity["sha"])
     document = {
-        "contract": CONTRACT,
         "execution_id": "exec_local_%s" % identity["sha"][:12],
         "created_at": completed_at,
         "producer": {
@@ -1861,30 +1819,9 @@ def plan_mode(args: argparse.Namespace) -> int:
             "commands": commands,
         },
         "records": records,
-        "attestation": {
-            "issuer": "https://github.com/theory-cloud/TableTheory/local",
-            "subject": "repo:theory-cloud/TableTheory:runner:isolated-local",
-            "bundle_uri": "attestation://tabletheory-local/%s/bundle.json" % identity["sha"][:12],
-            "verification": {
-                "verified": False,
-                "verifier": "pinned verifier set at %s (local, not an independent producer)"
-                % verifier_rev[:12],
-                "verified_at": completed_at,
-                "verification_log_sha256": _sha256_text("isolation-probe:" + identity["tree"]),
-                "verifier_checkout_sha": verifier_rev,
-                "protected_ref": "refs/heads/staging",
-                "run_readback": {
-                    "head_sha": identity["sha"],
-                    "tree_sha": identity["tree"],
-                    "run_attempt": 1,
-                    "artifact_manifest_sha256": _sha256_text(identity["tree"]),
-                },
-            },
-        },
         "acceptance": {
             "merge_eligible": False,
-            "reason": "isolated local evidence is review-only; only protected pull_request attestation can authorize a candidate merge",
-            "post_merge_recheck_required": True,
+            "reason": "a local contained run is evidence for review; eligibility is not decided by a document this repository produces, so acceptance is the paired review plus Factory approval",
         },
         "proof": {
             "execution_observed": True,
@@ -1892,9 +1829,17 @@ def plan_mode(args: argparse.Namespace) -> int:
             "does_not_prove": list(NONCLAIMS),
         },
     }
-    out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    # Nothing commits this document: the durable evidence is the record
+    # `scripts/evidence/validation_evidence.py` writes from the container's own
+    # probe and logs. So a caller that passes --out gets a file and a caller that
+    # does not gets the same document on stdout - there is no default path under
+    # the evidence tree, because a run that nobody asked to keep proves nothing.
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    else:
+        print(json.dumps(document, indent=2, sort_keys=True))
     status = "PASS" if all(record["status"] == "PASS" for record in records) else "FAIL"
     print(
         "isolated-run: %s (%d gate(s), image %s, egress %s, review-only)"
@@ -1929,7 +1874,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     legacy = sub.add_parser("plan", help="run a JSON command plan")
     legacy.add_argument("--plan", required=True)
-    legacy.add_argument("--out", default="gov-infra/evidence/attestation/isolated-local.json")
+    legacy.add_argument("--out")
     legacy.add_argument("--tree", default="HEAD")
     legacy.add_argument("--log-dir")
     legacy.add_argument("--keep", action="store_true")
@@ -1962,7 +1907,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     # Backwards-compatible top-level flags used by the isolation policy controls.
     parser.add_argument("--plan")
-    parser.add_argument("--out", default="gov-infra/evidence/attestation/isolated-local.json")
+    parser.add_argument("--out")
     parser.add_argument("--tree", default="HEAD")
     parser.add_argument("--log-dir")
     parser.add_argument("--keep", action="store_true")

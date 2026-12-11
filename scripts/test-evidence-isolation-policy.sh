@@ -493,49 +493,14 @@ else
   fail "plan mode wrote no record, so the produced binding cannot be read"
 fi
 
-# ---------------------------------------------------------------------------
-# The committed record of the real contained run must stay review-only, must
-# satisfy the accepted contract, and must keep naming a verifier that is not the
-# tree under test - a local run cannot verify itself.
-# ---------------------------------------------------------------------------
-live="gov-infra/evidence/attestation/isolated-local.json"
-if [[ -f "${live}" ]]; then
-  pass "a real contained run recorded an attestation"
-  if bash scripts/attestation/attest.sh validate "${live}" >/dev/null 2>&1; then
-    pass "the recorded local attestation validates under the accepted contract"
-  else
-    fail "the recorded local attestation does not validate under the accepted contract"
-  fi
-  claim="$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['acceptance']['merge_eligible'], d['producer']['trust_class'], d['execution']['runner']['network_egress'], d['execution']['runner']['host_home_mounted'], d['execution']['runner']['host_socket_mounted'], d['attestation']['verification']['verified'])" "${live}")"
-  if [[ "${claim}" == "False isolated_local none False False False" ]]; then
-    pass "the recorded local run is review-only, unverified and mounts no home or socket with no egress"
-  else
-    fail "the recorded local run claims more than it observed: ${claim}"
-  fi
-  if bash scripts/attestation/attest.sh consume --attestation "${live}" \
-    --candidate-head "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['sha'])" "${live}")" \
-    --candidate-tree "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['tree'])" "${live}")" \
-    --require-merge-eligible >/dev/null 2>&1; then
-    fail "local evidence satisfied a merge-eligibility requirement"
-  else
-    pass "local evidence cannot satisfy a merge-eligibility requirement"
-  fi
-  if bash scripts/attestation/attest.sh consume --attestation "${live}" \
-    --candidate-head "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['sha'])" "${live}")" \
-    --candidate-tree "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source']['tree'])" "${live}")" >/dev/null 2>&1; then
-    fail "local evidence was not classified as review-only for a reviewer"
-  else
-    pass "local evidence is accepted for review only (exit 3, never a green eligibility)"
-  fi
-  self_verification="$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['attestation']['verification']['verifier_checkout_sha'] == d['source']['sha'])" "${live}")"
-  if [[ "${self_verification}" == "False" ]]; then
-    pass "the recorded local run does not name itself as its own verifier"
-  else
-    fail "the recorded local run claims to verify itself"
-  fi
-else
-  fail "the recorded live isolated attestation is missing"
-fi
+# The controls above are the whole isolation policy. What used to follow them -
+# a check that a committed attestation document still validated under the retired
+# execution-attestation contract and could not satisfy a merge-eligibility
+# requirement - asserted a document and a consumer that this repository no longer
+# has. The property it protected survives in the plan-mode control above (a
+# contained run's record stays review-only) and in the records themselves: the
+# durable evidence is the input-bound validation record CI verifies, and no
+# document this repository produces decides eligibility.
 
 if [[ "${failures}" -ne 0 ]]; then
   printf 'RESULT FAIL: %d of %d isolation control(s) failed\n' "${failures}" "${cases}"
