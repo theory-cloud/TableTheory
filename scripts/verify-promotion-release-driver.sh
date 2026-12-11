@@ -219,6 +219,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 metadata_path = Path(sys.argv[1])
@@ -242,12 +243,47 @@ any_rc_title_re = re.compile(r"\d+\.\d+\.\d+-rc(?:[.\-\w]*)?", re.IGNORECASE)
 # after the hash), in any casing, with optional whitespace on either side. This
 # is deliberately looser than the strict matcher below: a line that keys
 # Release-As states release intent even when the strict matcher refuses to parse
-# it, so it must fail closed rather than be read as body prose.
+# it, so it must fail closed rather than be read as body prose. Indentation is
+# not part of the matcher: split_indent() below strips it first, so a keyed line
+# is judged wherever it stands.
 release_as_footer_re = re.compile(
-    r"^[ \t]*release-as[ \t]*(?::|#)[ \t]*(.*)$", re.IGNORECASE
+    r"release-as[ \t]*(?::|#)[ \t]*(.*)$", re.IGNORECASE
 )
 # Release-please ends a line at LF, CRLF or a lone CR.
 line_break_re = re.compile(r"\r\n|\r|\n")
+# The indentation release-please 17.12.0 folds a footer line on, taken from
+# @conventional-commits/parser's <whitespace> rule as release-please 17.12.0
+# calls it (src/commit.js): TAB, VT, FF, SPACE, NBSP and ZWNBSP, and nothing
+# else -- a line indented by U+1680, U+2000-U+200A, U+200B, U+2028, U+2029,
+# U+202F, U+205F, U+3000, U+0085, U+180E, U+2060 or U+001C is not folded.
+RELEASE_PLEASE_17_12_0_FOLDED_INDENT = frozenset("\t\v\f \u00a0\ufeff")
+
+
+def is_indent_character(character: str) -> bool:
+    """True for any character that indents a line in release-please's grammar.
+
+    The one definition of indentation whitespace: the keyed-footer matcher and
+    the continuation rule both split through split_indent(), so they cannot
+    drift apart. The named set above is the grammar as release-please 17.12.0
+    implements it; str.isspace() covers every one of those except the
+    byte-order mark, and category Cf covers the byte-order mark and any later
+    format character the grammar might start folding. This class is therefore
+    only ever wider than the grammar's, so a grammar change closes the gap
+    instead of reopening it.
+    """
+    return (
+        character in RELEASE_PLEASE_17_12_0_FOLDED_INDENT
+        or character.isspace()
+        or unicodedata.category(character) == "Cf"
+    )
+
+
+def split_indent(line: str) -> tuple[str, str]:
+    """Split a line into its leading indentation and the text that follows."""
+    index = 0
+    while index < len(line) and is_indent_character(line[index]):
+        index += 1
+    return line[:index], line[index:]
 
 
 def fail(message: str) -> None:
@@ -298,24 +334,29 @@ def release_as_versions(text: str) -> list[str]:
 def release_as_footers(text: str) -> list[tuple[str, str, list[str]]]:
     """Every Release-As-keyed footer as (line, value, continuation lines).
 
-    Release-please folds a following non-blank line that begins with a space or
-    a tab into the footer, so the value it derives spans those lines. Splitting
-    explicitly on LF, CRLF and CR -- rather than scanning with ``(?m)^...$``,
-    where a lone CR is not a line boundary -- is what makes a CR-delimited
-    footer visible at all.
+    Release-please folds a following non-blank line that begins with any
+    indentation character of its footer grammar into the footer, so the value it
+    derives spans those lines. Both the keyed matching and the continuation
+    test therefore go through split_indent(), so a footer indented by a vertical
+    tab, a form feed, a no-break space or a byte-order mark is judged exactly
+    like a space- or tab-indented one. Splitting explicitly on LF, CRLF and CR
+    -- rather than scanning with ``(?m)^...$``, where a lone CR is not a line
+    boundary -- is what makes a CR-delimited footer visible at all.
     """
     lines = line_break_re.split(text)
     footers = []
     for index, line in enumerate(lines):
-        match = release_as_footer_re.match(line)
+        _, rest = split_indent(line)
+        match = release_as_footer_re.match(rest)
         if not match:
             continue
         continuation = []
         for following in lines[index + 1 :]:
-            if not following.strip() or following[0] not in (" ", "\t"):
+            following_indent, following_rest = split_indent(following)
+            if not following_indent or not following_rest.strip():
                 break
             continuation.append(following)
-        footers.append((line.strip(), match.group(1).strip(), continuation))
+        footers.append((rest.strip(), match.group(1).strip(), continuation))
     return footers
 
 
@@ -354,7 +395,7 @@ def enforce_stable_release_as(text: str) -> None:
                 "every Release-As-keyed line must be a plain stable version "
                 "with no continuation line (release-please folds an indented "
                 f"following line into the footer), got {line!r} continued by "
-                f"{continuation[0].strip()!r}"
+                f"{split_indent(continuation[0])[1].strip()!r}"
             )
         if stable_version_re.match(value):
             continue

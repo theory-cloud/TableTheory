@@ -45,9 +45,11 @@ TableTheory has one release lane: `staging` -> `premain` -> `main` -> `staging` 
 - A `premain` -> `main` promotion title must not be RC-shaped in any casing, because it names the stable release being
   promoted. Its body may cite the release candidate, including release URLs that contain the RC token. Only `Release-As`
   footers must be plain stable: release-please reads a footer keyed by `Release-As` with either separator (`:` or `#`,
-  the hash with or without a space after it) in any casing, and folds a following indented line into its value, so every
-  `Release-As`-keyed line in the title or body, inside an override block or a code fence too, fails closed unless its
-  own value is a stable `X.Y.Z` and it carries no continuation line.
+  the hash with or without a space after it) in any casing, folds a following non-blank line into its value when that
+  line is indented by any character its footer grammar accepts as indentation (release-please 17.12.0: tab, vertical tab,
+  form feed, space, no-break space, byte-order mark), and likewise recognises an indented keyed line, so every
+  `Release-As`-keyed line in the title or body, indented or not, inside an override block or a code fence too, fails
+  closed unless its own value is a stable `X.Y.Z` and it carries no continuation line.
 - While `main` is already in the explicit pending stable-promotion state, a release-CI repair that reaches `premain`
   must not start another prerelease cycle. Premain prerelease workflows verify that `premain` and `origin/main` carry the
   exact same RC plus deterministic stable Release PR support, then no-op cleanly until the repaired `premain` can promote
