@@ -1671,6 +1671,192 @@ expect_failure_contains \
       --published-baseline 1.10.1 \
       --dry-run
 
+# asgn_20261211_tt_daemon_selection / R2 (the value-less and continued footer
+# class): the staging -> premain lane selected its effective footer from the
+# versions it could *read*, so a keyed footer that states no inline version was
+# treated as stating no intent and the search moved on -- to an older commit's
+# footer, to a later footer of the same message, or to the release-eligible
+# driver. Release-please does not do that. Every keyed footer becomes a
+# `RELEASE AS` note (`build/src/commit.js`), a footer continued on an indented
+# line (blank lines included) has that continuation as its note text, and
+# `build/src/strategies/base.js:330` selects the commit by the note's presence
+# and then calls `Version.parse(note.text)` -- so a value-less footer throws on
+# the empty text instead of falling through, and a continuation decides the
+# version. Verified against release-please 17.12.0.
+#
+# The lane now judges the footer release-please selects, in order: decorated,
+# then continued, then value-less, then the version itself. Each control below
+# passed on the driver at 79da06ff and is refused here; the driver's own message
+# distinguishes the continuation refusal from the value-less one.
+
+# U1/U2: a footer continued from a value-less head. The version on the
+# continuation line is the one release-please would use, so the footer is refused
+# as a continuation whether the continuation names a stable version or an RC.
+expect_failure_contains \
+  "with no continuation line" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As:\n  1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_failure_contains \
+  "with no continuation line" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As:\n  1.10.5-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# U3: the same newer continued footer over an older plain RC one. Before this
+# change the lane certified the older 1.10.9-rc.1 while release-please would have
+# released on 1.10.5-rc.1 -- a wrong-version pass, not a skipped check.
+expect_failure_contains \
+  "with no continuation line" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As: 1.10.9-rc.1' \
+      --commit-message $'feat(harness): later repair\n\nRelease-As:\n  1.10.5-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# U4: a blank line does not end the value, so an indented line after one still
+# decides the version.
+expect_failure_contains \
+  "with no continuation line" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As:\n\n  1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# U5: the hash separator keys the footer as much as the colon does, so its
+# continuation decides the version too.
+expect_failure_contains \
+  "with no continuation line" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As #\n  1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# U6a/U6b: a keyed footer with neither an inline value nor a continuation states
+# no version, and release-please fails on the empty note rather than reading an
+# older footer or the driver, so the lane refuses it by name. U6b is the same
+# defect over an older plain RC footer the lane used to certify.
+expect_failure_contains \
+  "got the value-less footer" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As:' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+expect_failure_contains \
+  "got the value-less footer" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As: 1.10.9-rc.1' \
+      --commit-message $'feat(harness): later repair\n\nRelease-As:' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# U7: the pull-request text states the promotion's own intent, so a value-less
+# footer there is not superseded by anything: it is refused rather than falling
+# through to the commits or to the release-eligible driver.
+expect_failure_contains \
+  "got the value-less footer" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "Release-As:" \
+      --commit-message "feat(harness): select the container daemon per command" \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# U8: two keyed footers in one message, value-less first. Release-please takes
+# the *first* note -- 'strategies/base.js:332' -- so the lane must not certify the
+# second footer's version in its place.
+expect_failure_contains \
+  "got the value-less footer" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As:\nRelease-As: 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The passing controls hold the two boundaries the change must not cross. A
+# continued footer with an inline value is refused just as it was -- that fix is
+# untouched -- and the same spelling is refused in a commit message, not only in
+# the pull-request body.
+expect_failure_contains \
+  "with no continuation line" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As: 1.10.2-rc.1\n  1.10.2' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A footer release-please does not reach is auditable and does not refuse the
+# lane: an older continued value-less footer is superseded by a newer plain RC
+# one, which is certified -- the version release-please would use.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'feat(harness): select the container daemon per command\n\nRelease-As:\n  1.10.1' \
+      --commit-message $'feat(harness): later repair\n\nRelease-As: 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# ... and the boundary inside one message is the control pinned above for
+# ADV-937-01 (a valid plain first footer with a decorated second one certifies
+# the plain version): the value-less refusal added here judges the *first* keyed
+# footer only, so it does not make a later footer in the same message
+# lane-invalidating in general.
+
 stable_manifest_fixture="$(mktemp -d)"
 tmpdirs+=("${stable_manifest_fixture}")
 cp -R "${pending_fixture}/." "${stable_manifest_fixture}/"
