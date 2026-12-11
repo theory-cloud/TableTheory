@@ -17,8 +17,14 @@
 # Usage:
 #   scripts/attestation/release-evidence.sh --release-commit <sha>
 #       [--repo-slug owner/repo] [--artifact-dir <dir>]
+#       [--released-checkout <dir>]
 #   scripts/attestation/release-evidence.sh --release-commit <sha> \
 #       --attestation <file> --api-fixture <file> --offline-test
+#
+# The readback runs after the merge, so it never reads the pull request merge ref
+# (GitHub deletes it) and never demands that the protected branch stand still: it
+# asks that the history the attestation names still stands, and binds the artifact
+# manifest by re-digesting the released checkout.
 #
 # Exit codes: 0 bound and verified, 1 refused, 2 unusable input.
 set -euo pipefail
@@ -32,6 +38,11 @@ artifact_dir=""
 attestation=""
 api_fixture=""
 offline_test="false"
+# The released commit is checked out here (the release job's own workspace), and
+# its artifact manifest is re-digested from that checkout. The live GitHub readback
+# cannot supply the manifest, so a release that binds none from a checkout refuses
+# instead of presenting a comparison that never ran.
+released_checkout="."
 
 usage() {
   sed -n '3,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -44,6 +55,7 @@ while [[ $# -gt 0 ]]; do
     --artifact-dir) artifact_dir="${2:-}"; shift 2 ;;
     --attestation) attestation="${2:-}"; shift 2 ;;
     --api-fixture) api_fixture="${2:-}"; shift 2 ;;
+    --released-checkout) released_checkout="${2:-}"; shift 2 ;;
     --offline-test) offline_test="true"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "release-evidence: FAIL (unknown argument: $1)" >&2; exit 2 ;;
@@ -104,6 +116,7 @@ gate_args=(
   --repo-slug "${repo_slug}"
   --released-head "${commit}"
   --released-tree "${released_tree}"
+  --released-checkout "${released_checkout}"
 )
 if [[ "${offline_test}" == "true" ]]; then
   if [[ -z "${api_fixture}" ]]; then

@@ -48,7 +48,9 @@ from attest import (  # noqa: E402  (local sibling module)
     authenticated_readback,
     consume,
     contract_errors,
+    git_object,
     is_legacy_record,
+    tree_manifest,
 )
 
 EVIDENCE_ROOT = Path("gov-infra/evidence")
@@ -100,6 +102,7 @@ def release_binding(
     released_head: str,
     readback: Optional[Dict[str, Any]],
     candidate_root: Optional[Path],
+    released_checkout: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Bind release evidence to the exact tree being released.
 
@@ -113,6 +116,15 @@ def release_binding(
     read back the same head/tree/attempt. Anything else - a stale record, a
     legacy record, an attestation for other content, an unverified run - is
     refused instead of reused.
+
+    Two of those readbacks run differently here than they do for a pull request,
+    because a release runs *after* the merge:
+
+    * the protected head has necessarily advanced, so the lane asks whether the
+      history the document names still stands rather than whether it is unchanged;
+    * the artifact manifest is bound by re-digesting the checkout of the released
+      commit, because the live readback cannot supply it. A manifest that nothing
+      compared is a named refusal, so the comparison cannot quietly not run.
     """
     if is_legacy_record(document):
         raise Refusal(
@@ -143,13 +155,38 @@ def release_binding(
             "candidate-cannot-verify-itself",
             "the verifier checkout is the attested head, so the candidate authored its own verdict",
         )
-    if readback is not None:
-        authenticate(document, readback, repo_slug, candidate_root)
-    else:
+
+    manifest_bound = False
+    if released_checkout is not None:
+        checkout_tree = git_object(released_checkout, "HEAD", "tree")
+        if checkout_tree != released_tree:
+            raise Refusal(
+                "released-checkout-tree-mismatch",
+                "the checkout supplied for the released commit carries tree %s, not %s"
+                % (checkout_tree, released_tree),
+            )
+        manifest_digest, _, _ = tree_manifest(released_checkout)
+        if manifest_digest != document["inputs"]["manifest_sha256"]:
+            raise Refusal(
+                "released-manifest-mismatch",
+                "the released checkout digest %s is not the attested artifact manifest %s"
+                % (manifest_digest, document["inputs"]["manifest_sha256"]),
+            )
+        manifest_bound = True
+
+    if readback is None:
         raise Refusal(
             "release-evidence-unauthenticated",
             "the release lane must read the run back from the GitHub API before citing it",
         )
+    authenticate(
+        document,
+        readback,
+        repo_slug,
+        candidate_root,
+        require_unchanged_protected_head=False,
+        require_manifest_binding=not manifest_bound,
+    )
     return {
         "verdict": "verified",
         "head_sha": source["sha"],
@@ -186,6 +223,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     release_parser.add_argument("--released-head", required=True)
     release_parser.add_argument("--released-tree", required=True)
     release_parser.add_argument("--candidate-root")
+    release_parser.add_argument(
+        "--released-checkout",
+        help="a checkout of the released commit; its manifest is re-digested and compared "
+        "with the document's, so the artifact binding runs in the release lane too",
+    )
     release_parser.add_argument("--api", action="store_true")
     release_parser.add_argument("--api-fixture")
     release_parser.add_argument("--offline-test", action="store_true")
@@ -220,6 +262,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 args.released_head,
                 readback,
                 Path(args.candidate_root) if args.candidate_root else None,
+                Path(args.released_checkout) if args.released_checkout else None,
             )
         except Refusal as error:
             print(

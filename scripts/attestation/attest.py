@@ -369,12 +369,62 @@ def candidate_workflow_copy_digest(candidate_root: Optional[Path], workflow_path
     return sha256_file(path)
 
 
+def observed_workflow_digest(
+    readback: Dict[str, Any], candidate_root: Optional[Path], workflow_path: str
+) -> Optional[str]:
+    """The digest of the workflow content the run executed, as this caller can see it.
+
+    Two shapes answer that question, and which one is available depends only on
+    *when* the caller runs. Before a pull request merges, the readback can name the
+    content that actually ran, because a `pull_request` run executes the merge ref.
+    After it merges - which is when a release authenticates - that ref is gone, so
+    the readback names the two commits the document already binds permanently: the
+    attested head and the verifier checkout. Both are read back from GitHub by
+    commit sha, and a merge deletes neither.
+
+    Two equal permanent copies mean the run could not have executed anything else:
+    the merge ref of a file that neither side changed is that same content. Two
+    different copies can only be explained by the candidate's own edit, so the
+    caller must carry that exact copy or the difference stays unattributed and is
+    refused below.
+
+    A readback that names no workflow content at all is refused rather than
+    skipped. It used to be skipped, which is how a readback shape that no longer
+    describes what GitHub returns could keep authenticating a run while the
+    comparison it was supposed to make never ran.
+    """
+    ran = readback.get("workflow_sha256")
+    if ran is not None:
+        return str(ran)
+    head_content = readback.get("workflow_sha256_head")
+    verifier_content = readback.get("workflow_sha256_verifier")
+    if head_content is None or verifier_content is None:
+        raise Refusal(
+            "authenticated-workflow-unreadable",
+            "the readback names neither the workflow content that ran nor both permanent "
+            "copies of it, so the content that judged this run cannot be authenticated",
+        )
+    head_content = str(head_content)
+    verifier_content = str(verifier_content)
+    if head_content != verifier_content:
+        if candidate_workflow_copy_digest(candidate_root, workflow_path) != head_content:
+            raise Refusal(
+                "authenticated-workflow-content-unattributable",
+                "the attested head and the verifier checkout carry different workflow content "
+                "(%s and %s) and no checkout here carries the head's copy, so the difference "
+                "is unattributed" % (head_content, verifier_content),
+            )
+    return head_content
+
+
 def authenticate(
     document: Any,
     readback: Dict[str, Any],
     repo_slug: str,
     candidate_root: Optional[Path],
     allow_candidate_workflow_change: bool = False,
+    require_unchanged_protected_head: bool = True,
+    require_manifest_binding: bool = False,
 ) -> Dict[str, Any]:
     """Re-read the run from an authoritative source and compare it field by field.
 
@@ -397,6 +447,18 @@ def authenticate(
     evidence from the protected producer, which is not a merge decision. Any
     eligibility claim, any unattributable difference and every other caller
     (the release lane included) keep the strict comparison below.
+
+    `require_unchanged_protected_head` and `require_manifest_binding` are the two
+    places where a pull request's question and a release's question differ, and
+    both default to the stricter pull-request reading:
+
+    * A pull request is judged while its base is expected to stand still, so an
+      advanced protected head refuses. A release runs after the merge that
+      advanced it, so the release lane asks the direction of the movement instead
+      - to the recorded head or past it, never away from it.
+    * A merge decision must rest on an artifact manifest that was actually
+      compared with the content it describes. `require_manifest_binding` makes an
+      absent manifest a named refusal rather than a comparison that never runs.
     """
     source = document["source"]
     verification = document["attestation"]["verification"]
@@ -438,46 +500,47 @@ def authenticate(
             % (readback.get("workflow_path"), workflow_path),
         )
     workflow_changed = False
-    if readback.get("workflow_sha256") is not None:
-        pinned = sha256_file(REPO_ROOT / workflow_path)
-        if readback["workflow_sha256"] != pinned:
-            workflow_changed = True
-            # The content that ran is not the protected copy. Two further questions
-            # decide what that means, and both must be answered before the
-            # difference may be treated as the candidate's own edit: does the
-            # candidate checkout carry exactly the content that ran, and is this
-            # document one this caller may treat as review-only? Only the
-            # review-only branch of `consume` answers the second with yes, and only
-            # for the protected producer, so an eligibility claim - or any caller
-            # that did not ask for the review-only reading - refuses here.
-            candidate_copy = candidate_workflow_copy_digest(candidate_root, workflow_path)
-            attributable = bool(candidate_copy) and candidate_copy == readback["workflow_sha256"]
-            protected_producer = (
-                document.get("producer", {}).get("trust_class") == "protected_attestation_workflow"
-            )
-            if not (allow_candidate_workflow_change and attributable and protected_producer):
-                if not attributable:
-                    detail = (
-                        "the workflow content that ran (%s) is not the pinned protected workflow "
-                        "content (%s) and the candidate checkout does not carry the content that "
-                        "ran, so the difference is unattributed"
-                        % (readback["workflow_sha256"], pinned)
-                    )
-                elif not protected_producer:
-                    detail = (
-                        "the workflow content that ran (%s) is not the pinned protected workflow "
-                        "content (%s) and only evidence from the protected producer may present a "
-                        "candidate workflow change as review-only"
-                        % (readback["workflow_sha256"], pinned)
-                    )
-                else:
-                    detail = (
-                        "the workflow content that ran (%s) is not the pinned protected workflow "
-                        "content (%s); a document that claims eligibility cannot be judged by the "
-                        "workflow it changes"
-                        % (readback["workflow_sha256"], pinned)
-                    )
-                raise Refusal("authenticated-workflow-content-mismatch", detail)
+    observed_content = observed_workflow_digest(readback, candidate_root, workflow_path)
+    pinned = sha256_file(REPO_ROOT / workflow_path)
+    if observed_content != pinned:
+        workflow_changed = True
+        # The content that ran is not the protected copy. Two further questions
+        # decide what that means, and both must be answered before the
+        # difference may be treated as the candidate's own edit: does the
+        # candidate checkout carry exactly the content that ran, and is this
+        # document one this caller may treat as review-only? Only the
+        # review-only branch of `consume` answers the second with yes, and only
+        # for the protected producer, so an eligibility claim - or any caller
+        # that did not ask for the review-only reading - refuses here.
+        candidate_copy = candidate_workflow_copy_digest(candidate_root, workflow_path)
+        attributable = bool(candidate_copy) and candidate_copy == observed_content
+        protected_producer = (
+            document.get("producer", {}).get("trust_class") == "protected_attestation_workflow"
+        )
+        if not (allow_candidate_workflow_change and attributable and protected_producer):
+            if not attributable:
+                detail = (
+                    "the workflow content that ran (%s) is not the pinned protected workflow "
+                    "content (%s) and the candidate checkout does not carry the content that "
+                    "ran, so the difference is unattributed"
+                    % (observed_content, pinned)
+                )
+            elif not protected_producer:
+                detail = (
+                    "the workflow content that ran (%s) is not the pinned protected workflow "
+                    "content (%s) and only evidence from the protected producer may present a "
+                    "candidate workflow change as review-only"
+                    % (observed_content, pinned)
+                )
+            else:
+                detail = (
+                    "the workflow content that ran (%s) is not the pinned protected workflow "
+                    "content (%s); a document that claims eligibility cannot be judged by the "
+                    "workflow it changes"
+                    % (observed_content, pinned)
+                )
+            raise Refusal("authenticated-workflow-content-mismatch", detail)
+    manifest_bound = False
     if readback.get("manifest_sha256") is not None:
         if readback["manifest_sha256"] != document["inputs"]["manifest_sha256"]:
             raise Refusal(
@@ -485,6 +548,7 @@ def authenticate(
                 "the run's artifact manifest is %s but the document claims %s"
                 % (readback["manifest_sha256"], document["inputs"]["manifest_sha256"]),
             )
+        manifest_bound = True
     if candidate_root is not None:
         root = Path(candidate_root)
         checkout_head = git_object(root, "HEAD", "commit")
@@ -502,6 +566,18 @@ def authenticate(
                 "the candidate checkout digest %s is not the attested manifest %s"
                 % (manifest_digest, document["inputs"]["manifest_sha256"]),
             )
+        manifest_bound = True
+    if require_manifest_binding and not manifest_bound:
+        # The manifest comparison is the only statement about *what content* the
+        # evidence describes. It used to depend on a readback field the live
+        # readback never populated, so in the live lane the comparison was skipped
+        # while the code and the documentation presented it as running. An absent
+        # binding is now a named refusal instead of a silent pass.
+        raise Refusal(
+            "artifact-manifest-unbound",
+            "neither the readback nor a checkout supplied the artifact manifest, so nothing "
+            "compared the content this document binds with the content it describes",
+        )
     if not verification["protected_ref_readback"]["verifier_checkout_ancestor"]:
         raise Refusal(
             "protected-ref-ancestry-unproven",
@@ -515,12 +591,43 @@ def authenticate(
                 "the independent readback does not place the verifier checkout in the protected ref's history",
             )
         observed = readback.get("protected_head_sha")
-        if observed and observed != verification["protected_ref_readback"]["observed_head_sha"]:
-            raise Refusal(
-                "authenticated-protected-head-mismatch",
-                "the protected ref head is %s but the document claims %s"
-                % (observed, verification["protected_ref_readback"]["observed_head_sha"]),
-            )
+        recorded = str(verification["protected_ref_readback"]["observed_head_sha"])
+        if require_unchanged_protected_head:
+            # A pull request is judged while its base is expected to stand still: a
+            # protected branch that moved between produce and consume means the
+            # verdict describes a history that is no longer the one being judged.
+            if observed and observed != recorded:
+                raise Refusal(
+                    "authenticated-protected-head-mismatch",
+                    "the protected ref head is %s but the document claims %s"
+                    % (observed, recorded),
+                )
+        else:
+            # A release runs after the merge that advanced the protected branch, so
+            # equality was never available to it and never was its question. The
+            # durable question is whether the history the document names still
+            # stands: the protected head must be at the head recorded at produce
+            # time or past it, never away from it.
+            if not observed:
+                raise Refusal(
+                    "authenticated-protected-head-unreadable",
+                    "the protected ref head is not readable now, so the history this document "
+                    "names cannot be checked at all",
+                )
+            progress = readback.get("protected_head_progress")
+            if not progress:
+                raise Refusal(
+                    "authenticated-protected-head-unreadable",
+                    "the readback does not place %s relative to the head recorded at produce "
+                    "time (%s)" % (observed[:12], recorded[:12]),
+                )
+            if progress not in ("ahead", "identical"):
+                raise Refusal(
+                    "authenticated-protected-head-not-descendant",
+                    "the protected ref head %s is %r relative to the head recorded at produce "
+                    "time (%s), so the history this document names no longer exists"
+                    % (observed[:12], progress, recorded[:12]),
+                )
     return {
         "head_sha": readback["head_sha"],
         "tree_sha": readback["tree_sha"],
@@ -537,15 +644,21 @@ def consumer_readback(
     run_id: str,
     protected_ref: str,
     workflow_path: str,
-    pull_request_ref: str,
+    verifier_sha: str,
     token_env: str = "GH_TOKEN",
 ) -> Dict[str, Any]:
     """Independently re-read everything an eligible claim depends on.
 
     Read-only, and read from GitHub rather than from the document: the run's own
     head/tree/attempt/event/conclusion, the workflow path it executed, the digest
-    of the workflow content at the pull request merge ref, that the verifier
-    checkout is in the protected ref's history, and the protected ref's head.
+    of the workflow content at the two commits the document binds permanently (the
+    attested head and the verifier checkout), and the protected ref's head.
+
+    It deliberately does not read `refs/pull/<n>/merge`. That is the content a
+    `pull_request` run executed, and GitHub deletes the ref when the pull request
+    merges, so a release - which by construction authenticates after the merge -
+    could not read back the thing it was asked to compare. Every reference read
+    here is a commit sha or a branch head, which outlive the merge.
     """
     env = dict(os.environ)
     if not env.get(token_env):
@@ -577,24 +690,36 @@ def consumer_readback(
         return {"error": (commit or {}).get("error", "commit %s is not readable" % head_sha)}
     tree_sha = str((commit.get("tree") or {}).get("sha") or "")
 
-    workflow_sha = None
-    if pull_request_ref:
-        # The workflow definition a pull_request run executes comes from the
-        # merge of the pull request into its base, so that is what must equal the
-        # pinned content.
-        reference = pull_request_ref.replace("/head", "/merge")
+    def content_digest(reference: str) -> Any:
+        """sha256 of the workflow content at a commit sha, or an error payload."""
         content = api("repos/%s/contents/%s?ref=%s" % (repo_slug, workflow_path, reference))
-        if isinstance(content, dict) and not content.get("error"):
-            encoded = str(content.get("content") or "").replace("\n", "")
-            try:
-                workflow_sha = sha256_bytes(__import__("base64").b64decode(encoded))
-            except (ValueError, TypeError):
-                return {"error": "the workflow content returned for %s is unreadable" % reference}
-        else:
+        if not isinstance(content, dict) or content.get("error"):
             return {
-                "error": "the workflow content that ran (%s at %s) is not readable: %s"
+                "error": "the workflow content at %s (%s) is not readable: %s"
                 % (workflow_path, reference, (content or {}).get("error", ""))
             }
+        encoded = str(content.get("content") or "").replace("\n", "")
+        try:
+            return sha256_bytes(__import__("base64").b64decode(encoded))
+        except (ValueError, TypeError):
+            return {"error": "the workflow content returned for %s is unreadable" % reference}
+
+    workflow_head_sha = None
+    workflow_verifier_sha = None
+    if workflow_path:
+        if not verifier_sha:
+            return {
+                "error": "the document names no verifier checkout, so the second permanent "
+                "copy of %s cannot be read" % workflow_path
+            }
+        head_digest = content_digest(head_sha)
+        if isinstance(head_digest, dict):
+            return head_digest
+        verifier_digest = content_digest(verifier_sha)
+        if isinstance(verifier_digest, dict):
+            return verifier_digest
+        workflow_head_sha = head_digest
+        workflow_verifier_sha = verifier_digest
 
     branch = protected_ref.split("/")[-1]
     ref_payload = api("repos/%s/git/ref/heads/%s" % (repo_slug, branch))
@@ -611,7 +736,8 @@ def consumer_readback(
         "event": str(run.get("event") or ""),
         "conclusion": run.get("conclusion"),
         "workflow_path": str(run.get("path") or ""),
-        "workflow_sha256": workflow_sha,
+        "workflow_sha256_head": workflow_head_sha,
+        "workflow_sha256_verifier": workflow_verifier_sha,
         "protected_head_sha": protected_head,
         "verifier_ancestor": comparison_status,
         "verifier": verifier,
@@ -624,7 +750,7 @@ def authenticated_readback(
     verifier_root: Path,
     token_env: str = "GH_TOKEN",
 ) -> Dict[str, Any]:
-    """Complete the consumer readback with the verifier-ancestry comparison."""
+    """Complete the consumer readback with the two ancestry comparisons."""
     verification = document["attestation"]["verification"]
     protected_ref = verification["protected_ref"]
     readback = consumer_readback(
@@ -632,36 +758,50 @@ def authenticated_readback(
         str(document["producer"]["run_id"]),
         protected_ref,
         str(load_pin()["attestationWorkflow"]),
-        str(document["source"]["ref"]),
+        str(verification["verifier_checkout_sha"]),
         token_env,
     )
     if readback.get("error"):
         return readback
+
+    def compare(left_sha: str, right_sha: str) -> Any:
+        completed = subprocess.run(
+            [
+                "gh",
+                "api",
+                "repos/%s/compare/%s...%s" % (repo_slug, left_sha, right_sha),
+                "--jq",
+                ".status",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ),
+        )
+        if completed.returncode != 0:
+            return {
+                "error": "compare %s...%s unreadable: %s"
+                % (left_sha[:12], right_sha[:12], (completed.stderr or "").strip())
+            }
+        return completed.stdout.strip()
+
     verifier_sha = verification["verifier_checkout_sha"]
     protected_head = readback.get("protected_head_sha") or ""
     if not protected_head:
         return {"error": "the protected ref %s head is not readable" % protected_ref}
-    compare = subprocess.run(
-        [
-            "gh",
-            "api",
-            "repos/%s/compare/%s...%s" % (repo_slug, verifier_sha, protected_head),
-            "--jq",
-            ".status",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        env=dict(os.environ),
-    )
-    if compare.returncode != 0:
-        return {
-            "error": "compare %s...%s unreadable: %s"
-            % (verifier_sha[:12], protected_head[:12], (compare.stderr or "").strip())
-        }
-    status = compare.stdout.strip()
+    status = compare(verifier_sha, protected_head)
+    if isinstance(status, dict):
+        return status
     readback["verifier_ancestor"] = status in ("ahead", "identical")
     readback["verifier"] = verifier_sha
+
+    # The direction the protected ref moved since the document was produced. A pull
+    # request refuses on any movement and a release needs this to be a movement to
+    # or past the recorded head, so the same readback serves both readings instead
+    # of leaving the release lane to compare two values it can no longer hold equal.
+    recorded_head = str(verification["protected_ref_readback"]["observed_head_sha"])
+    progress = compare(recorded_head, protected_head)
+    readback["protected_head_progress"] = None if isinstance(progress, dict) else progress
     return readback
 
 
@@ -696,7 +836,9 @@ def consume(
                 "a merge-eligible claim must be authenticated against the run itself; "
                 "self-declared eligibility is refused rather than downgraded",
             )
-        observed = authenticate(document, readback, repo_slug, candidate_root)
+        observed = authenticate(
+            document, readback, repo_slug, candidate_root, require_manifest_binding=True
+        )
         workflow_changed = bool(observed["workflow_changed"])
         eligible = True
         verdict_reason = (
