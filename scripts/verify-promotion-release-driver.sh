@@ -348,16 +348,6 @@ def read_metadata() -> tuple[str, str, list[str]]:
     return title, body, commits
 
 
-def release_as_versions(text: str) -> list[str]:
-    return [
-        match.group(1)
-        for match in re.finditer(
-            r"(?im)^[ \t]*Release-As:[ \t]*v?([0-9]+\.[0-9]+\.[0-9]+(?:-rc(?:\.[0-9]+)?)?)[ \t]*$",
-            text,
-        )
-    ]
-
-
 def release_as_footers(text: str) -> list[ReleaseAsFooter]:
     """Every Release-As-keyed footer as release-please's grammar reads it.
 
@@ -431,6 +421,12 @@ def keyed_release_as_versions(text: str) -> list[str]:
 
     A decorated footer states no version here: it is refused by
     enforce_plain_release_as_footers above, and nothing is derived from it.
+
+    This is the one reader of a Release-As footer, on both promotion lanes. The
+    separator (``:`` or `` #``), the line boundary (LF, CRLF or a lone CR), the
+    casing and the continuation rule all come from release_as_footers, so the
+    staging -> premain lane and the premain -> main lane cannot read the same
+    footer two different ways.
     """
     versions = []
     for footer in release_as_footers(text):
@@ -440,6 +436,34 @@ def keyed_release_as_versions(text: str) -> list[str]:
         if version:
             versions.append(version)
     return versions
+
+
+def enforce_rc_release_as(text: str) -> None:
+    """Every Release-As footer the staging -> premain lane reads is one line.
+
+    Read through release_as_footers, so the two refusals that follow -- RC
+    shape and the published baseline -- inspect exactly the footers this one
+    does, and every spelling the premain -> main lane reads is read here too.
+
+    Release-please keeps the *last* text node of a folded footer value, so a
+    footer that reads ``Release-As: 1.10.2-rc.1`` and continues -- directly, or
+    after any number of blank or whitespace-only lines -- with an indented line
+    releases on that continuation instead, and the RC this lane certified is not
+    the version release-please would use. The continuation is therefore refused
+    rather than folded: an indented RC continuation and an indented stable one
+    are equally indistinguishable from a mistake, and neither is a version this
+    lane can certify.
+    """
+    for footer in release_as_footers(text):
+        if footer.continuation:
+            fail(
+                "staging -> premain Release-As footers must be RC-shaped "
+                "X.Y.Z-rc or X.Y.Z-rc.N and written on one line with no "
+                "continuation line (release-please folds a following indented "
+                "line, blank lines included, into the footer and keeps the last "
+                f"of it), got {footer.line!r} continued by "
+                f"{split_indent(footer.continuation[0])[1].strip()!r}"
+            )
 
 
 def enforce_stable_release_as(text: str) -> None:
@@ -490,9 +514,20 @@ def effective_premain_release_as(
     promotion PR itself is the final squash-message override; otherwise the
     newest commit that carries a footer is authoritative. Older footer-bearing
     commits remain auditable but are superseded rather than lane-invalidating.
+
+    The footers are read by keyed_release_as_versions, which is the reader the
+    premain -> main lane uses, so every spelling release-please accepts as a
+    Release-As footer is read here too: the ``:`` and `` #`` separators, any
+    casing, LF, CRLF and a lone CR as line boundaries. A footer this lane adopts
+    must also be a single line -- enforce_rc_release_as refuses a continuation
+    rather than letting the folded value decide the version -- and only the
+    adopted text is checked, because a superseded older footer is auditable but
+    does not state this lane's intent.
     """
-    pr_versions = release_as_versions("\n\n".join([title, body]))
-    commit_versions = [release_as_versions(commit) for commit in commits]
+    pr_text = "\n\n".join([title, body])
+    enforce_rc_release_as(pr_text)
+    pr_versions = keyed_release_as_versions(pr_text)
+    commit_versions = [keyed_release_as_versions(commit) for commit in commits]
 
     if pr_versions:
         superseded = [
@@ -505,6 +540,7 @@ def effective_premain_release_as(
     for index in range(len(commit_versions) - 1, -1, -1):
         versions = commit_versions[index]
         if versions:
+            enforce_rc_release_as(commits[index])
             superseded = [
                 version
                 for older_versions in commit_versions[:index]
