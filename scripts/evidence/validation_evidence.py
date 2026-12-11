@@ -1330,7 +1330,7 @@ class ContainedRunner:
         # its client. Naming it here (rather than inlining a container call) is what
         # lets the collector's own policy tests exercise this client hermetically,
         # with a test double, on a machine that has no container runtime.
-        self.runner = Path(runner) if runner else root / "scripts" / "attestation" / "isolated_run.py"
+        self.runner = Path(runner) if runner else root / "scripts" / "contained" / "isolated_run.py"
         if not self.runner.is_file():
             raise EvidenceError("contained runner is missing: " + str(self.runner))
         if state_root is None:
