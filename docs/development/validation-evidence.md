@@ -155,11 +155,11 @@ fallback profile and a digest-pinned Linux producer.
 
 | Profile | Go | Node | Python | Platform | Produced by |
 |---|---|---|---|---|---|
-| `floor-node22` | go1.27.4 | 22 | 3.14 | linux/arm64 | `node:22-bookworm@sha256:f796bda8…0ee3` |
-| `floor-node26` | go1.27.4 | 26 | 3.14 | linux/arm64 | `node:26-bookworm@sha256:893ea481…2255` |
-| `floor-py3.12` | go1.27.4 | 24 | 3.12 | linux/arm64 | `python:3.12-bookworm@sha256:3dc01f34…904e` |
-| `floor-py3.15` | go1.27.4 | 24 | 3.15 | linux/arm64 | `python:3.15-bookworm@sha256:2bf84838…d12` |
-| `linux-arm64` | go1.27.4 | 24 | 3.14 | linux/arm64 | `golang:1.27-bookworm@sha256:8d18482d…5da9` |
+| `floor-node22` | go1.27.5 | 22 | 3.14 | linux/arm64 | `node:22-bookworm@sha256:f796bda8…0ee3` |
+| `floor-node26` | go1.27.5 | 26 | 3.14 | linux/arm64 | `node:26-bookworm@sha256:893ea481…2255` |
+| `floor-py3.12` | go1.27.5 | 24 | 3.12 | linux/arm64 | `python:3.12-bookworm@sha256:3dc01f34…904e` |
+| `floor-py3.15` | go1.27.5 | 24 | 3.15 | linux/arm64 | `python:3.15-bookworm@sha256:2bf84838…d12` |
+| `linux-arm64` | go1.27.5 | 24 | 3.14 | linux/arm64 | `golang:1.27-bookworm@sha256:8d18482d…5da9` |
 
 Floor records are produced the same way as any other record — in the container
 of the profile they claim — and verified in CI under their own profile name, so a

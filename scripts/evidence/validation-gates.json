@@ -17,7 +17,7 @@
     "floor-node22": {
       "description": "Node 22 runtime-floor proof for the TypeScript package and its integration suite, produced in a digest-pinned Linux arm64 container",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "22",
         "python": "3.14",
         "platform": {
@@ -29,7 +29,7 @@
     "floor-node26": {
       "description": "Node 26 runtime-floor proof for the TypeScript package, its integration suite and a clean-consumer install of the packed tarball, produced in a digest-pinned Linux arm64 container",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "26",
         "python": "3.14",
         "platform": {
@@ -41,7 +41,7 @@
     "floor-py3.12": {
       "description": "Python 3.12 runtime-floor proof for the Python package and its integration suite, produced in a digest-pinned Linux arm64 container",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.12",
         "platform": {
@@ -53,7 +53,7 @@
     "floor-py3.15": {
       "description": "Python 3.15 runtime-floor proof for the Python package, its integration suite and a clean-consumer install of the built wheel, produced in a digest-pinned Linux arm64 container",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.15",
         "platform": {
@@ -65,7 +65,7 @@
     "linux-arm64": {
       "description": "Contained producing profile: the gate executes inside the digest-pinned Linux arm64 toolchain image with no host home, no container socket, no ambient credential and no route off the host. The recorded environment is the container's own probe.",
       "environment": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.14",
         "platform": {

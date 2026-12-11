@@ -12,12 +12,12 @@
   },
   "toolchains": {
     "go": {
-      "version": "1.27.4",
+      "version": "1.27.5",
       "sha256": {
-        "arm64": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92",
-        "amd64": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+        "arm64": "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb",
+        "amd64": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
       },
-      "note": "The repository pins go1.27.4 in go.mod; the image installs exactly that release rather than whatever patch the base image happened to carry."
+      "note": "The repository pins go1.27.5 in go.mod; the image installs exactly that release rather than whatever patch the base image happened to carry. 1.27.5 is the release that fixes the four reachable standard-library advisories govulncheck reports against 1.27.4 (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052)."
     },
     "node": {
       "24": "node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f",
@@ -61,61 +61,61 @@
   },
   "profiles": {
     "default": {
-      "tag": "tabletheory-evidence:go1.27.4-node24-py3.14",
+      "tag": "tabletheory-evidence:go1.27.5-node24-py3.14",
       "node": "24",
       "python": "3.14",
       "expect": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.14"
       }
     },
     "linux-arm64": {
-      "tag": "tabletheory-evidence:go1.27.4-node24-py3.14",
+      "tag": "tabletheory-evidence:go1.27.5-node24-py3.14",
       "node": "24",
       "python": "3.14",
       "expect": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.14"
       }
     },
     "floor-node22": {
-      "tag": "tabletheory-evidence:go1.27.4-node22-py3.14",
+      "tag": "tabletheory-evidence:go1.27.5-node22-py3.14",
       "node": "22",
       "python": "3.14",
       "expect": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "22",
         "python": "3.14"
       }
     },
     "floor-node26": {
-      "tag": "tabletheory-evidence:go1.27.4-node26-py3.14",
+      "tag": "tabletheory-evidence:go1.27.5-node26-py3.14",
       "node": "26",
       "python": "3.14",
       "expect": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "26",
         "python": "3.14"
       }
     },
     "floor-py3.12": {
-      "tag": "tabletheory-evidence:go1.27.4-node24-py3.12",
+      "tag": "tabletheory-evidence:go1.27.5-node24-py3.12",
       "node": "24",
       "python": "3.12",
       "expect": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.12"
       }
     },
     "floor-py3.15": {
-      "tag": "tabletheory-evidence:go1.27.4-node24-py3.15",
+      "tag": "tabletheory-evidence:go1.27.5-node24-py3.15",
       "node": "24",
       "python": "3.15",
       "expect": {
-        "go": "go1.27.4",
+        "go": "go1.27.5",
         "node": "24",
         "python": "3.15"
       }
