@@ -5,6 +5,24 @@ set -euo pipefail
 # It rejects premain/main promotion PRs that cannot drive the required
 # release-please RC/stable path.
 
+# Refuse to run on an interpreter too old to execute this driver. Stock macOS
+# /bin/bash is 3.2, where the empty `"${commit_messages[@]}"` expansion at the
+# first python3 call is a fatal unbound-variable error under `set -u` and the
+# EXIT trap's successful `rm -f` then supplies exit status 0, so an input that
+# must fail reports a false pass. Bash 5 is the minimum this driver is tested
+# on. PROMOTION_RELEASE_DRIVER_MIN_BASH_MAJOR exists so a control can prove this
+# refusal from a modern shell; it may only raise the floor, never lower it.
+min_bash_major=5
+requested_min_bash_major="${PROMOTION_RELEASE_DRIVER_MIN_BASH_MAJOR:-}"
+if [[ "${requested_min_bash_major}" =~ ^[0-9]+$ ]] &&
+  ((requested_min_bash_major > min_bash_major)); then
+  min_bash_major="${requested_min_bash_major}"
+fi
+if ((BASH_VERSINFO[0] < min_bash_major)); then
+  echo "promotion-release-driver: FAIL (requires bash >= ${min_bash_major}; found bash ${BASH_VERSION}, which is too old to run this driver -- refusing instead of reporting a false pass)" >&2
+  exit 1
+fi
+
 usage() {
   cat <<'USAGE'
 Usage: bash scripts/verify-promotion-release-driver.sh [options]
@@ -214,11 +232,22 @@ stable_version_re = re.compile(r"^v?\d+\.\d+\.\d+$")
 rc_title_re = re.compile(r"^chore\(premain\): release \d+\.\d+\.\d+-rc(?:\.\d+)?$")
 stable_title_re = re.compile(r"^chore\(main\): release \d+\.\d+\.\d+$")
 any_rc_re = re.compile(r"\d+\.\d+\.\d+-rc(?:[.\-\w]*)?")
-# Any line that keys a Release-As footer, whatever its spacing or suffix. This
-# is deliberately looser than the footer matcher below: a line that keys
+# The promotion title names the stable release, so an RC-shaped token in it is
+# refused whatever its casing, as AppTheory's promotion guard does. The narrow
+# lowercase matcher above still governs the generated-PR titles, which are
+# machine-written and must stay byte-for-byte stable-shaped.
+any_rc_title_re = re.compile(r"\d+\.\d+\.\d+-rc(?:[.\-\w]*)?", re.IGNORECASE)
+# Any footer that keys Release-As, in release-please's own footer grammar: the
+# key is separated from its value by ':' or '#' (with or without whitespace
+# after the hash), in any casing, with optional whitespace on either side. This
+# is deliberately looser than the strict matcher below: a line that keys
 # Release-As states release intent even when the strict matcher refuses to parse
 # it, so it must fail closed rather than be read as body prose.
-release_as_keyed_re = re.compile(r"(?im)^[ \t]*Release-As[ \t]*:(.*)$")
+release_as_footer_re = re.compile(
+    r"^[ \t]*release-as[ \t]*(?::|#)[ \t]*(.*)$", re.IGNORECASE
+)
+# Release-please ends a line at LF, CRLF or a lone CR.
+line_break_re = re.compile(r"\r\n|\r|\n")
 
 
 def fail(message: str) -> None:
@@ -266,26 +295,74 @@ def release_as_versions(text: str) -> list[str]:
     ]
 
 
+def release_as_footers(text: str) -> list[tuple[str, str, list[str]]]:
+    """Every Release-As-keyed footer as (line, value, continuation lines).
+
+    Release-please folds a following non-blank line that begins with a space or
+    a tab into the footer, so the value it derives spans those lines. Splitting
+    explicitly on LF, CRLF and CR -- rather than scanning with ``(?m)^...$``,
+    where a lone CR is not a line boundary -- is what makes a CR-delimited
+    footer visible at all.
+    """
+    lines = line_break_re.split(text)
+    footers = []
+    for index, line in enumerate(lines):
+        match = release_as_footer_re.match(line)
+        if not match:
+            continue
+        continuation = []
+        for following in lines[index + 1 :]:
+            if not following.strip() or following[0] not in (" ", "\t"):
+                break
+            continuation.append(following)
+        footers.append((line.strip(), match.group(1).strip(), continuation))
+    return footers
+
+
+def keyed_release_as_versions(text: str) -> list[str]:
+    """Versions named by every Release-As-keyed footer, whatever its separator."""
+    versions = []
+    for _, value, _ in release_as_footers(text):
+        version = value[1:] if value.startswith("v") else value
+        if version:
+            versions.append(version)
+    return versions
+
+
 def enforce_stable_release_as(text: str) -> None:
-    """Every Release-As-keyed line must be a plain stable version.
+    """Every Release-As-keyed footer must be a plain stable version.
 
     A premain -> main promotion promotes a release candidate to stable, so its
     body is free to name the candidate. What it may not do is *release* on one:
     a Release-As footer is release intent, and on this lane that intent must be
-    plain stable. Only the strict matcher above is used to derive the version,
-    so a line it cannot parse (``Release-As :``, ``Release-As:`` with no space,
-    a non-numeric prerelease suffix) would otherwise slip through as prose.
-    Every keyed line is therefore checked here, and anything that is not a plain
-    stable X.Y.Z fails closed.
+    plain stable. Only the strict matcher above is used to derive that intent,
+    so a footer it cannot parse (``Release-As :``, ``Release-As:`` with no
+    space, the ``#`` separator, a lower-case key, a non-numeric prerelease
+    suffix) would otherwise slip through as prose. Every keyed footer is
+    therefore checked here, and anything that is not a plain stable X.Y.Z fails
+    closed.
+
+    A continuation line fails closed too, even a stable one: release-please
+    keeps the *last* text node of the folded value, so a footer that reads
+    ``Release-As: 7.1.0`` and continues with ``  7.1.0-rc.2`` releases on the
+    candidate, and a stable continuation is indistinguishable from a mistake.
     """
-    for match in release_as_keyed_re.finditer(text):
-        if stable_version_re.match(match.group(1).strip()):
+    for line, value, continuation in release_as_footers(text):
+        if continuation:
+            fail(
+                "premain -> main Release-As footers must be stable X.Y.Z; "
+                "every Release-As-keyed line must be a plain stable version "
+                "with no continuation line (release-please folds an indented "
+                f"following line into the footer), got {line!r} continued by "
+                f"{continuation[0].strip()!r}"
+            )
+        if stable_version_re.match(value):
             continue
         fail(
             "premain -> main Release-As footers must be stable X.Y.Z; "
             "every Release-As-keyed line must be a plain stable version "
             "(the title and body may still name the release candidate), got "
-            f"{match.group(0).strip()!r}"
+            f"{line!r}"
         )
 
 
@@ -451,7 +528,7 @@ if base == "premain":
 if base == "main":
     if head != "premain":
         fail(f"main promotion PR head must be premain, got {head!r}")
-    if any_rc_re.search(title):
+    if any_rc_title_re.search(title):
         fail(
             "premain -> main PR title must not be RC-shaped, got "
             f"{title!r}; the title must name the stable release (for example "
@@ -460,9 +537,12 @@ if base == "main":
         )
     # Body prose may name the candidate; a Release-As footer may not release on
     # one. This replaces the whole-text refusal that failed promotions #914 and
-    # #933, and closes the same gap for footers the strict matcher cannot parse.
+    # #933, and closes the same gap for footers the strict matcher cannot parse:
+    # the hash separator, a lower-case key, a continuation line, a CR-delimited
+    # footer, and the same lines inside a BEGIN_COMMIT_OVERRIDE block or a code
+    # fence, which are body text and so covered by the whole-text scan.
     enforce_stable_release_as(pr_text)
-    versions = release_as_versions(pr_text)
+    versions = keyed_release_as_versions(pr_text)
     invalid = [
         version
         for version in versions
