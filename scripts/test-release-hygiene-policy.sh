@@ -1515,6 +1515,162 @@ expect_failure_contains \
       --commit-message "chore(harness): no release intent here" \
       --dry-run
 
+# asgn_20261211_tt_daemon_selection / R1 (ADV-937-01): a *decorated* Release-As
+# footer is judged wherever release-please would read it. The refusals above cover
+# the pull-request text; on the commits path the lane used to skip a decorated
+# footer entirely -- keyed_release_as_versions skips it, and
+# enforce_plain_release_as_footers was applied to the PR text only -- so the
+# search fell through to an older plain footer, or to the release-eligible
+# driver, and certified a version release-please would not use. Release-please
+# records a `RELEASE AS` note for `Release-As(x): 1.10.2-rc.1` and for
+# `Release-As!: 1.10.1` exactly as for the plain form and forces the version from
+# it, so the search now sees every keyed footer and the footer it lands on is
+# refused when it is decorated, before any version is derived from it.
+#
+# Each field below is read at the published baseline 1.10.1. Every control in the
+# first group passed on the driver at 637f5839 and is refused here; the two
+# passing controls hold the boundary that a footer release-please does not
+# consume -- a superseded one -- stays auditable and does not refuse the lane.
+
+# An older plain footer and a newer decorated one: release-please takes the newer,
+# and the older one no longer decides the version by default.
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As: 1.10.9-rc.1' \
+      --commit-message $'fix(harness): read every Release-As spelling\n\nRelease-As(x): 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A scoped footer alone at the published baseline: refused rather than read, even
+# though release-please would force an already published version from it.
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As(x): 1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A banged footer alone, which release-please also reads as release intent -- and
+# publishes as a breaking change -- at the same published version.
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As!: 1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The same pair in the order of age that makes the decorated footer newer: the
+# older plain footer stays auditable and the newer decorated one is refused.
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As: 1.10.4-rc.1' \
+      --commit-message $'fix(harness): read every Release-As spelling\n\nRelease-As(promote): 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# The decorated footer of the newest commit is refused by the decoration rule, and
+# that refusal comes first: release-please would fold the blank line and the
+# indented line into the footer and keep the last of it, so the line is refused as
+# a decorated footer rather than as a continuation.
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As: 1.10.2-rc.1' \
+      --commit-message $'fix(harness): read every Release-As spelling\n\nRelease-As(x): 1.10.3-rc.1\n\n  1.10.9-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A decorated footer that release-please does not reach does not refuse the lane:
+# an older scoped footer is superseded by a newer plain one, which is certified.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As(x): 1.10.1' \
+      --commit-message $'fix(harness): read every Release-As spelling\n\nRelease-As: 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# A footer on the pull request wins over the newest commit's, so the pull
+# request's plain footer is the one certified and the commit's decorated footer is
+# superseded rather than refused: the promotion's own intent is what it states.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "Release-As: 1.10.2-rc.1" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As(x): 1.10.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# Two keyed footers in one message: release-please's
+# `releaseAsCommit.notes.find(note => note.title === 'RELEASE AS')`
+# (build/src/strategies/base.js) takes the *first* note, and commit.js pushes one
+# note per footer in document order, so the first keyed footer is the one it
+# takes and a later one in the same message is superseded exactly as an older
+# commit's is. Verified against release-please 17.12.0's own parser:
+# `Release-As: 1.10.2-rc.1` then `Release-As(x): 1.10.9-rc.1` yields notes
+# ['1.10.2-rc.1', '1.10.9-rc.1'] and the find takes '1.10.2-rc.1'.
+expect_success_contains \
+  "effective RC Release-As 1.10.2-rc.1" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As: 1.10.2-rc.1\nRelease-As(x): 1.10.9-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
+# ... and the same message with the decorated footer first is refused, because
+# that is the footer release-please takes.
+expect_failure_contains \
+  "a Release-As footer is written plainly" \
+  run_in_pending_fixture \
+    bash "${repo_root}/scripts/verify-promotion-release-driver.sh" \
+      --base premain \
+      --head staging \
+      --title "Promote staging to premain" \
+      --body "" \
+      --commit-message $'fix(harness): select the container daemon per command\n\nRelease-As(x): 1.10.9-rc.1\nRelease-As: 1.10.2-rc.1' \
+      --published-baseline 1.10.1 \
+      --dry-run
+
 stable_manifest_fixture="$(mktemp -d)"
 tmpdirs+=("${stable_manifest_fixture}")
 cp -R "${pending_fixture}/." "${stable_manifest_fixture}/"

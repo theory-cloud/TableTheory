@@ -393,8 +393,8 @@ def release_as_footers(text: str) -> list[ReleaseAsFooter]:
     return footers
 
 
-def enforce_plain_release_as_footers(text: str) -> None:
-    """A Release-As footer is written plainly: no scope, no bang.
+def refuse_decorated_footer(footer: ReleaseAsFooter) -> None:
+    """Refuse one Release-As footer that carries a scope or a bang.
 
     Release-please's token grammar reads the type, then an optional scope, then
     an optional bang, and forces the version from the token's value whatever the
@@ -404,23 +404,45 @@ def enforce_plain_release_as_footers(text: str) -> None:
     indistinguishable from a typo, and `!` also publishes the value as a breaking
     change. Both are refused outright rather than read, and no version is
     derived from them.
+
+    One refusal, two callers: the pull-request text refuses every keyed footer it
+    carries, and the staging -> premain lane refuses the effective footer of the
+    newest commit that carries one. A single message is what lets an operator
+    recognise the same refusal wherever release-please would have read the line.
+    """
+    fail(
+        "a Release-As footer is written plainly, as 'Release-As: X.Y.Z' "
+        "or 'Release-As #X.Y.Z', with no scope after the key and no '!' "
+        "before the separator; release-please derives the footer's "
+        "version from the decorated form too, so it is refused rather "
+        f"than read, got {footer.line!r}"
+    )
+
+
+def enforce_plain_release_as_footers(text: str) -> None:
+    """A Release-As footer is written plainly: no scope, no bang.
+
+    Applied to the pull-request text, which states the promotion's own intent and
+    is the text its author can still edit, so every keyed footer in it is judged.
+    A decorated footer in a *commit* message is judged by the lane as well, but
+    only where release-please would read it: the effective footer, not a
+    superseded one (see effective_premain_release_as).
     """
     for footer in release_as_footers(text):
         if footer.decorated:
-            fail(
-                "a Release-As footer is written plainly, as 'Release-As: X.Y.Z' "
-                "or 'Release-As #X.Y.Z', with no scope after the key and no '!' "
-                "before the separator; release-please derives the footer's "
-                "version from the decorated form too, so it is refused rather "
-                f"than read, got {footer.line!r}"
-            )
+            refuse_decorated_footer(footer)
 
 
 def keyed_release_as_versions(text: str) -> list[str]:
     """Versions named by every plain Release-As-keyed footer.
 
-    A decorated footer states no version here: it is refused by
-    enforce_plain_release_as_footers above, and nothing is derived from it.
+    A decorated footer states no version here: it is refused rather than read,
+    and nothing is derived from it. The staging -> premain lane refuses it by
+    finding it as that lane's *effective* footer first (see
+    effective_premain_release_as), which is the footer release-please takes; a
+    decorated footer release-please does not reach -- one superseded by a newer
+    footer, or by an earlier keyed footer in the same message -- stays
+    auditable here and states no version.
 
     This is the one reader of a Release-As footer, on both promotion lanes. The
     separator (``:`` or `` #``), the line boundary (LF, CRLF or a lone CR), the
@@ -515,18 +537,37 @@ def effective_premain_release_as(
     newest commit that carries a footer is authoritative. Older footer-bearing
     commits remain auditable but are superseded rather than lane-invalidating.
 
-    The footers are read by keyed_release_as_versions, which is the reader the
-    premain -> main lane uses, so every spelling release-please accepts as a
-    Release-As footer is read here too: the ``:`` and `` #`` separators, any
-    casing, LF, CRLF and a lone CR as line boundaries. A footer this lane adopts
-    must also be a single line -- enforce_rc_release_as refuses a continuation
-    rather than letting the folded value decide the version -- and only the
-    adopted text is checked, because a superseded older footer is auditable but
-    does not state this lane's intent.
+    The footers are read by release_as_footers, which is the reader the premain
+    -> main lane uses, so every spelling release-please accepts as a Release-As
+    footer is read here too: the ``:`` and `` #`` separators, any casing, LF,
+    CRLF and a lone CR as line boundaries. A footer this lane adopts must also be
+    a single line -- enforce_rc_release_as refuses a continuation rather than
+    letting the folded value decide the version -- and only the adopted text is
+    checked, because a superseded older footer is auditable but does not state
+    this lane's intent.
+
+    The *decorated* forms are found by the same search, and that is the point of
+    it. Release-please does not care that a footer carries a scope or a bang: it
+    records a ``RELEASE AS`` note for either and forces that version, so a
+    decorated footer the search skipped would be a footer release-please reads
+    and this lane never judged -- it would fall through to an older plain footer
+    (certifying a version release-please would not use) or to the
+    release-eligible driver (certifying nothing at all). The search therefore
+    sees every keyed footer, and the footer it lands on is refused when it is
+    decorated, before any version is derived from it.
+
+    Which one it lands on inside a *single* message is release-please's own
+    choice, not this driver's: ``build/src/strategies/base.js`` takes
+    ``releaseAsCommit.notes.find(note => note.title === 'RELEASE AS')``, and
+    ``build/src/commit.js`` pushes those notes in document order as it visits
+    each footer, so the **first** keyed footer of a message is the one taken and
+    a later keyed footer in the same message is superseded exactly as an older
+    commit's footer is -- release-please does not consume it.
     """
     pr_text = "\n\n".join([title, body])
     enforce_rc_release_as(pr_text)
     pr_versions = keyed_release_as_versions(pr_text)
+    commit_footers = [release_as_footers(commit) for commit in commits]
     commit_versions = [keyed_release_as_versions(commit) for commit in commits]
 
     if pr_versions:
@@ -537,16 +578,20 @@ def effective_premain_release_as(
         ]
         return pr_versions, superseded
 
-    for index in range(len(commit_versions) - 1, -1, -1):
-        versions = commit_versions[index]
-        if versions:
-            enforce_rc_release_as(commits[index])
-            superseded = [
-                version
-                for older_versions in commit_versions[:index]
-                for version in older_versions
-            ]
-            return versions, superseded
+    for index in range(len(commit_footers) - 1, -1, -1):
+        footers = commit_footers[index]
+        if not footers:
+            continue
+        effective = footers[0]
+        if effective.decorated:
+            refuse_decorated_footer(effective)
+        enforce_rc_release_as(commits[index])
+        superseded = [
+            version
+            for older_versions in commit_versions[:index]
+            for version in older_versions
+        ]
+        return commit_versions[index], superseded
 
     return [], []
 
