@@ -279,15 +279,15 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Image identity binding. The encoded producer builds its toolchain family on the
-# runner, and a locally built image legitimately has no repository digest: the
-# classic image store reports no RepoDigests for one, while a containerd-backed
-# store does. A digest expression that assumed a `name@sha256` reference therefore
-# described the daemon rather than the image and raised a bare IndexError on the
-# producer - which is how the contained producer's own record failed. These
-# controls stub the *container client's answers* (not the decision) so both stores
-# are exercised hermetically, and they are failing-first: the expression this
-# replaced is evaluated beside the replacement.
+# Image identity binding. A contained run builds its toolchain family on the
+# host it runs on, and a locally built image legitimately has no repository
+# digest: the classic image store reports no RepoDigests for one, while a
+# containerd-backed store does. A digest expression that assumed a `name@sha256`
+# reference therefore described the daemon rather than the image and raised a bare
+# IndexError in the producer - which is how the contained producer's own record
+# failed. These controls stub the *container client's answers* (not the decision)
+# so both stores are exercised hermetically, and they are failing-first: the
+# expression this replaced is evaluated beside the replacement.
 # ---------------------------------------------------------------------------
 image_shim_dir="$(mktemp -d)"
 trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")" "${shim_dir}" "${image_shim_dir}"' EXIT

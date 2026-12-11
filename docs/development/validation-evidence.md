@@ -133,6 +133,13 @@ a declared profile has none:
 | `py` | `py/floor-py3.15` | direct (Linux arm64 floor) |
 | `go-integration` | `go-integration/linux-arm64` | direct (Linux arm64 floor) |
 
+The local harness record is also verified under its own name: the
+`Local harness evidence` check (`.github/workflows/local-harness-evidence.yml`)
+runs the `examples-local/linux-arm64` verification alone — one verify step, no
+toolchain setup, no container, no credential — so the harness proof is legible as
+one named check without moving it out of `rubric`, which keeps its step. Neither
+check executes a gate.
+
 A pair that is **produced but unverified** — declared by a gate, no verification
 step, no verified gate composing it — fails the policy, so a record nothing reads
 cannot sit in the tree. A verification step that names a gate or profile the
@@ -167,12 +174,17 @@ changed floor or a changed input invalidates only that proof.
 
 ## Producing and verifying
 
-The producing path is one script, and it is the same one the encoded CI producer
-runs: `contained-collect.sh` builds (or checks) the pinned toolchain family,
-captures the replay closure in a phase that may reach a declared origin, executes
-the gates in a phase that cannot reach anything but that closure, and then
-verifies every record it wrote against this checkout. Every gate and every floor
-is produced this way; there is no host producer and no `default` profile.
+Evidence is produced locally, by the steward, on the approved host: no CI job
+produces a record. CI carries no credential and runs no local runner (Factory
+`docs/128` Amendment A-1), so a pull request *carries* its records and CI verifies
+that they apply to the exact tree it is judging.
+
+The producing path is one script: `contained-collect.sh` builds (or checks) the
+pinned toolchain family, captures the replay closure in a phase that may reach a
+declared origin, executes the gates in a phase that cannot reach anything but that
+closure, and then verifies every record it wrote against this checkout. Every gate
+and every floor is produced this way; there is no host producer and no `default`
+profile.
 
 ```bash
 # Produce a profile's records: capture, execute with no egress, verify.

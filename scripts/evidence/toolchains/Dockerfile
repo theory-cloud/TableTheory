@@ -16,7 +16,7 @@
 #
 # Nothing is installed with a package manager, so a build does not depend on a
 # moving distribution index: the same lock builds the same toolchain on another
-# host, which is what lets the encoded CI producer build it rather than trust one.
+# host, which is what lets a producing host build it rather than trust one.
 
 ARG GO_BASE=golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
 ARG NODE_BASE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f

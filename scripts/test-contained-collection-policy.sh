@@ -1715,8 +1715,8 @@ PY
   #
   # A gate never asks the runtime to resolve a service: it is handed one hosts
   # entry per declared name. Readiness used to ask anyway - a bare name from a
-  # container on the internal network - and a hosted runner answered that
-  # differently from the machine the path was built on, so the CI producer refused
+  # container on the internal network - and a hosted run answered that
+  # differently from the machine the path was built on, so that run refused
   # its first command with "service-not-ready" while the same run passed locally.
   # The control reproduces exactly that shape: a service container that is running
   # and listening, under a name the runtime resolver does not answer.
