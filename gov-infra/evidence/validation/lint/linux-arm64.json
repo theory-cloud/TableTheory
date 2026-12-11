@@ -18,16 +18,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 21.006,
+      "durationSeconds": 28.845,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-11T03:37:21Z",
+      "finishedAt": "2026-12-11T15:20:58Z",
       "id": "lint",
-      "inputsDigest": "sha256:7f1a595ea164509a1e45280865cfdcb3840403485157b5491cf640ca648f52e6",
+      "inputsDigest": "sha256:414bdcbc39a24eb871f2076784c7104208bd0a597aad63afb8591209ea8acd24",
       "logDigest": "sha256:f71b1d5fab1179c1e12c1804299d6623cec333d1be91d5379baae2c826bac453",
-      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261211T033700Z-58163.log",
+      "logRef": "gov-infra/evidence/validation/local/lint-lint-20261211T152029Z-28130.log",
       "reused": false,
-      "startedAt": "2026-12-11T03:37:04Z"
+      "startedAt": "2026-12-11T15:20:35Z"
     }
   ],
   "consumed": [],
@@ -49,17 +49,17 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-11T03:37:21Z",
+  "recordedAt": "2026-12-11T15:20:58Z",
   "releaseOnly": {
-    "digest": "sha256:8baf17d1003140c515dd2d5b4250931f769e9108f2e65b3ace01ba65d2dde433",
+    "digest": "sha256:b6225d3d092751e586135a2d8cb42b3f62db2b326e88bc827b4968d85bab5b43",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "7.0.2"
+    "version": "7.1.0"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:f540456ec3a60e8027842d6ed5c026fd66069d2587821285a31dc7b07d1fddd8",
+    "digest": "sha256:b08c0a3ab5931072ead08de353d69f3341bf2a2d0b1867c69fa56627c2f016b6",
     "fileCount": 869,
     "paths": [
       "*.go",
@@ -77,8 +77,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:5ef850578a59abb2ca67d2f2f6638bfe021cfcfd719b47fc4932043bfb75427e",
-    "fileCount": 1497
+    "digest": "sha256:6525176eada5611db459d94fb741a61e24f8c8af888380ad5394c020eba2dd6f",
+    "fileCount": 1500
   },
   "verdict": "PASS"
 }
