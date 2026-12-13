@@ -50,6 +50,14 @@ bash ./scripts/test-consumer-dependency-policy.sh
 bash ./scripts/test-evidence-isolation-policy.sh
 bash ./scripts/test-contained-collection-policy.sh
 
+# The local harness selects its container daemon per command
+# (asgn_20261211_tt_daemon_selection). The resolver's controls answer each row of
+# the operator's actor/state table over a fake daemon, and the encoded half
+# requires that every docker call site in the tree obtains its selection from that
+# resolution -- and proves itself non-vacuous by removing each required use from a
+# copy and requiring the check to fail. Hermetic: no daemon, no network.
+bash ./scripts/test-docker-profile-policy.sh
+
 # TTSEC2-M3-T2 Pages publication trust boundary: no workflow may deploy GitHub
 # Pages from a `pull_request` trigger, and build-only runs must
 # never share the publication concurrency queue. The checker reviews the real

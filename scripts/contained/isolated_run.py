@@ -58,6 +58,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import docker_profile  # noqa: E402  (the resolver beside this runner)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 POLICY_PATH = REPO_ROOT / ".github" / "trust" / "isolation.json"
 TOOLCHAIN_LOCK = REPO_ROOT / "scripts" / "evidence" / "toolchain-lock.json"
@@ -668,12 +672,65 @@ def egress_probe(
 # host-side docker helpers
 # ---------------------------------------------------------------------------
 
+_PROFILE: Optional[docker_profile.Profile] = None
+
+
+def container_profile(required: Optional[str] = None) -> docker_profile.Profile:
+    """The daemon this run is bound to: resolved once, logged once, per command.
+
+    A local harness must not depend on which Docker context the last session left
+    active, so the endpoint is discovered and asked for its architecture here
+    rather than read from the host's active context. Resolution happens on the
+    first container call of the run -- before any container is started -- so an
+    architecture mismatch is refused rather than recorded: under emulation the
+    container's own probe reports the guest architecture, which is why the
+    collector's after-the-fact check could not see it.
+
+    ``required`` is for a caller that is not producing a proof -- a control that
+    exercises this runner's topology on whatever runtime the host has -- and
+    states the architecture it does need. The producing path passes nothing, so
+    the tracked profiles' declaration decides, and a host that cannot satisfy it
+    is refused instead of producing a record under emulation.
+
+    The selection is applied to the environment of each command this runner
+    starts (``container_environment``). Nothing is written to the host and no
+    context is switched: the operator's next shell keeps its own default.
+    """
+    global _PROFILE
+    if _PROFILE is None:
+        try:
+            # A client that cannot be executed at all is a different refusal from a
+            # client that ran and found no daemon: the first is the runtime being
+            # unavailable, and the controls distinguish them by name.
+            docker_profile.check_client()
+        except OSError as error:
+            raise Refusal("container-runtime-unavailable", str(error))
+        try:
+            _PROFILE = docker_profile.resolve(required=required)
+        except docker_profile.DockerProfileRefused as error:
+            detail = str(error)
+            if error.observed:
+                detail += "\n" + docker_profile.selection_table(
+                    error.observed, error.required
+                )
+            raise Refusal("container-daemon-unselectable", detail)
+        sys.stderr.write(_PROFILE.describe() + "\n")
+        sys.stderr.flush()
+    return _PROFILE
+
+
+def container_environment() -> Dict[str, str]:
+    """The environment of one started command: the selection, and nothing stale."""
+    return docker_profile.child_environment(container_profile())
+
 
 def docker_cli(argv: Sequence[str], timeout: int = 120, check: bool = False) -> subprocess.CompletedProcess:
-    """Run the container client with the invoking user's own environment.
+    """Run the container client against the daemon this run selected.
 
-    The daemon endpoint is host configuration, not container state: the container
-    environment is built separately and never inherits any of this.
+    The daemon endpoint is chosen per command by ``docker_profile`` (see
+    ``container_environment``), never inherited from whatever context the host
+    last had active. The *container* environment is built separately and never
+    inherits any of this.
     """
     try:
         completed = subprocess.run(
@@ -682,7 +739,7 @@ def docker_cli(argv: Sequence[str], timeout: int = 120, check: bool = False) -> 
             capture_output=True,
             text=True,
             timeout=timeout,
-            env=os.environ.copy(),
+            env=container_environment(),
         )
     except OSError as error:
         raise Refusal("container-runtime-unavailable", str(error))
@@ -1373,7 +1430,13 @@ def run_probe_inside(
     ]
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("wb") as handle:
-        completed = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT, check=False)
+        completed = subprocess.run(
+            argv,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            check=False,
+            env=container_environment(),
+        )
     if completed.returncode != 0:
         raise Refusal(
             "environment-probe-failed",
@@ -1432,7 +1495,13 @@ def run_isolation_probe(
     ]
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("wb") as handle:
-        completed = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT, check=False)
+        completed = subprocess.run(
+            argv,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            check=False,
+            env=container_environment(),
+        )
     text = log_path.read_text(encoding="utf-8", errors="replace")
     if completed.returncode != 0:
         raise Refusal("isolation-probe-failed", text.strip()[:600])
@@ -1624,7 +1693,11 @@ def exec_mode(args: argparse.Namespace) -> int:
         started = time.time()
         with log_path.open("wb") as handle:
             completed = subprocess.run(
-                container_argv, stdout=handle, stderr=subprocess.STDOUT, check=False
+                container_argv,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                check=False,
+                env=container_environment(),
             )
         finished = time.time()
         import hashlib
@@ -1741,7 +1814,11 @@ def plan_mode(args: argparse.Namespace) -> int:
         probe_log = log_dir / ("%s-%s-probe.log" % (gate_name, profile))
         with probe_log.open("wb") as handle:
             probe_run = subprocess.run(
-                probe_command, stdout=handle, stderr=subprocess.STDOUT, check=False
+                probe_command,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                check=False,
+                env=container_environment(),
             )
         if probe_run.returncode != 0:
             print("isolated-run: REFUSED (isolation probe failed for %s)" % gate_name)
@@ -1751,7 +1828,11 @@ def plan_mode(args: argparse.Namespace) -> int:
         gate_log = log_dir / ("%s-%s.log" % (gate_name, profile))
         with gate_log.open("wb") as handle:
             gate_run = subprocess.run(
-                gate_command, stdout=handle, stderr=subprocess.STDOUT, check=False
+                gate_command,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                check=False,
+                env=container_environment(),
             )
         log_sha = _sha256(gate_log)
         commands.append(

@@ -43,6 +43,13 @@ MANIFEST_PATH = LOCAL_DIR / "examples-local.json"
 HARNESS = "scripts/local/run_examples_local.py"
 SELFTEST = "scripts/local/test_examples_local.py"
 
+# The daemon resolver beside the contained runner: one resolver serves every
+# docker call site in this repository, so the selection cannot drift between the
+# evidence collector and this harness.
+sys.path.insert(0, str(LOCAL_DIR.parent / "contained"))
+
+import docker_profile  # noqa: E402  (path first, import second)
+
 # The AWS-standard override each logical service is addressed by. The harness
 # refuses a run that is missing one, so these names are the contract between
 # whoever provisions the backends and whoever uses them.
@@ -63,12 +70,41 @@ class BackendFailure(Exception):
         self.output = output
 
 
+_PROFILE = None
+
+
+def container_profile():
+    """The daemon this harness is bound to, resolved once and logged once.
+
+    A local harness must not depend on which Docker context the last session left
+    active: the harness provisions its backends and starts the gate container
+    through the daemon this resolves, per command, and it neither switches the
+    host's context nor starts or stops a colima profile. An architecture mismatch
+    is refused here, before any container is started.
+    """
+    global _PROFILE
+    if _PROFILE is None:
+        try:
+            docker_profile.check_client()
+        except OSError as exc:
+            raise BackendFailure(f"the docker client cannot be executed: {exc}")
+        try:
+            _PROFILE = docker_profile.resolve()
+        except docker_profile.DockerProfileRefused as exc:
+            detail = str(exc)
+            if exc.observed:
+                detail += "\n" + docker_profile.selection_table(exc.observed, exc.required)
+            raise BackendFailure(detail)
+        print(_PROFILE.describe(), file=sys.stderr)
+    return _PROFILE
+
+
 def docker(argv: list[str], *, timeout: int = 300, check: bool = True) -> subprocess.CompletedProcess:
     try:
         completed = subprocess.run(
             argv,
             cwd=str(ROOT),
-            env=dict(os.environ),
+            env=docker_profile.child_environment(container_profile()),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -351,11 +387,13 @@ def run_in_image(profile: dict) -> int:
                 file=sys.stderr,
             )
             # The gate's own output is what a reader looks at, so it streams rather
-            # than being captured and summarised here.
+            # than being captured and summarised here. It runs on the daemon this
+            # harness selected, so the container it starts is the one this run
+            # proved the architecture of.
             completed = subprocess.run(
                 container_argv(image, endpoints, resolved=resolved, command=command),
                 cwd=str(ROOT),
-                env=dict(os.environ),
+                env=docker_profile.child_environment(container_profile()),
                 check=False,
             )
             if completed.returncode != 0:
@@ -447,6 +485,14 @@ def main(argv: list[str] | None = None) -> int:
         except BackendFailure as exc:
             print(f"examples-local: {exc.message}", file=sys.stderr)
             return 2
+
+    # The daemon is chosen before anything is provisioned, so an architecture
+    # mismatch is a refusal here rather than a container started under emulation.
+    try:
+        container_profile()
+    except BackendFailure as exc:
+        print(f"examples-local: {exc.message}", file=sys.stderr)
+        return 2
 
     if not docker_available():
         print(

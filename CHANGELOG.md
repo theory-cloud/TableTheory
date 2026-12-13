@@ -230,6 +230,36 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.2.0-rc](https://github.com/theory-cloud/TableTheory/compare/v7.1.0...v7.2.0-rc) (2026-12-13)
+
+
+### Features
+
+* **harness:** select the container daemon per command ([b0752b8](https://github.com/theory-cloud/TableTheory/commit/b0752b88d95581d04e1733d081ec8b6aa59e6bfc))
+
+
+### Bug Fixes
+
+* **deps:** move aws-cdk-lib to 2.279.0 ([e84fbe9](https://github.com/theory-cloud/TableTheory/commit/e84fbe9d51a82e7aa98257f73d1e88845461e6b4))
+* **deps:** move aws-cdk-lib to 2.279.0 and retire the bundled-minimatch exception ([e5acbf5](https://github.com/theory-cloud/TableTheory/commit/e5acbf588ef4af0980273ef8037ac562320f0907))
+* **docs:** account for all sixteen changed lockfile lines ([0933790](https://github.com/theory-cloud/TableTheory/commit/0933790d5e149c1fc2ffbaeb45c8550cfc2f5d22))
+* **docs:** state the analytics entry count as it decodes ([439c305](https://github.com/theory-cloud/TableTheory/commit/439c3056f8627167b873251093c3f0dd13bd186f))
+* **evidence:** re-produce the four records this change stales ([c36b8cf](https://github.com/theory-cloud/TableTheory/commit/c36b8cffd58ba3a2a343a83f2f5f9587b3919d65))
+* **evidence:** re-produce the one record this documentation change stales ([fe01fda](https://github.com/theory-cloud/TableTheory/commit/fe01fda5fc2f3a36c50981bbe126097177c0aa7a))
+* **gov-infra:** retire the bundled-minimatch exception ([630f1cf](https://github.com/theory-cloud/TableTheory/commit/630f1cf116ebdc5f851f58ecacfabf3949edd7c6))
+* **harness:** export the daemon selection to the commands a shell caller starts ([d3b7110](https://github.com/theory-cloud/TableTheory/commit/d3b71106284e15c9e89e8f026376740774aafa21))
+* **harness:** let a control bind the daemon it needs, not the proof's ([0c7e87b](https://github.com/theory-cloud/TableTheory/commit/0c7e87bc9c94ba119a660a8d1d4deddcef430ec3))
+* **harness:** route every docker call through the daemon resolver ([02402b3](https://github.com/theory-cloud/TableTheory/commit/02402b3abeddbf9d2f4960d8753821890da14a01))
+* **harness:** select the container daemon per command, and read every Release-As spelling on the premain lane ([8f676be](https://github.com/theory-cloud/TableTheory/commit/8f676be073628525e367e1b64f9f6f1b980ee776))
+* **release:** back-merge TableTheory 7.1.0 into staging ([f619bda](https://github.com/theory-cloud/TableTheory/commit/f619bdae01c93cc16e201029e25d19bcd567c811))
+* **release:** judge the Release-As footer release-please selects ([0d469f1](https://github.com/theory-cloud/TableTheory/commit/0d469f1d01027f7af4969eff1f3d927e13ccd798))
+* **release:** keep a value-less footer from deciding the staging to premain lane ([f2cdbd0](https://github.com/theory-cloud/TableTheory/commit/f2cdbd07758aa96af4909bee0505a92811a7fee9))
+* **release:** promote the promotion naming rule, per-command daemon selection and aws-cdk-lib 2.279.0 to premain ([20d4d38](https://github.com/theory-cloud/TableTheory/commit/20d4d38134dc8e414a578e8b996805dcb60d7ac9))
+* **release:** read every Release-As spelling on the staging to premain lane ([9872ed7](https://github.com/theory-cloud/TableTheory/commit/9872ed74f40ec8d03d3146b53c1a3091225f62c6))
+* **release:** refuse a decorated Release-As footer wherever release-please reads it ([182c460](https://github.com/theory-cloud/TableTheory/commit/182c460e0761439a3041a94c8d8399e0c5e2049b))
+* **release:** refuse a malformed Release-As footer on the staging to premain lane ([9d4bfd4](https://github.com/theory-cloud/TableTheory/commit/9d4bfd484be342de649b36d7536f57139730ab4a))
+* **release:** require Release-As to sit in the trailing footer block ([0f1403d](https://github.com/theory-cloud/TableTheory/commit/0f1403d206e1c60560177777a423139713775c7b))
+
 ## [7.1.0](https://github.com/theory-cloud/TableTheory/compare/v7.1.0-rc...v7.1.0) (2026-12-11)
 
 Stable promotion of `v7.1.0-rc`.
