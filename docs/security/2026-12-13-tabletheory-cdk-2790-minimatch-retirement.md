@@ -119,10 +119,12 @@ The stack template diff is exactly one line:
 + "Analytics": "v2:deflate64:H4sIAAAAAAAA/5VQTU8CMRD9Ley5jLiYGL0J6oUohJWTMaTbHUh3ty3ZaUHS7H83bRUw8eLpvfl4bz5yyG/vYDTgBxqKqhm2sgRfWC4axg+09tVRc2WqEvwbL1tk042OpGc0Bj9xokEbkom9+0zJT6mz++zSMDjRGGKJILU+OGsesUWL87JGYSnrP1gqLUwrxfHsmuJ/eCdBYblFhfrSesIJe9ZyVVZ8rU2FNcFrhGenhZVGM8kV+KVJt0Y875NYuH3NidASPAT4NgQ/3eiTz9MetS2M6wS+8N1O6m1w+CN7UvyQVdeG1lXX9qxRBH6GcfoMj33PlkhRzqaOrFHncKNPPG5VWL6NU3/1LTqzlxV24RNBM3d252zPwjOgpqt9fgP5NYwGNUk57Jy2UiEsE34BiKN08C4CAAA="
 ```
 
-Decoded with CDK's own `parseAnalytics`, both blobs carry the same 30 construct entries and the
-same `node.js/v24.21.0!jsii-runtime.Runtime` entry; the only difference is the version prefix on
-every construct (`2.278.0!…` → `2.279.0!…`). Removing that property, the two templates are
-byte-identical: 25 resources, 1 parameter, 7 outputs, 1 condition, 1 rule, no mapping.
+Decoded with CDK's own `parseAnalytics`, each blob carries **30 entries in total** — 29 CDK construct
+entries, whose version stamp is the only thing that moves (`2.278.0!…` → `2.279.0!…`), and one
+`node.js/v24.21.0!jsii-runtime.Runtime` entry, which does not move. The two entry sets are identical:
+same 30 fully-qualified names, 29 of them re-stamped, one of them untouched. Removing that one
+property, the two templates are byte-identical: 25 resources, 1 parameter, 7 outputs, 1 condition, 1
+rule, no mapping.
 
 So nothing synthesized changes beyond the provider's own version stamp. No CloudFormation resource,
 property, IAM statement, route or output moves. The stack's asset manifest changes only because it
