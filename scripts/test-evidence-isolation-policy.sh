@@ -13,6 +13,11 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
+# The runner names the daemon it bound to on stderr, once per run, so a control
+# that captures both streams asserts on the value the program wrote to stdout.
+# Filtering just that line keeps the diagnostics a failing control needs.
+stdout_only() { sed '/^docker-profile: /d' <<<"$1"; }
+
 failures=0
 cases=0
 
@@ -231,6 +236,12 @@ trap 'rm -f "${restricted_plan}"; rm -rf "$(dirname "${refusal_out}")" "${shim_d
 # hermetically: the decision under test is the runner's, not a daemon's.
 cat >"${shim_dir}/docker" <<'SHIM'
 #!/usr/bin/env bash
+# The daemon resolver asks each daemon which architecture it serves; this stub is
+# the one arm64 daemon this control declares, named through DOCKER_HOST below, so
+# the decision under test stays the runner's network decision.
+case "$*" in
+  "--host "*"Architecture"*) echo arm64; exit 0 ;;
+esac
 case "$1 $2" in
   "network ls") echo "tabletheory-evidence-internal"; echo "tabletheory-evidence-egress"; exit 0 ;;
   "network inspect")
@@ -249,7 +260,7 @@ cat >"${restricted_plan}" <<'JSON'
 {"gates": [{"gate": "probe", "profile": "default", "network": "restricted", "argv": ["true"]}]}
 JSON
 status=0
-output="$(PATH="${shim_dir}:${PATH}" bash scripts/contained/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
+output="$(PATH="${shim_dir}:${PATH}" DOCKER_HOST="unix://${shim_dir}/docker.sock" bash scripts/contained/isolated-run.sh --plan "${restricted_plan}" --out "${refusal_out}" 2>&1)" || status=$?
 if [[ "${status}" -eq 1 && "${output}" == *"restricted-network-not-internal"* ]]; then
   pass "a restricted-egress gate is refused when the declared network is not internal"
 else
@@ -295,7 +306,11 @@ cat >"${image_shim_dir}/docker" <<'SHIM'
 #!/usr/bin/env bash
 # Answers only what the runner asks the image store, from the environment, so the
 # control decides which store is being simulated instead of the daemon on the host.
+# It is also the one arm64 daemon this control declares, named through DOCKER_HOST.
 joined="$*"
+case "${joined}" in
+  "--host"*"Architecture"*) printf 'arm64\n'; exit 0 ;;
+esac
 if [[ "${joined}" == *"image inspect"* ]]; then
   case "${joined}" in
     *RepoDigests*) printf '%s' "${TT_SHIM_REPO_DIGESTS:-null}" ;;
@@ -317,7 +332,7 @@ lock_label="$(python3 -c "
 import hashlib
 print('sha256:' + hashlib.sha256(open('scripts/evidence/toolchain-lock.json','rb').read()).hexdigest())
 ")"
-bound_digest="$(PATH="${image_shim_dir}:${PATH}" \
+bound_digest="$(PATH="${image_shim_dir}:${PATH}" DOCKER_HOST="unix://${image_shim_dir}/docker.sock" \
   TT_SHIM_REPO_DIGESTS='null' \
   TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
   python3 - <<'PY' 2>&1
@@ -331,7 +346,7 @@ spec.loader.exec_module(module)
 print(module.image_content_digest("tabletheory-evidence:local"))
 PY
 )"
-if [[ "${bound_digest}" == "sha256:1111111111111111111111111111111111111111111111111111111111111111" ]]; then
+if [[ "$(stdout_only "${bound_digest}")" == "sha256:1111111111111111111111111111111111111111111111111111111111111111" ]]; then
   pass "a locally built image with no repository digest binds by its content id"
 else
   fail "a locally built image was not bound by its content id: ${bound_digest}"
@@ -353,7 +368,7 @@ else
   fail "the replaced digest expression did not fail on a locally built image: ${reference_expression}"
 fi
 
-published_digest="$(PATH="${image_shim_dir}:${PATH}" \
+published_digest="$(PATH="${image_shim_dir}:${PATH}" DOCKER_HOST="unix://${image_shim_dir}/docker.sock" \
   TT_SHIM_REPO_DIGESTS='["tabletheory-evidence:local@sha256:2222222222222222222222222222222222222222222222222222222222222222"]' \
   TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
   python3 - <<'PY' 2>&1
@@ -367,13 +382,13 @@ spec.loader.exec_module(module)
 print(module.image_content_digest("tabletheory-evidence:local"))
 PY
 )"
-if [[ "${published_digest}" == "sha256:2222222222222222222222222222222222222222222222222222222222222222" ]]; then
+if [[ "$(stdout_only "${published_digest}")" == "sha256:2222222222222222222222222222222222222222222222222222222222222222" ]]; then
   pass "a repository digest is preserved when the store reports one"
 else
   fail "a repository digest was not preserved: ${published_digest}"
 fi
 
-unnameable="$(PATH="${image_shim_dir}:${PATH}" \
+unnameable="$(PATH="${image_shim_dir}:${PATH}" DOCKER_HOST="unix://${image_shim_dir}/docker.sock" \
   TT_SHIM_REPO_DIGESTS='null' TT_SHIM_IMAGE_ID='' \
   python3 - <<'PY' 2>&1
 import importlib.util
@@ -389,13 +404,13 @@ except module.Refusal as error:
     print("REFUSED " + error.reason)
 PY
 )"
-if [[ "${unnameable}" == "REFUSED image-unavailable" ]]; then
+if [[ "$(stdout_only "${unnameable}")" == "REFUSED image-unavailable" ]]; then
   pass "an image with neither a digest nor a content id is refused by name"
 else
   fail "an unnameable image was not refused by name: ${unnameable}"
 fi
 
-unlabelled="$(PATH="${image_shim_dir}:${PATH}" \
+unlabelled="$(PATH="${image_shim_dir}:${PATH}" DOCKER_HOST="unix://${image_shim_dir}/docker.sock" \
   TT_SHIM_REPO_DIGESTS='["tabletheory-evidence:local@sha256:2222222222222222222222222222222222222222222222222222222222222222"]' \
   TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
   TT_SHIM_LABELS='{}' \
@@ -413,13 +428,13 @@ except module.Refusal as error:
     print("REFUSED " + error.reason)
 PY
 )"
-if [[ "${unlabelled}" == "REFUSED image-not-declared" ]]; then
+if [[ "$(stdout_only "${unlabelled}")" == "REFUSED image-not-declared" ]]; then
   pass "an image carrying no toolchain lock label is refused by name, not bound unpinned"
 else
   fail "an image with no toolchain lock label was not refused: ${unlabelled}"
 fi
 
-stale_lock="$(PATH="${image_shim_dir}:${PATH}" \
+stale_lock="$(PATH="${image_shim_dir}:${PATH}" DOCKER_HOST="unix://${image_shim_dir}/docker.sock" \
   TT_SHIM_REPO_DIGESTS='null' \
   TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
   TT_SHIM_LABELS='{"tt.toolchain.lock":"sha256:0000000000000000000000000000000000000000000000000000000000000000","tt.toolchain.profile":"linux-arm64"}' \
@@ -437,7 +452,7 @@ except module.Refusal as error:
     print("REFUSED " + error.reason)
 PY
 )"
-if [[ "${stale_lock}" == "REFUSED image-lock-mismatch" ]]; then
+if [[ "$(stdout_only "${stale_lock}")" == "REFUSED image-lock-mismatch" ]]; then
   pass "an image built from a different toolchain lock is refused by name"
 else
   fail "an image from a different toolchain lock was not refused: ${stale_lock}"
@@ -460,7 +475,7 @@ plan_home="${plan_root}/home"
 mkdir -p "${plan_home}"
 plan_out="${plan_root}/isolated-local.json"
 status=0
-output="$(PATH="${image_shim_dir}:${PATH}" \
+output="$(PATH="${image_shim_dir}:${PATH}" DOCKER_HOST="unix://${image_shim_dir}/docker.sock" \
   HOME="${plan_home}" \
   TT_SHIM_REPO_DIGESTS='null' \
   TT_SHIM_IMAGE_ID='sha256:1111111111111111111111111111111111111111111111111111111111111111' \
