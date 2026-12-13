@@ -315,53 +315,54 @@ failed, or produced for another profile — the script runs its real command.
 
 ## Accepted audit findings
 
-`gov-infra/planning/theorydb-visible-npm-audit-findings.json` holds one accepted
-finding set. It is visible, expiring, and reviewed:
+There are none. `gov-infra/planning/theorydb-visible-npm-audit-findings.json`
+declares an empty `findings` array, and nothing in it names an advisory.
 
-- `GHSA-3924-r96c-gp9w` on the `minimatch@11.0.9` copy that `aws-cdk-lib@2.278.0`
-  bundles into `examples/cdk-multilang`, plus npm's derived `aws-cdk-lib` parent
-  entry for that same bundled copy. `aws-cdk-lib@2.278.0` is the newest published
-  release, npm's only other remedy is a downgrade to 2.277.0 (which fails the
-  `2.278.0` floor guard and re-opens `GHSA-g3hv-75wg-m249`), and an override
-  cannot reach a copy shipped inside the AWS tarball.
-- Expiry: **2026-12-14**. Removal: recheck the npm `latest` dist-tag for
-  `aws-cdk-lib` and remove both entries as soon as a release bundles
-  `minimatch >= 11.0.10`. `scripts/test-npm-audit-policy.sh` fails if the
-  bundled copy reaches `11.0.10` while the entries are still declared, so the
-  removal condition is enforced rather than advised.
-- Rechecked **2026-12-09** for THE-3804 and still upstream-blocked at the copy,
-  not the package: `minimatch@11.0.10`–`11.0.12` are published, but `aws-cdk-lib`
-  `latest` is still `2.278.0` and its tarball still ships
-  `package/node_modules/minimatch` at `11.0.9`. A lockfile bump was measured and
-  rejected: with the entry moved to `11.0.12` and `inBundle` dropped, `npm audit`
-  reported **zero** findings while `npm ls` and `node_modules` still held
-  `11.0.9`, and `npm install` rewrote the entry back. Bumping the lockfile would
-  therefore have greened SEC-2 over a vulnerable tree, so the entries and alert
-  #115 were left exactly as they were.
-- `scripts/verify-cdk-bundled-minimatch.mjs` closes that hole. It reads the
-  installed copy, reproduces the advisory's own `__proto__` cache-poisoning proof
-  against it, and asserts ordinary matching still works. A reproduced defect
-  requires exactly the reviewed, unexpired, visible pair; an absent defect
-  requires no entries at all. A lockfile that disagrees with the tree therefore
-  fails in whichever direction it disagrees, and `scripts/verify-cdk-synth.sh`
-  runs it in the builds gate after `npm ci`.
-- Operator evidence: the Option A R2 decision recorded at
-  `factory-receipts/waves/2026-12-06-remediation-wave/m3-tt-operator-decision-r2.md`
-  (wave `wave_t2_fa_fw_20261206`, milestone M3-TT, THE-3762).
+- The last accepted set was the `GHSA-3924-r96c-gp9w` pair — the
+  `minimatch@11.0.9` copy that `aws-cdk-lib@2.278.0` bundled into
+  `examples/cdk-multilang`, plus npm's derived `aws-cdk-lib` parent entry for the
+  same copy — expiring **2026-12-14**.
+- It retired under its own `remove_when` on **2026-12-13**: `aws-cdk-lib@2.279.0`
+  is published and bundles `minimatch@11.0.12` and `brace-expansion@5.1.4`, so
+  the advisory no longer reproduces and no entry may remain.
+  `docs/security/2026-12-13-tabletheory-cdk-2790-minimatch-retirement.md` records
+  the measurement and the retirement; alert #115 closes by dependency state, not
+  by dismissal.
+- `scripts/verify-cdk-bundled-minimatch.mjs` is what made that retirement
+  automatic rather than discretionary. It reads the installed copy, reproduces
+  the advisory's own `__proto__` cache-poisoning proof against it, and asserts
+  ordinary matching still works. A reproduced defect requires exactly the
+  reviewed, unexpired, visible pair; an absent defect requires no entries at all.
+  A lockfile that disagrees with the tree fails in whichever direction it
+  disagrees, and `scripts/verify-cdk-synth.sh` runs it in the builds gate after
+  `npm ci`.
+- The graph guard in `scripts/test-npm-audit-policy.sh` now requires the pin to be
+  `>= 2.279.0` and the bundled copy to be `>= 11.0.10`. That second bound is the
+  retirement: with no accepted entry for the advisory, a bundle below the fixed
+  version is refused outright, so a regression cannot be excepted by editing the
+  policy file — it would take a deliberate change to the guard and to this
+  record.
+- Operator evidence for the retired acceptance: the Option A R2 decision recorded
+  at `factory-receipts/waves/2026-12-06-remediation-wave/m3-tt-operator-decision-r2.md`
+  (wave `wave_t2_fa_fw_20261206`, milestone M3-TT, THE-3762). The standing
+  operator rule is that an exception exists only for a vulnerability that cannot
+  be resolved; this one could be, so it was fixed rather than renewed.
 
 Dev-tooling copies are fixed by upgrade, never by exception: `ts/package.json`
 overrides `minimatch` to exactly `11.0.10` and `cross-spawn` to `7.1.2`. The
 guard keeps those two contracts apart — an exact pin for the copies this repo
-resolves, a `>= 11.0.1` floor for the bundled and contract-test runner copies
-that AWS or a wider range controls.
+resolves, a `>= 11.0.1` floor for the root and contract-test runner copies that a
+wider range controls, and the `>= 11.0.10` fixed version for the bundled copy
+whose exception has retired.
 
-`scripts/sec-npm-audit.sh` enables `NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS` only for
-the reviewed-policy check, so a matching, non-expired entry keeps SEC-2 green
-while the finding stays printed in the evidence. Nothing is suppressed: the
-supply-chain allowlist stays empty, the checker fails closed for any finding
-without a matching entry, and it fails when an entry has expired. A future
-upstream-bundled regression must be handled by a reviewed visible entry (or an
-upgrade), never by a silent acceptance.
+`scripts/sec-npm-audit.sh` still enables `NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS` only
+for the reviewed-policy check, so a future reviewed, non-expired entry would keep
+SEC-2 green while the finding stays printed in the evidence. Nothing is
+suppressed: the supply-chain allowlist stays empty, the checker fails closed for
+any finding without a matching entry, and it fails when an entry has expired. A
+future upstream-bundled regression must be handled by a reviewed visible entry
+(or an upgrade), never by a silent acceptance — and with the policy empty, none
+is accepted today.
 
 ## Records-only commits
 
