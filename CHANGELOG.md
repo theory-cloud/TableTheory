@@ -230,6 +230,32 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.2.1](https://github.com/theory-cloud/TableTheory/compare/v7.2.1-rc...v7.2.1) (2026-12-15)
+
+Stable promotion of `v7.2.1-rc`.
+
+
+## [7.2.1-rc](https://github.com/theory-cloud/TableTheory/compare/v7.2.0...v7.2.1-rc) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** consolidate the December Dependabot Go updates ([8d776ba](https://github.com/theory-cloud/TableTheory/commit/8d776ba3cfaf936483bd8d7789134811017fdc89))
+* **deps:** re-tidy examples/basic/contacts against the bumped SDK graph ([2f15936](https://github.com/theory-cloud/TableTheory/commit/2f159365c208fabf52864c8afcdb625307754e33))
+* **deps:** re-tidy examples/basic/notes against the bumped SDK graph ([5085405](https://github.com/theory-cloud/TableTheory/commit/508540577dccf7ebec58b2bc5c1ab3c94c10f9a4))
+* **deps:** re-tidy examples/basic/todo against the bumped SDK graph ([bcc5111](https://github.com/theory-cloud/TableTheory/commit/bcc5111cd76869301a39c08b566988643da8f5b2))
+* **deps:** re-tidy examples/blog against the bumped SDK graph ([dd9077f](https://github.com/theory-cloud/TableTheory/commit/dd9077fed6257adf3e1fc0736d1c9dfc561916ef))
+* **deps:** re-tidy examples/multi-tenant against the bumped SDK graph ([3c83091](https://github.com/theory-cloud/TableTheory/commit/3c83091f9a431bf2a027490149b8a47b557e13f9))
+* **deps:** take Dependabot [#944](https://github.com/theory-cloud/TableTheory/issues/944)'s resolution for the root Go module ([904cf11](https://github.com/theory-cloud/TableTheory/commit/904cf115e56761a415be248d1f7be15eacc38ab6))
+* **deps:** take Dependabot [#945](https://github.com/theory-cloud/TableTheory/issues/945)'s resolution for the Go contract runner ([d574e8a](https://github.com/theory-cloud/TableTheory/commit/d574e8ad3c13d27d9139c19b1b14d626756f6608))
+* **deps:** take Dependabot [#946](https://github.com/theory-cloud/TableTheory/issues/946)'s resolution for examples/basic/contacts ([3f51b03](https://github.com/theory-cloud/TableTheory/commit/3f51b03292aacb9d4d4947685d9324c1b78c28da))
+* **deps:** take Dependabot [#947](https://github.com/theory-cloud/TableTheory/issues/947)'s resolution for examples/basic/todo ([9ac1f0d](https://github.com/theory-cloud/TableTheory/commit/9ac1f0d82ee0d1ff9bc3053f9b04de9f2f4b7b2f))
+* **deps:** take Dependabot [#948](https://github.com/theory-cloud/TableTheory/issues/948)'s resolution for examples/basic/notes ([a163546](https://github.com/theory-cloud/TableTheory/commit/a1635462a3f1a5a3e2861d0ada03a46075f9246d))
+* **deps:** take Dependabot [#949](https://github.com/theory-cloud/TableTheory/issues/949)'s resolution for examples/multi-tenant ([b4a469b](https://github.com/theory-cloud/TableTheory/commit/b4a469bd97f05318f4378e064744592f7eff023b))
+* **evidence:** re-produce the ten records this change stales ([6fca245](https://github.com/theory-cloud/TableTheory/commit/6fca245fffd1598eae01a5da300c4c57fcc2e633))
+* **release:** back-merge TableTheory 7.2.0 into staging ([84ab39a](https://github.com/theory-cloud/TableTheory/commit/84ab39a2674c7649be3710f04a5561a2f1e8fa36))
+* **release:** promote the December Dependabot Go dependency consolidation to premain ([4d5311e](https://github.com/theory-cloud/TableTheory/commit/4d5311ecf68fd547e50ff29f3379d961352b59dd))
+
 ## [7.2.0](https://github.com/theory-cloud/TableTheory/compare/v7.2.0-rc...v7.2.0) (2026-12-13)
 
 Stable promotion of `v7.2.0-rc`.
