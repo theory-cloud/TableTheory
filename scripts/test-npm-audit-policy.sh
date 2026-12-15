@@ -860,7 +860,7 @@ function formerEntry(overrides) {
     visibility: 'visible',
     status: 'upstream-bundled-pending-fix',
     reviewed_on: '2026-12-07',
-    expires_on: '2026-12-14',
+    expires_on: '2099-12-31',
     remove_when: 'Remove when aws-cdk-lib bundles minimatch >= 11.0.10.',
     justification: 'Synthetic negative-control fixture: the retired bundled minimatch acceptance.',
     ...overrides,
