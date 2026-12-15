@@ -230,6 +230,21 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.2.2-rc](https://github.com/theory-cloud/TableTheory/compare/v7.2.1...v7.2.2-rc) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** consolidate the December Dependabot npm updates ([#958](https://github.com/theory-cloud/TableTheory/issues/958), [#959](https://github.com/theory-cloud/TableTheory/issues/959), [#960](https://github.com/theory-cloud/TableTheory/issues/960)) ([7526bef](https://github.com/theory-cloud/TableTheory/commit/7526befdc7977c92902b2de3f5fd1c0bdbe1a2f6))
+* **deps:** consolidate the smithy-go 1.30.0 update (Dependabot [#951](https://github.com/theory-cloud/TableTheory/issues/951)) ([a862ef8](https://github.com/theory-cloud/TableTheory/commit/a862ef8af862d72931313423c642d11638e7657a))
+* **deps:** take the npm-examples group from Dependabot [#959](https://github.com/theory-cloud/TableTheory/issues/959) (4 updates) ([e5b786a](https://github.com/theory-cloud/TableTheory/commit/e5b786a7c13431237f5309c730c7eb1479ee5c39))
+* **deps:** take the ts-contract-runner group from Dependabot [#960](https://github.com/theory-cloud/TableTheory/issues/960) (1 update) ([7773e3b](https://github.com/theory-cloud/TableTheory/commit/7773e3b454a6678d19e5b403e45bbcaefb0b441f))
+* **deps:** take the ts-runtime group from Dependabot [#958](https://github.com/theory-cloud/TableTheory/issues/958) (7 updates) ([a5fe23c](https://github.com/theory-cloud/TableTheory/commit/a5fe23cbed2ba9e6b29b527dbde70296691c7594))
+* **evidence:** re-collect the rubric record, now that SEC-2 can pass ([90395e3](https://github.com/theory-cloud/TableTheory/commit/90395e304f2acd8a9b0324381c26580d60bbdd30))
+* **evidence:** re-produce the eleven records this change stales ([815e2d6](https://github.com/theory-cloud/TableTheory/commit/815e2d60668065edc4bae24bff9889708af827b0))
+* **release:** back-merge TableTheory 7.2.1 into staging ([bb676e4](https://github.com/theory-cloud/TableTheory/commit/bb676e4ed852cb16c30832280c7a531debeebf48))
+* **release:** promote TableTheory 7.2.2 to premain for the patch release ([87cc9cf](https://github.com/theory-cloud/TableTheory/commit/87cc9cf23e0e97b4335790a2e716ecd37237bea7))
+
 ## [7.2.1](https://github.com/theory-cloud/TableTheory/compare/v7.2.1-rc...v7.2.1) (2026-12-15)
 
 Stable promotion of `v7.2.1-rc`.
