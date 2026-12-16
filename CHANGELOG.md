@@ -230,6 +230,24 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.2.2](https://github.com/theory-cloud/TableTheory/compare/v7.2.2-rc.1...v7.2.2) (2026-12-16)
+
+Stable promotion of `v7.2.2-rc.1`.
+
+
+## [7.2.2-rc.1](https://github.com/theory-cloud/TableTheory/compare/v7.2.2-rc...v7.2.2-rc.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** take the npm-examples group from Dependabot [#962](https://github.com/theory-cloud/TableTheory/issues/962) (tsx 4.23.16) ([efa2158](https://github.com/theory-cloud/TableTheory/commit/efa21583c4b4737c3239adda9e1f563e798ad401))
+* **deps:** take the ts-contract-runner group from Dependabot [#963](https://github.com/theory-cloud/TableTheory/issues/963) (tsx 4.23.16) ([3da79d3](https://github.com/theory-cloud/TableTheory/commit/3da79d31f0b91be85c3b825f3632518ae0a9cfb5))
+* **deps:** take the ts-runtime group from Dependabot [#964](https://github.com/theory-cloud/TableTheory/issues/964) (tsx 4.23.16) ([d6ff5dd](https://github.com/theory-cloud/TableTheory/commit/d6ff5dd036bde0a4e9cd46638fc2c1eb10197d69))
+* **evidence:** re-produce the eleven records this change stales ([c082573](https://github.com/theory-cloud/TableTheory/commit/c08257334df97673ba13db917930d519790eac67))
+* **release:** back-merge premain@739c33ad (7.2.2-rc) into staging ([83cf722](https://github.com/theory-cloud/TableTheory/commit/83cf72237e421e23864451771570b4fceca6f230))
+* **release:** back-merge premain@739c33ad into staging and consolidate the tsx Dependabot updates ([#962](https://github.com/theory-cloud/TableTheory/issues/962), [#963](https://github.com/theory-cloud/TableTheory/issues/963), [#964](https://github.com/theory-cloud/TableTheory/issues/964)) ([16f5f2a](https://github.com/theory-cloud/TableTheory/commit/16f5f2a6ac9eb66cc15f44968d20ce90dbaebc66))
+* **release:** promote the 7.2.2 back-merge and tsx consolidation to premain ([272f88a](https://github.com/theory-cloud/TableTheory/commit/272f88a927bbf7aaf86aea39e9751faab5024adc))
+
 ## [7.2.2-rc](https://github.com/theory-cloud/TableTheory/compare/v7.2.1...v7.2.2-rc) (2026-12-15)
 
 
