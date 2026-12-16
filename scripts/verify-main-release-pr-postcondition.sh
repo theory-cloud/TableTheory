@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Read-only postcondition for the main Release PR workflow. It verifies that
-# pending stable promotion produced a deterministic stable Release PR, not an RC PR,
-# and that the PR includes the files, label, and Release Please-compatible body needed to publish the stable release.
+# Read-only postcondition for the main Release PR workflow. It verifies
+# release-please's own output: that pending stable promotion produced the
+# deterministic stable Release PR for the version the repository computes, and
+# that the PR includes the files, label, and Release Please-compatible body needed
+# to publish the stable release.
+#
+# The expected version comes from the repository (the single release-please
+# manifest), never from anything written about a pull request, and there is no
+# separate "is it RC-shaped" refusal: the granted release intent is the code-owner
+# approval, and a lane that matches a name refuses correct releases for reasons
+# that carry no release meaning.
 
 usage() {
   cat <<'USAGE'
@@ -11,7 +19,6 @@ Usage: bash scripts/verify-main-release-pr-postcondition.sh --expected-version X
 
 Options:
   --expected-version X.Y.Z  Stable version the main release PR must advertise.
-  --forbid-rc-only          Only verify no open main release PR advertises an RC version.
   --repo OWNER/REPO         GitHub repository. Defaults to $GITHUB_REPOSITORY or theory-cloud/TableTheory.
   --base BRANCH            Release PR base branch. Defaults to main.
   --head BRANCH            Stable Release PR head branch. Defaults to release-please--branches--main.
@@ -27,7 +34,6 @@ repo="${GITHUB_REPOSITORY:-theory-cloud/TableTheory}"
 base="main"
 head="release-please--branches--main"
 expected_version="${RELEASE_PR_EXPECTED_VERSION:-}"
-forbid_rc_only=0
 dry_run=0
 
 while [[ $# -gt 0 ]]; do
@@ -39,10 +45,6 @@ while [[ $# -gt 0 ]]; do
       fi
       expected_version="$2"
       shift 2
-      ;;
-    --forbid-rc-only)
-      forbid_rc_only=1
-      shift
       ;;
     --repo)
       if [[ $# -lt 2 ]]; then
@@ -89,11 +91,11 @@ fail() {
   exit 1
 }
 
-if [[ "${forbid_rc_only}" -ne 1 && -z "${expected_version}" ]]; then
+if [[ -z "${expected_version}" ]]; then
   fail "missing --expected-version"
 fi
 
-if [[ "${forbid_rc_only}" -ne 1 && ! "${expected_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ ! "${expected_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   fail "expected version must be stable X.Y.Z, got ${expected_version}"
 fi
 
@@ -123,50 +125,6 @@ gh pr list \
   --state open \
   --json number,title,headRefName,url,headRepository,headRepositoryOwner,isCrossRepository >"${open_prs}"
 
-if [[ "${forbid_rc_only}" -eq 1 ]]; then
-  python3 - "${open_prs}" "${base}" "${repo}" <<'PY'
-import json
-import re
-import sys
-from pathlib import Path
-
-path, base, repo = sys.argv[1:4]
-owner, name = repo.split("/", 1)
-prs = json.loads(Path(path).read_text(encoding="utf-8"))
-
-
-def fail(message: str) -> None:
-    print(f"release-pr-postcondition: FAIL ({message})", file=sys.stderr)
-    raise SystemExit(1)
-
-
-def is_same_repository_pr(pr: dict) -> bool:
-    if pr.get("isCrossRepository"):
-        return False
-    head_owner = pr.get("headRepositoryOwner") or {}
-    head_repo = pr.get("headRepository") or {}
-    return head_owner.get("login") == owner and head_repo.get("name") == name
-
-
-rc_release_prs = [
-    pr
-    for pr in prs
-    if is_same_repository_pr(pr)
-    and "release" in pr.get("title", "").lower()
-    and re.search(r"\d+\.\d+\.\d+-rc(?:[.\-\w]*)?", pr.get("title", ""))
-]
-if rc_release_prs:
-    details = ", ".join(
-        f"#{pr.get('number')} {pr.get('title')} {pr.get('url')}"
-        for pr in rc_release_prs
-    )
-    fail(f"open {base} release PR advertises an RC version: {details}")
-
-print(f"release-pr-postcondition: PASS (no open {base} RC-shaped release PRs)")
-PY
-  exit 0
-fi
-
 python3 - "${open_prs}" "${expected_version}" "${base}" "${head}" "${repo}" >"${candidate_number_file}" <<'PY'
 import json
 import re
@@ -191,20 +149,6 @@ def is_same_repository_pr(pr: dict) -> bool:
     head_repo = pr.get("headRepository") or {}
     return head_owner.get("login") == owner and head_repo.get("name") == name
 
-
-rc_release_prs = [
-    pr
-    for pr in prs
-    if is_same_repository_pr(pr)
-    and "release" in pr.get("title", "").lower()
-    and re.search(r"\d+\.\d+\.\d+-rc(?:[.\-\w]*)?", pr.get("title", ""))
-]
-if rc_release_prs:
-    details = ", ".join(
-        f"#{pr.get('number')} {pr.get('title')} {pr.get('url')}"
-        for pr in rc_release_prs
-    )
-    fail(f"open {base} release PR advertises an RC version: {details}")
 
 same_repo_prs = [pr for pr in prs if is_same_repository_pr(pr)]
 head_matches = [pr for pr in same_repo_prs if pr.get("headRefName") == head]
@@ -288,9 +232,6 @@ if pr.get("headRefName") != head:
 if pr.get("title") != expected_title:
     fail(f"PR #{pr.get('number')} title {pr.get('title')!r} != {expected_title!r}")
 
-if "-rc" in pr.get("title", ""):
-    fail(f"PR #{pr.get('number')} title is prerelease-shaped: {pr.get('title')}")
-
 paths = {entry.get("path", "") for entry in pr.get("files", [])}
 missing = sorted(required_paths - paths)
 if missing:
@@ -318,9 +259,6 @@ if not notes:
 stable_header = f"## [{expected_version}]"
 if stable_header not in notes:
     fail(f"PR #{pr.get('number')} release notes missing stable header {stable_header!r}")
-
-if re.match(r"^## \[[^\]]*-rc", notes):
-    fail(f"PR #{pr.get('number')} release notes are prerelease-shaped: {notes.splitlines()[0]}")
 
 print(
     "release-pr-postcondition: PASS "

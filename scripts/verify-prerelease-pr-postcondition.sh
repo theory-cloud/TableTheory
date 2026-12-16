@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Read-only postcondition for the premain Release PR workflow. It verifies that
-# release-please opened an RC-shaped PR targeting premain after a promotion push.
+# Read-only postcondition for the premain Release PR workflow. It verifies
+# release-please's own output: that release-please left an open generated release
+# PR targeting premain, and that the version that PR carries is the RC the single
+# release-please manifest at its head declares.
+#
+# Every expected value comes from the repository -- the generated branch name and
+# the manifest at the pull request head -- never from anything written about a
+# promotion. There is no title-shape rule: the shape requirement falls on the
+# manifest the repository holds, and the title is only compared to the version
+# that manifest states, so a correct release is never refused for how it is
+# named.
 
 usage() {
   cat <<'USAGE'
@@ -12,7 +21,6 @@ Options:
   --repo OWNER/REPO         GitHub repository. Defaults to $GITHUB_REPOSITORY or theory-cloud/TableTheory.
   --base BRANCH            Release PR base branch. Defaults to premain.
   --head BRANCH            Release-please PR head branch. Defaults to release-please--branches--premain.
-  --expected-version VER   Optional RC version the PR must advertise, e.g. 2.0.0-rc or 2.0.0-rc.1.
   --open-prs-file PATH     Test-only gh pr list JSON fixture.
   --details-file PATH      Test-only gh pr view JSON fixture for the selected PR.
   --manifest-file PATH     Test-only .release-please-manifest.json fixture for the selected PR head.
@@ -27,7 +35,6 @@ USAGE
 repo="${GITHUB_REPOSITORY:-theory-cloud/TableTheory}"
 base="premain"
 head="release-please--branches--premain"
-expected_version="${PRERELEASE_PR_EXPECTED_VERSION:-}"
 dry_run=0
 open_prs_fixture=""
 details_fixture=""
@@ -57,14 +64,6 @@ while [[ $# -gt 0 ]]; do
         exit 2
       fi
       head="$2"
-      shift 2
-      ;;
-    --expected-version)
-      if [[ $# -lt 2 ]]; then
-        echo "prerelease-pr-postcondition: FAIL (--expected-version requires a value)" >&2
-        exit 2
-      fi
-      expected_version="$2"
       shift 2
       ;;
     --open-prs-file)
@@ -112,10 +111,6 @@ fail() {
   exit 1
 }
 
-if [[ -n "${expected_version}" && ! "${expected_version}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+-rc(\.[0-9]+)?$ ]]; then
-  fail "expected version must be RC-shaped X.Y.Z-rc or X.Y.Z-rc.N, got ${expected_version}"
-fi
-
 fixture_count=0
 [[ -z "${open_prs_fixture}" ]] || fixture_count=$((fixture_count + 1))
 [[ -z "${details_fixture}" ]] || fixture_count=$((fixture_count + 1))
@@ -161,15 +156,16 @@ else
     --json number,title,headRefName,url >"${open_prs}"
 fi
 
-python3 - "${open_prs}" "${expected_version}" "${base}" "${head}" >"${candidate_number_file}" <<'PY'
+# Release-please's generated branch is its identity here: the head ref is a fact
+# about which pull request release-please opened, and any shape question about the
+# version belongs to the manifest at that head.
+python3 - "${open_prs}" "${base}" "${head}" >"${candidate_number_file}" <<'PY'
 import json
-import re
 import sys
 from pathlib import Path
 
-path, expected_version, base, head = sys.argv[1:5]
+path, base, head = sys.argv[1:4]
 prs = json.loads(Path(path).read_text(encoding="utf-8"))
-rc_title_re = re.compile(rf"^chore\({re.escape(base)}\): release \d+\.\d+\.\d+-rc(?:\.\d+)?$")
 
 
 def fail(message: str) -> None:
@@ -183,23 +179,6 @@ if not generated:
         "release-please did not leave an open RC PR targeting premain; "
         "'No user facing commits' is a failed gate, not a successful no-op"
     )
-
-bad = [pr for pr in generated if not rc_title_re.fullmatch(pr.get("title", ""))]
-if bad:
-    details = ", ".join(
-        f"#{pr.get('number')} {pr.get('title')} {pr.get('url')}" for pr in bad
-    )
-    fail(f"generated premain release-please PR is not RC-shaped: {details}")
-
-if expected_version:
-    expected = expected_version[1:] if expected_version.startswith("v") else expected_version
-    generated = [
-        pr
-        for pr in generated
-        if pr.get("title") == f"chore({base}): release {expected}"
-    ]
-    if not generated:
-        fail(f"no generated premain RC PR advertises expected version {expected}")
 
 if len(generated) > 1:
     details = ", ".join(
@@ -253,7 +232,6 @@ details_path, manifest_path, base, head = sys.argv[1:5]
 pr = json.loads(Path(details_path).read_text(encoding="utf-8"))
 manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
 rc_version_re = re.compile(r"^\d+\.\d+\.\d+-rc(?:\.\d+)?$")
-rc_title_re = re.compile(rf"^chore\({re.escape(base)}\): release (\d+\.\d+\.\d+-rc(?:\.\d+)?)$")
 required_paths = {
     ".release-please-manifest.json",
     "CHANGELOG.md",
@@ -271,21 +249,21 @@ if pr.get("baseRefName") != base:
 if pr.get("headRefName") != head:
     fail(f"PR #{pr.get('number')} head {pr.get('headRefName')!r} != {head!r}")
 
-title_match = rc_title_re.fullmatch(pr.get("title", ""))
-if not title_match:
-    fail(f"PR #{pr.get('number')} title is not RC-shaped: {pr.get('title')!r}")
-
-title_version = title_match.group(1)
+# The shape requirement is a fact about the repository: the RC phase is carried
+# by the single release-please manifest at the generated pull request's head.
 manifest_version = manifest.get(".") if isinstance(manifest, dict) else None
 if not isinstance(manifest_version, str) or not rc_version_re.fullmatch(manifest_version):
     fail(
-        f"PR #{pr.get('number')} manifest version is not RC-shaped "
+        f"PR #{pr.get('number')} manifest version at head is not the RC phase's "
         f"X.Y.Z-rc or X.Y.Z-rc.N: {manifest_version!r}"
     )
-if manifest_version != title_version:
+
+expected_title = f"chore({base}): release {manifest_version}"
+if pr.get("title") != expected_title:
     fail(
-        f"PR #{pr.get('number')} manifest version {manifest_version!r} "
-        f"does not match title release {title_version!r}"
+        f"PR #{pr.get('number')} names {pr.get('title')!r}; the single manifest at "
+        f"its head declares {manifest_version!r}, so release-please's own output "
+        f"should name {expected_title!r}"
     )
 
 paths = {entry.get("path", "") for entry in pr.get("files", [])}

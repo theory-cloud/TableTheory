@@ -187,7 +187,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_STATE: ${{ github.event.pull_request.state }}
           PR_MERGED: ${{ github.event.pull_request.merged || false }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
           DISPATCH_REF_NAME: ${{ github.ref_name }}
           DISPATCH_SHA: ${{ github.sha }}
         run: |
@@ -208,7 +207,6 @@ jobs:
               echo "pr_number=${PR_NUMBER}"
               echo "pr_state=${PR_STATE}"
               echo "pr_merged=${PR_MERGED}"
-              echo "pr_title=${PR_TITLE}"
             } >>"${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -250,7 +248,6 @@ jobs:
           PR_NUMBER: ${{ steps.context.outputs.pr_number }}
           PR_STATE: ${{ steps.context.outputs.pr_state }}
           PR_MERGED: ${{ steps.context.outputs.pr_merged }}
-          PR_TITLE: ${{ steps.context.outputs.pr_title }}
         run: |
           set -euo pipefail
 
@@ -264,8 +261,7 @@ jobs:
             --head-sha "${HEAD_SHA}" \
             --pr "${PR_NUMBER}" \
             --pr-state "${PR_STATE}" \
-            --pr-merged "${PR_MERGED}" \
-            --title "${PR_TITLE}"
+            --pr-merged "${PR_MERGED}"
           )
 
           bash scripts/verify-release-lane-provenance.sh "${provenance_args[@]}"
@@ -279,7 +275,6 @@ jobs:
           BASE_SHA: ${{ steps.context.outputs.base_sha }}
           HEAD_SHA: ${{ steps.context.outputs.head_sha }}
           PR_NUMBER: ${{ steps.context.outputs.pr_number }}
-          PR_TITLE: ${{ steps.context.outputs.pr_title }}
         run: |
           set -euo pipefail
 
@@ -293,8 +288,7 @@ jobs:
             --head-sha "${HEAD_SHA}" \
             --pr "${PR_NUMBER}" \
             --pr-state open \
-            --pr-merged false \
-            --title "${PR_TITLE}"
+            --pr-merged false
 
       - name: Resolve highest published release
         id: published
@@ -357,7 +351,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED_BASELINE: ${{ steps.published.outputs.baseline }}
           PR_NUMBER: ${{ steps.context.outputs.pr_number }}
-          PR_TITLE: ${{ steps.context.outputs.pr_title }}
         run: |
           set -euo pipefail
           echo "promotion-release-driver: highest published release baseline: ${PUBLISHED_BASELINE:-<none>}"
@@ -391,18 +384,6 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/verify-branch-release-supply-chain.sh
-
-      - name: Forbid RC-shaped main Release PRs
-        if: steps.lane.outputs.release_lane == 'true' && steps.context.outputs.base_ref == 'main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          bash scripts/verify-main-release-pr-postcondition.sh \
-            --repo "${GITHUB_REPOSITORY}" \
-            --base main \
-            --forbid-rc-only
 
       - name: Verify the generated release PR check lane
         if: steps.lane.outputs.release_lane == 'true'

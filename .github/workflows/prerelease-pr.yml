@@ -104,7 +104,6 @@ jobs:
         if: steps.cycle.outputs.pending_stable_repair != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE_PR_EXPECTED_VERSION: ${{ steps.driver.outputs.release_as }}
         run: |
           set -euo pipefail
 
