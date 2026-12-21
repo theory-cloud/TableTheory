@@ -7,7 +7,7 @@
       ],
       "contained": {
         "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
-        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "imageId": "sha256:a3e171d0a86f0e786de7a08ade69a7712389d1b8d8f19ea4051036c3f52efcd0",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -18,16 +18,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 24.358,
+      "durationSeconds": 26.938,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-15T23:04:21Z",
+      "finishedAt": "2026-12-21T20:44:09Z",
       "id": "unit",
-      "inputsDigest": "sha256:744a9463fc37ca257ef0c7c0635c953073135a7bec77f1aa551721dcc6239982",
-      "logDigest": "sha256:dfd9bef575cc124a0a4d87fef7ba5a02645fe50214448d9f78f19652e51ca477",
-      "logRef": "gov-infra/evidence/validation/local/unit-unit-20261215T230357Z-85315.log",
+      "inputsDigest": "sha256:8c0337c9e0b4f8efbc5ad9a1f1ef1e171218f2a13402d927fcaccbc77c70c496",
+      "logDigest": "sha256:5fd641c2419ee029c004cce74b26c9d6b02e78ed5bc857906d736abe053f7a7b",
+      "logRef": "gov-infra/evidence/validation/local/unit-unit-20261221T204342Z-53936.log",
       "reused": false,
-      "startedAt": "2026-12-15T23:04:00Z"
+      "startedAt": "2026-12-21T20:43:45Z"
     }
   ],
   "consumed": [],
@@ -49,17 +49,17 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-15T23:04:21Z",
+  "recordedAt": "2026-12-21T20:44:09Z",
   "releaseOnly": {
-    "digest": "sha256:a8d6164173865fc4433f212b01622843a38e8a2363b491cafe873b97dd5b2d95",
+    "digest": "sha256:d8b1a19d7b6e3c5d866d87793b61364a1e6a4a60cd4e7ec6ae30968280a335ff",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "7.2.2-rc"
+    "version": "7.2.2"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:3240c653ad7d112059b36a3a84744a1e4610876d5ab602ded38bf7a71c8bbf08",
+    "digest": "sha256:9698731d7aaadefa2235e50badb3438682c56f9ad16198a9f7976081a0249439",
     "fileCount": 872,
     "paths": [
       "*.go",
@@ -80,7 +80,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:f443cb88fe95c64a37b640f2bf342f4b0ff9aaa4bff3aa603d75972f0d5db07d",
+    "digest": "sha256:6569c27766f0111c2e691ae9a7847af8706390865c3af9a4d79d102441514e21",
     "fileCount": 1501
   },
   "verdict": "PASS"
