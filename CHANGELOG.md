@@ -230,6 +230,25 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.2.3](https://github.com/theory-cloud/TableTheory/compare/v7.2.3-rc...v7.2.3) (2026-12-21)
+
+Stable promotion of `v7.2.3-rc`.
+
+
+## [7.2.3-rc](https://github.com/theory-cloud/TableTheory/compare/v7.2.2...v7.2.3-rc) (2026-12-21)
+
+
+### Bug Fixes
+
+* **evidence:** re-collect the records for the consolidated Go bumps ([ebe8177](https://github.com/theory-cloud/TableTheory/commit/ebe8177ec5e4926fda1f8a8e708c7e3c586c62dc))
+* **evidence:** re-collect the rubric record for the fact-only release lane ([ccb967d](https://github.com/theory-cloud/TableTheory/commit/ccb967d81e0751538d60ab48806b9a25a42ce864))
+* **evidence:** re-collect the rubric record for the re-pinned actions ([e339fe4](https://github.com/theory-cloud/TableTheory/commit/e339fe4fd809cf9b64ea63befd7ba60b02f8acf7))
+* **release:** back-merge TableTheory 7.2.2 into staging ([601648f](https://github.com/theory-cloud/TableTheory/commit/601648fa0a78d7c334e717d210569ee6386831fb))
+* **release:** promote TableTheory 7.2.3 to premain for the patch release ([3f4ef3e](https://github.com/theory-cloud/TableTheory/commit/3f4ef3e0fccc981f599960894337dc17d63492ba))
+* **release:** report the premain/main check asymmetry as information ([ca81b0c](https://github.com/theory-cloud/TableTheory/commit/ca81b0c43d55a5885daa144f47a6d84c354a6910))
+* **release:** verify promotion facts, never a pull request's text ([861a080](https://github.com/theory-cloud/TableTheory/commit/861a0805a346dbcfc7399a134cafb71e3245046c))
+* **release:** verify promotion facts, never a pull request's text ([4066da4](https://github.com/theory-cloud/TableTheory/commit/4066da4ebc3f7f2eec0778081d8122da056db2eb))
+
 ## [7.2.2](https://github.com/theory-cloud/TableTheory/compare/v7.2.2-rc.1...v7.2.2) (2026-12-16)
 
 Stable promotion of `v7.2.2-rc.1`.
