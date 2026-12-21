@@ -178,10 +178,6 @@ if [[ "${commit_message}" =~ chore\(main\):[[:space:]]release[[:space:]]([0-9]+\
   release_version="${BASH_REMATCH[1]}"
 fi
 
-if [[ "${commit_message}" =~ chore\(main\):[[:space:]]release[[:space:]][0-9]+\.[0-9]+\.[0-9]+-rc(\.|-|[[:alnum:]])* ]]; then
-  fail "main stable publish workflow observed an RC-shaped release message"
-fi
-
 if [[ "${generated}" -ne 1 ]]; then
   if [[ "${release_created}" == "true" ]]; then
     fail "stable workflow created a release on a non-generated stable release PR merge"

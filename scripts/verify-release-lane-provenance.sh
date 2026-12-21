@@ -5,6 +5,12 @@ set -euo pipefail
 # name spoofing by requiring the PR head/base repositories to be this repository.
 # It also verifies the PR head/base SHAs against live same-repository branch
 # refs so direct protected-branch merges use the exact revisions that passed.
+#
+# It verifies which head may target which base, the two repositories, and the
+# exact live refs -- facts about the lane. It never reads a pull request's title,
+# body text or version shape: a release-lane guard that matches a name refuses
+# correct promotions for reasons that carry no release meaning, and the
+# code-owner approval is the release intent.
 
 usage() {
   cat <<'USAGE'
@@ -21,13 +27,16 @@ Options:
   --pr NUMBER             PR number for current lifecycle lookup.
   --pr-state STATE        PR state from the event payload or test fixture.
   --pr-merged BOOL        Whether the PR is known merged from the event payload or test fixture.
-  --title TITLE           PR title for generated release-please PR validation.
   --ref REF=SHA           Test-only ref override, e.g. refs/heads/staging=<sha>.
   -h, --help              Show this help.
 
 This command uses read-only GitHub ref lookups unless --ref supplies all needed
 refs. It never creates, updates, merges, tags, publishes, uploads, deletes, or
 pushes anything.
+
+It deliberately takes no --title: the generated release pull request's version is
+verified where the lane holds release-please's output, by the postcondition
+scripts, and never by matching a name.
 USAGE
 }
 
@@ -41,7 +50,6 @@ head_sha="${HEAD_SHA:-}"
 pr_number="${PR_NUMBER:-}"
 pr_state="${PR_STATE:-}"
 pr_merged="${PR_MERGED:-}"
-title="${PR_TITLE:-}"
 ref_overrides=()
 
 while [[ $# -gt 0 ]]; do
@@ -94,11 +102,6 @@ while [[ $# -gt 0 ]]; do
     --pr-merged)
       [[ $# -ge 2 ]] || { echo "release-lane-provenance: FAIL (--pr-merged requires a value)" >&2; exit 2; }
       pr_merged="$2"
-      shift 2
-      ;;
-    --title)
-      [[ $# -ge 2 ]] || { echo "release-lane-provenance: FAIL (--title requires a value)" >&2; exit 2; }
-      title="$2"
       shift 2
       ;;
     --ref)
@@ -214,23 +217,14 @@ pr_is_merged() {
   [[ "${state}" == "merged" ]] || [[ "${merged}" == "true" ]]
 }
 
-is_premain_release_please_rc_pr() {
+# A merged generated premain release pull request moves refs/heads/premain the
+# moment it merges, so its recorded base SHA stops matching the live ref. That
+# is a property of the branch pair and the lifecycle state -- facts -- not of
+# anything written in the pull request.
+is_merged_generated_premain_pr() {
   [[ "${base}" == "premain" ]] &&
     [[ "${head}" == "release-please--branches--premain" ]] &&
-    [[ "${title}" =~ ^chore\(premain\):[[:space:]]release[[:space:]][0-9]+\.[0-9]+\.[0-9]+-rc(\.[0-9]+)?$ ]]
-}
-
-main_title_advertises_rc_version() {
-  python3 - "${title}" <<'PY'
-import re
-import sys
-
-title = sys.argv[1]
-rc_version = re.compile(
-    r"(^|[^0-9A-Za-z.])v?[0-9]+\.[0-9]+\.[0-9]+-rc(?:[0-9A-Za-z.-]*)([^0-9A-Za-z.]|$)"
-)
-raise SystemExit(0 if rc_version.search(title) else 1)
-PY
+    pr_is_merged
 }
 
 stale_merged_rc_pr_allowed=0
@@ -271,33 +265,32 @@ esac
 require_sha "base SHA" "${base_sha}"
 require_sha "head SHA" "${head_sha}"
 
+# Which head may target which base. This is the lane's shape, not a claim about
+# any pull request's text.
 if [[ "${base}" == "premain" ]]; then
-  if [[ "${head}" == "staging" ]]; then
-    :
-  elif [[ "${head}" == "release-please--branches--premain" ]]; then
-    [[ "${title}" =~ ^chore\(premain\):[[:space:]]release[[:space:]][0-9]+\.[0-9]+\.[0-9]+-rc(\.[0-9]+)?$ ]] ||
-      fail "premain release-please PR must advertise an RC version (X.Y.Z-rc or X.Y.Z-rc.N), got ${title@Q}"
-  else
-    fail "premain PR head must be staging or release-please--branches--premain, got ${head@Q}"
-  fi
+  case "${head}" in
+    staging|release-please--branches--premain)
+      :
+      ;;
+    *)
+      fail "premain PR head must be staging or release-please--branches--premain, got ${head@Q}"
+      ;;
+  esac
 elif [[ "${base}" == "main" ]]; then
-  if main_title_advertises_rc_version; then
-    fail "main PR must not advertise an RC version, got ${title@Q}"
-  fi
-  if [[ "${head}" == "premain" ]]; then
-    :
-  elif [[ "${head}" == "release-please--branches--main" ]]; then
-    [[ "${title}" =~ ^chore\(main\):[[:space:]]release[[:space:]][0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-      fail "main release-please PR must advertise a stable version, got ${title@Q}"
-  else
-    fail "main PR head must be premain or release-please--branches--main, got ${head@Q}"
-  fi
+  case "${head}" in
+    premain|release-please--branches--main)
+      :
+      ;;
+    *)
+      fail "main PR head must be premain or release-please--branches--main, got ${head@Q}"
+      ;;
+  esac
 else
   fail "unsupported release-hygiene base branch ${base@Q}"
 fi
 
 refresh_pr_lifecycle
-if is_premain_release_please_rc_pr && pr_is_merged; then
+if is_merged_generated_premain_pr; then
   stale_merged_rc_pr_allowed=1
 fi
 
@@ -309,7 +302,7 @@ expected_base_sha="$(lookup_ref_sha "${base}")" || {
 }
 expected_head_sha="$(lookup_ref_sha "${head}")" || {
   if allow_stale_merged_rc_pr; then
-    pass_stale_merged_rc_pr "could not resolve live refs/heads/${head} after merge"
+    pass_stale_merged_rc_pr "could not resolve refs/heads/${head} after merge"
   fi
   fail "could not resolve refs/heads/${head}"
 }

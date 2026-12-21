@@ -7,7 +7,7 @@
       ],
       "contained": {
         "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
-        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "imageId": "sha256:a3e171d0a86f0e786de7a08ade69a7712389d1b8d8f19ea4051036c3f52efcd0",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -21,16 +21,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 88.615,
+      "durationSeconds": 85.087,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-15T23:02:13Z",
+      "finishedAt": "2026-12-21T20:42:12Z",
       "id": "examples-harness",
-      "inputsDigest": "sha256:2f2a861254effa800792984a6c06c38c00bb8eb274ce6245a53fed5e739d2907",
-      "logDigest": "sha256:090ce9f92a097f8e3899d534ce90881fc8e1103e15c7cad8b71d97e911c304e5",
-      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261215T230045Z-85315.log",
+      "inputsDigest": "sha256:dbd981920aad13d811c47a7a81e1a434d15a9d5e3d645a44035340a5dff9cc85",
+      "logDigest": "sha256:9b3585bfde97a28582061b1be8a6751167f0f202939fe691005a8d2f7c27ff2f",
+      "logRef": "gov-infra/evidence/validation/local/examples-local-examples-harness-20261221T204048Z-53936.log",
       "reused": false,
-      "startedAt": "2026-12-15T23:00:52Z"
+      "startedAt": "2026-12-21T20:40:55Z"
     }
   ],
   "consumed": [],
@@ -52,17 +52,17 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-15T23:02:14Z",
+  "recordedAt": "2026-12-21T20:42:13Z",
   "releaseOnly": {
-    "digest": "sha256:a8d6164173865fc4433f212b01622843a38e8a2363b491cafe873b97dd5b2d95",
+    "digest": "sha256:d8b1a19d7b6e3c5d866d87793b61364a1e6a4a60cd4e7ec6ae30968280a335ff",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "7.2.2-rc"
+    "version": "7.2.2"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:25b5eab8e4992b65f8178831c2b25cf1d606afa879e625f92b9d633205612b82",
+    "digest": "sha256:ec0318673c88184a83ed61ce8e627f28f42361482aea4b095074d01ac415a0df",
     "fileCount": 1017,
     "paths": [
       "examples/",
@@ -81,7 +81,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:f443cb88fe95c64a37b640f2bf342f4b0ff9aaa4bff3aa603d75972f0d5db07d",
+    "digest": "sha256:6569c27766f0111c2e691ae9a7847af8706390865c3af9a4d79d102441514e21",
     "fileCount": 1501
   },
   "verdict": "PASS"

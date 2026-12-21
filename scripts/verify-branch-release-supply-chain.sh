@@ -233,8 +233,6 @@ if [[ -f ".github/workflows/release-hygiene.yml" ]]; then
     "release-cycle-state verifier must support an explicit target repo root"
   require_fixed "scripts/verify-branch-release-supply-chain.sh" "${h}" \
     "release-hygiene must verify release supply-chain scaffolding"
-  require_fixed "--forbid-rc-only" "${h}" \
-    "release-hygiene must forbid RC-shaped main Release PRs"
   require_fixed "scripts/verify-promotion-release-driver.sh" "${h}" \
     "release-hygiene must verify human promotion release drivers"
   require_fixed "steps.context.outputs.base_ref == 'premain' && steps.context.outputs.head_ref == 'staging'" "${h}" \
@@ -433,8 +431,6 @@ if [[ -f ".github/workflows/release.yml" ]]; then
     "release-created postcondition must classify generated stable release PR merges"
   require_fixed "release-pr.yml must require the deterministic stable Release PR" "scripts/verify-release-created-postcondition.sh" \
     "stable publish postcondition must classify plain premain -> main promotions as PR-generation setup"
-  require_fixed "main stable publish workflow observed an RC-shaped release message" "scripts/verify-release-created-postcondition.sh" \
-    "stable publish postcondition must forbid RC-shaped main releases"
   require_regex 'pushd ts' "${r}" \
     "release workflow must package TypeScript from ts/"
   require_fixed "scripts/prepare-release-package-versions.py --tag-name" "${r}" \
@@ -490,7 +486,6 @@ if [[ -f ".github/workflows/release-pr.yml" ]]; then
   require_fixed "steps.cycle.outputs.pending_stable_promotion == 'true'" "${rp}"     "release-pr workflow must gate stable PR creation on pending promotion"
   require_fixed "single-manifest pending stable promotion did not compute a stable release-as" "${rp}"     "release-pr workflow must fail if pending promotion has no stable version"
   require_fixed "steps.version.outputs.release_as" "${rp}"     "release-pr workflow must use the stable version computed from the RC baseline"
-  require_fixed "--forbid-rc-only" "${rp}"     "release-pr workflow must forbid RC-shaped main Release PRs"
   require_fixed "scripts/verify-main-release-pr-postcondition.sh" "${rp}"     "release-pr workflow must verify the stable Release PR postcondition"
 fi
 
@@ -514,10 +509,6 @@ if [[ -f "scripts/verify-main-release-pr-postcondition.sh" ]]; then
   postcondition="scripts/verify-main-release-pr-postcondition.sh"
   require_fixed "expected version must be stable X.Y.Z" "${postcondition}" \
     "main Release PR postcondition must reject RC-valued expected versions"
-  require_fixed "advertises an RC version" "${postcondition}" \
-    "main Release PR postcondition must reject open RC-valued main release PRs"
-  require_fixed "--forbid-rc-only" "${postcondition}" \
-    "main Release PR postcondition must support read-only RC-only checks"
   for path in \
     ".release-please-manifest.json" \
     "CHANGELOG.md"; do
@@ -536,18 +527,12 @@ if [[ -f "scripts/verify-promotion-release-driver.sh" ]]; then
     "promotion release driver guard must fail staging -> premain no-driver PRs"
   require_fixed "premain -> main pending stable promotion" "${driver}" \
     "promotion release driver guard must validate premain -> main pending stable promotion"
-  require_fixed "Release-As footers must be RC-shaped" "${driver}" \
-    "promotion release driver guard must require RC-shaped Release-As for premain promotions"
-  require_fixed "Release-As footers must be stable X.Y.Z" "${driver}" \
-    "promotion release driver guard must reject RC-shaped Release-As for main promotions"
   require_fixed "No user facing commits" "${driver}" \
     "promotion release driver guard must name release-please no-op as a failed precondition"
   require_fixed "do not use tags, resets, manual manifests" "${driver}" \
     "promotion release driver guard must instruct normal PR-flow remediation"
   require_fixed "X.Y.Z-rc or X.Y.Z-rc.N" "${driver}" \
     "promotion release driver guard must accept release-please first RC and numbered later RC syntax"
-  require_fixed "newest Release-As footer wins" "${driver}" \
-    "promotion release driver guard must match release-please Release-As supersession"
 fi
 
 if [[ -f "scripts/verify-release-lane-provenance.sh" ]]; then
@@ -558,16 +543,12 @@ if [[ -f "scripts/verify-release-lane-provenance.sh" ]]; then
     "release-lane provenance guard must require exact live branch SHAs"
   forbid_fixed "--queue-freshness" "${provenance}" \
     "release-lane provenance guard must not expose a merge-queue freshness bypass"
-  require_fixed "-rc(\\.[0-9]+)?" "${provenance}" \
-    "release-lane provenance guard must accept release-please first RC and numbered later RC PR titles"
 fi
 
 if [[ -f "scripts/verify-prerelease-pr-postcondition.sh" ]]; then
   prerelease_postcondition="scripts/verify-prerelease-pr-postcondition.sh"
   require_fixed "release-please--branches--premain" "${prerelease_postcondition}" \
     "prerelease PR postcondition must require the generated premain head branch"
-  require_fixed "rc_title_re = re.compile" "${prerelease_postcondition}" \
-    "prerelease PR postcondition must require RC-shaped release titles"
   require_fixed "-rc(?:\\.\\d+)?" "${prerelease_postcondition}" \
     "prerelease PR postcondition must accept release-please first RC and numbered later RC version syntax"
   require_fixed ".release-please-manifest.json" "${prerelease_postcondition}" \
