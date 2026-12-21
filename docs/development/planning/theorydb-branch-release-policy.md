@@ -27,33 +27,29 @@ TableTheory has one release lane: `staging` -> `premain` -> `main` -> `staging` 
 
 - Feature/fix work lands via PRs into `staging`.
 - An **RC** is cut by merging `staging` into `premain` (via PR), then merging the release-please prerelease PR.
-- A `staging` -> `premain` PR is a release-intent gate, not an optional sync. It must include a release-eligible
-  conventional commit or RC-shaped `Release-As:` footer so release-please can open the generated RC PR. If release-please
-  would report "No user facing commits", the gate is failing and the fix must happen through normal `staging` PR content
-  or the promotion PR squash title/body/footer.
-- Release-please evaluates commits newest to oldest and uses the first commit carrying `Release-As:`. The promotion guard
-  mirrors that behavior: a footer in the promotion PR squash title/body is authoritative; otherwise the newest
-  footer-bearing commit in the promotion range wins. Older footer-bearing commits remain auditable but are superseded.
-  The effective footer must still have the lane's RC shape, and a later malformed footer still fails closed.
+- A `staging` -> `premain` PR is a release-intent gate, not an optional sync. The guard requires that `staging` carries a
+  release-eligible conventional commit (a `feat`/`fix`/`perf` type or a `BREAKING CHANGE` footer) so release-please can
+  compute a version and open the generated RC PR. If release-please would report "No user facing commits", the gate is
+  failing and the fix belongs in the `staging` content itself.
+- Release-please evaluates commits newest to oldest and uses the first commit carrying `Release-As:`.
+  `scripts/resolve-prerelease-release-as.sh` reads that footer and hands the value to release-please as its
+  `release-as` input. That is release-please's own configuration surface, not a release-lane check.
 - A **stable release** is prepared by verifying the intended RC release, then opening and merging the `premain` -> `main`
   promotion PR. The promoted single manifest may briefly be RC-shaped on `main`; `release.yml` must skip publication in
   that state and `release-pr.yml` must open the deterministic stable Release PR with `release-as` computed from the RC
   base.
-- A `premain` -> `main` PR is valid only when the single manifest carries a numbered RC that can become stable. The
-  follow-up deterministic Release PR targeting `main` must be stable-shaped; RC-shaped main release PRs and releases
-  are forbidden.
-- A `premain` -> `main` promotion title must not be RC-shaped in any casing, because it names the stable release being
-  promoted. Its body may cite the release candidate, including release URLs that contain the RC token. Only `Release-As`
-  footers must be plain stable: release-please reads a footer keyed by `Release-As` with either separator (`:` or `#`,
-  the hash with or without a space after it) in any casing, and that footer's value continues onto a following line --
-  across any number of blank or whitespace-only lines -- when that line is indented by any character its footer grammar
-  accepts as indentation (release-please 17.12.0: tab, vertical tab, form feed, space, no-break space, byte-order mark),
-  ending at the first non-blank line that is not indented, and it likewise recognises an indented keyed line, so every
-  `Release-As`-keyed line in the title or body, indented or not, inside an override block or a code fence too, fails
-  closed unless its own value is a stable `X.Y.Z` and it carries no continuation line, blank-line-separated ones
-  included. The footer's token must be plain as well: a scope (`Release-As(scope): 7.1.0`) or a bang
-  (`Release-As!: 7.1.0`) is refused outright rather than read, because release-please derives the same version from the
-  decorated token and a bang also publishes that value as a breaking change.
+- A `premain` -> `main` PR is valid only when the single manifest at the source carries a numbered RC that can become
+  stable, and that candidate is strictly greater than the highest published release. The follow-up deterministic Release
+  PR targeting `main` must name the computed stable version and normalize the single manifest; `release-cycle-state`
+  keeps `main` out of RC state outside the explicit pending promotion.
+- **Release-lane guards verify facts, never a pull request's text** (operator ruling, 2026-12-16: the code-owner approval
+  *is* the release intent). `scripts/verify-promotion-release-driver.sh` and `scripts/verify-release-lane-provenance.sh`
+  read the base/head pair, the two repositories, the exact live refs, the single release-please manifest, the commits the
+  promotion carries, and the published-release floor. Neither takes a `--title` or a `--body`, and neither parses a
+  `Release-As` footer: a promotion is a pair of refs and a repository state, so how it is named, what its body says, and
+  what version shape it advertises cannot refuse it. Release-please's own output is verified where the lane holds it --
+  `tag_name`, `release_created`, and the generated release PR's number and version, cross-checked against the manifest at
+  that PR's head.
 - While `main` is already in the explicit pending stable-promotion state, a release-CI repair that reaches `premain`
   must not start another prerelease cycle. Premain prerelease workflows verify that `premain` and `origin/main` carry the
   exact same RC plus deterministic stable Release PR support, then no-op cleanly until the repaired `premain` can promote

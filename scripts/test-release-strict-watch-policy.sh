@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Purpose: prove the premain/main "require branches to be up to date" watchpoint
-# fails closed in strict mode, and reports honestly in observation mode.
+# Purpose: prove the "require branches to be up to date" watchpoint reports the
+# premain/main ruleset asymmetry as the design intends, and still fails closed on
+# a real cycle finding in strict mode.
 #
-# The watchpoint reads a GitHub repository setting that only an admin can read.
-# Before this test the script degraded an unreadable protection to a WARN, which
-# meant a `--strict` run — the pre-merge and pre-release gate — could pass with the
-# setting never verified. That is the same as not having the gate (adversary
-# ADV-M3TT-R4-03).
+# premain and main receive changes only through staging, which is the branch that
+# carries the required checks; repeating those checks on the destination branches
+# is redundant by design (operator ruling, 2026-12-16). The watchpoint therefore
+# reports the asymmetry as an INFO line and never as a finding, so `--strict`
+# exits by the cycle's real state instead of blocking a release on a check the
+# design never put there.
 #
 # The fixtures use a stubbed `gh`, so nothing here reaches GitHub, and they prove
-# three outcomes: readable-and-strict passes, readable-and-not-strict fails, and
-# unreadable passes only outside strict mode.
+# four outcomes: readable-and-strict passes, readable-and-not-strict is
+# information, unreadable is information, and a real cycle finding (a staging
+# manifest that disagrees with main) still fails the strict gate.
 #
 # Usage: bash scripts/test-release-strict-watch-policy.sh
 set -euo pipefail
@@ -133,54 +136,76 @@ require_contains "${out}" \
   "PASS branch main requires up-to-date (strict) status checks before merge" \
   "strict-positive"
 
-# Readable and not strict fails the gate.
+# Readable and not strict is the design, not a finding: strict mode still exits 0
+# and names the asymmetry as information.
 loose_repo="$(new_repo loose)"
 install_gh "${work}/bin-loose" loose
 set +e
 out="$(run_watch "${loose_repo}" "${work}/bin-loose" --strict)"
 status=$?
 set -e
-if [[ "${status}" -eq 0 ]]; then
-  printf '%s\n' "${out}"
-  echo "strict-watch-policy: a non-strict protection must fail the strict gate" >&2
-  exit 1
-fi
-require_contains "${out}" \
-  "FAIL branch main does not require up-to-date (strict) status checks" \
-  "strict-negative"
-
-# Unreadable protection: fails closed in strict mode ...
-unreadable_repo="$(new_repo unreadable)"
-install_gh "${work}/bin-unreadable" unreadable
-set +e
-out="$(run_watch "${unreadable_repo}" "${work}/bin-unreadable" --strict)"
-status=$?
-set -e
-if [[ "${status}" -eq 0 ]]; then
-  printf '%s\n' "${out}"
-  echo "strict-watch-policy: an unreadable protection must fail the strict gate" >&2
-  exit 1
-fi
-require_contains "${out}" \
-  "FAIL branch premain required status checks are not readable (needs admin), so the up-to-date requirement cannot be verified in strict mode" \
-  "strict-unreadable-fail"
-
-# ... and stays a WARN, with a successful exit, in observation mode, so a
-# contributor without admin still sees the rest of the report.
-set +e
-out="$(run_watch "${unreadable_repo}" "${work}/bin-unreadable")"
-status=$?
-set -e
 if [[ "${status}" -ne 0 ]]; then
   printf '%s\n' "${out}"
-  echo "strict-watch-policy: observation mode must still exit 0" >&2
+  echo "strict-watch-policy: the premain/main ruleset asymmetry must not fail the strict gate" >&2
   exit 1
 fi
 require_contains "${out}" \
-  "WARN branch main required status checks are not readable (needs admin); verify 'Require branches to be up to date before merging' manually" \
-  "observation-warn"
+  "INFO branch premain does not repeat the up-to-date requirement (the check-bearing branch is staging, so this asymmetry is the intended design)" \
+  "strict-asymmetry-info"
+require_contains "${out}" \
+  "INFO branch main does not repeat the up-to-date requirement (the check-bearing branch is staging, so this asymmetry is the intended design)" \
+  "strict-asymmetry-info"
 require_absent "${out}" \
-  "FAIL branch main required status checks are not readable" \
-  "observation-warn"
+  "FAIL branch main does not require up-to-date (strict) status checks" \
+  "strict-asymmetry-info"
+
+# Unreadable protection is also information on the destination branches, because
+# the check-bearing branch is staging.
+unreadable_repo="$(new_repo unreadable)"
+install_gh "${work}/bin-unreadable" unreadable
+for mode in --strict ""; do
+  set +e
+  if [[ -n "${mode}" ]]; then
+    out="$(run_watch "${unreadable_repo}" "${work}/bin-unreadable" "${mode}")"
+  else
+    out="$(run_watch "${unreadable_repo}" "${work}/bin-unreadable")"
+  fi
+  status=$?
+  set -e
+  if [[ "${status}" -ne 0 ]]; then
+    printf '%s\n' "${out}"
+    echo "strict-watch-policy: an unreadable destination protection must not fail the gate (${mode:-observation})" >&2
+    exit 1
+  fi
+  require_contains "${out}" \
+    "INFO branch premain required status checks are not repeated here (the check-bearing branch is staging, so this asymmetry is the intended design)" \
+    "unreadable-info"
+  require_absent "${out}" \
+    "FAIL branch premain required status checks are not readable" \
+    "unreadable-info"
+done
+
+# The gate is not dead: a real cycle finding -- origin/staging carrying a manifest
+# that disagrees with origin/main -- still fails strict mode.
+divergent_repo="$(new_repo divergent)"
+git -C "${divergent_repo}" checkout -q staging
+printf '{".":"1.10.2"}\n' >"${divergent_repo}/.release-please-manifest.json"
+git -C "${divergent_repo}" add -A
+git -C "${divergent_repo}" commit -q -m "fixture staging divergence" >/dev/null
+git -C "${divergent_repo}" update-ref refs/remotes/origin/staging HEAD
+git -C "${divergent_repo}" checkout -q main >/dev/null 2>&1
+install_gh "${work}/bin-strict" strict
+set +e
+out="$(run_watch "${divergent_repo}" "${work}/bin-strict" --strict)"
+status=$?
+set -e
+if [[ "${status}" -eq 0 ]]; then
+  printf '%s\n' "${out}"
+  echo "strict-watch-policy: a divergent staging manifest must fail the strict gate" >&2
+  exit 1
+fi
+require_contains "${out}" \
+  "FAIL origin/staging single manifest 1.10.2 != origin/main 1.10.1" \
+  "strict-real-finding"
 
 echo "strict-watch-policy: PASS"

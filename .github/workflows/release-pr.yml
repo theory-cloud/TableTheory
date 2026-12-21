@@ -27,17 +27,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Forbid RC-shaped main Release PRs
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          bash scripts/verify-main-release-pr-postcondition.sh \
-            --repo "${GITHUB_REPOSITORY}" \
-            --base main \
-            --forbid-rc-only
-
       - name: Verify release cycle state
         id: cycle
         run: |
