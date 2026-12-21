@@ -7,7 +7,7 @@
       ],
       "contained": {
         "image": "tabletheory-evidence:go1.27.5-node24-py3.14",
-        "imageId": "sha256:9948cde53ad1f16296f156007fd887d500bef1d6bb148805eaf03fab472a706f",
+        "imageId": "sha256:a3e171d0a86f0e786de7a08ade69a7712389d1b8d8f19ea4051036c3f52efcd0",
         "isolationProbeLogSha256": "sha256:0ea57ccdade3956a0d743ab8b912223dacdf910932fb30bf311ac453d4ffc9f8",
         "phase": "execute",
         "profile": "linux-arm64",
@@ -18,16 +18,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 405.481,
+      "durationSeconds": 385.166,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-16T16:00:10Z",
+      "finishedAt": "2026-12-21T05:21:00Z",
       "id": "rubric",
-      "inputsDigest": "sha256:59cbd68cb3f4add3b642174582cf357258a299aafcea39c0068984542f323757",
-      "logDigest": "sha256:3dc9ede82b89f65416b157a29d12ed5cb4b6c23dfe84c5d542709b1813ced9e0",
-      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261216T155324Z-75193.log",
+      "inputsDigest": "sha256:fe4f4a937d60d50dd204cb1224820407150899710a6348d026780b0ab5fc7bb3",
+      "logDigest": "sha256:be2cc1689e458678e03aa3b48e94d68b5a27bc148809bdd48ef23f9ee4b46122",
+      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261221T051435Z-96077.log",
       "reused": false,
-      "startedAt": "2026-12-16T15:53:28Z"
+      "startedAt": "2026-12-21T05:14:38Z"
     }
   ],
   "consumed": [],
@@ -49,7 +49,7 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-16T16:00:10Z",
+  "recordedAt": "2026-12-21T05:21:00Z",
   "releaseOnly": {
     "digest": "sha256:d8b1a19d7b6e3c5d866d87793b61364a1e6a4a60cd4e7ec6ae30968280a335ff",
     "fileCount": 2,
@@ -59,7 +59,7 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:fbf8de707a4db2dd087184a945faca15f7e4686a6ba54d5cd98863ca2aa2ffff",
+    "digest": "sha256:bd1b0297328c0cd5ceb4b7ad6f2a7695831ab14a8140da5548fa49a959e2e0ec",
     "fileCount": 1503,
     "paths": [
       "**"
@@ -67,7 +67,7 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:259be8fe720ac652b6345fcc2217e8455924589110b7bf12ffc5035eaa6e888b",
+    "digest": "sha256:a9d4f6981f4da53e0cd915f7b037d9708d9a3fc6b48e4893545945bb7d98fcf4",
     "fileCount": 1501
   },
   "verdict": "PASS"
