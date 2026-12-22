@@ -230,6 +230,22 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.2.4](https://github.com/theory-cloud/TableTheory/compare/v7.2.4-rc...v7.2.4) (2026-12-22)
+
+Stable promotion of `v7.2.4-rc`.
+
+
+## [7.2.4-rc](https://github.com/theory-cloud/TableTheory/compare/v7.2.3...v7.2.4-rc) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** consolidate Dependabot ts, example and runner updates ([92771ab](https://github.com/theory-cloud/TableTheory/commit/92771abbd42a310591f2813de2b73fcac9975c7f))
+* **deps:** consolidate Dependabot ts, example and runner updates ([52ed776](https://github.com/theory-cloud/TableTheory/commit/52ed776b80ceeb95b92500d1cc875a0f746f4368))
+* **evidence:** re-collect the records for the consolidated npm bumps ([5c28b10](https://github.com/theory-cloud/TableTheory/commit/5c28b10331789bab867e8a73a79e9290f508e3d4))
+* **release:** back-merge TableTheory 7.2.3 into staging ([289fe5c](https://github.com/theory-cloud/TableTheory/commit/289fe5ce1f2ad3a8cf8a47792fdf60d564f9ff0c))
+* **release:** promote TableTheory 7.2.4 to premain for the patch release ([c7c173e](https://github.com/theory-cloud/TableTheory/commit/c7c173e5abec8f006f28d232178b4b256cf193e2))
+
 ## [7.2.3](https://github.com/theory-cloud/TableTheory/compare/v7.2.3-rc...v7.2.3) (2026-12-21)
 
 Stable promotion of `v7.2.3-rc`.
