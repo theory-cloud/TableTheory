@@ -66,6 +66,21 @@ policy.findings[0].expires_on = '2000-01-01';
 fs.writeFileSync(path, `${JSON.stringify(policy, null, 2)}\n`);
 NODE
 
+# `expires_on` is the FIRST invalid UTC day, so the boundary is pinned against
+# the current UTC date instead of a fixed date the suite would eventually rot
+# past: an entry expiring today, or yesterday, is already expired; one expiring
+# tomorrow is still a valid acceptance.
+for offset in -1 0 1; do
+  node - "${tmpdir}/visible.json" "${tmpdir}/expiry${offset}-visible.json" "${offset}" <<'NODE'
+const fs = require('node:fs');
+const [, , source, target, offset] = process.argv;
+const policy = JSON.parse(fs.readFileSync(source, 'utf8'));
+const day = new Date(Date.now() + Number(offset) * 86_400_000);
+policy.findings[0].expires_on = day.toISOString().slice(0, 10);
+fs.writeFileSync(target, `${JSON.stringify(policy, null, 2)}\n`);
+NODE
+done
+
 : >"${tmpdir}/empty-allowlist.txt"
 
 expect_success_contains() {
@@ -113,6 +128,20 @@ expect_success_contains \
 expect_failure_contains \
   "expires_on 2000-01-01 is expired" \
   env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/expired-visible.json"
+
+# The declared day is the first invalid UTC day: expiring today, or yesterday,
+# fails closed even with the acceptance switch on, while expiring tomorrow is
+# still accepted. This is the boundary the operator's `expires 2027-01-06`
+# ruling is read against, pinned without a fixed date that would rot.
+expect_failure_contains \
+  "is expired" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/expiry0-visible.json"
+expect_failure_contains \
+  "is expired" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/expiry-1-visible.json"
+expect_success_contains \
+  "visible unallowlisted finding(s)" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/expiry1-visible.json"
 
 expect_failure_contains \
   "unallowlisted finding(s)" \

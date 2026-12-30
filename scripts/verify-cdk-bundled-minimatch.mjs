@@ -328,7 +328,10 @@ function decide(observation, policy, today = new Date().toISOString().slice(0, 1
     if (!expiresOn) {
       problems.push(`${tag}exception entry ${key} has no reviewable expiry`);
     } else {
-      if (entry.expires_on < today) {
+      // `expires_on` is the FIRST invalid UTC day: valid while
+      // `today < expires_on`, expired from `expires_on`T00:00:00Z onward. An
+      // entry declaring `2027-01-06` therefore fails closed on `2027-01-06`.
+      if (entry.expires_on <= today) {
         problems.push(`${tag}exception entry ${key} expired on ${entry.expires_on}`);
       }
       if (!reviewedOn) {
@@ -395,6 +398,12 @@ function selfTest() {
   const oldLeaf = entry({ advisory: 'GHSA-3924-r96c-gp9w' });
   const policy = (...findings) => ({ findings });
   const check = (observation, ...findings) => decide(observation, policy(...findings), TODAY).ok;
+  // The same decision at an exact UTC instant, deriving the day the way the real
+  // run derives it from the clock, so the boundary is pinned to the instant and
+  // not only to a date the fixture happens to name.
+  const utcDay = (instant) => new Date(instant).toISOString().slice(0, 10);
+  const checkAt = (instant, observation, ...findings) =>
+    decide(observation, policy(...findings), utcDay(instant)).ok;
 
   const cases = [
     // GHSA-p9q2-3w37-w9wr: the active advisory, decided entry by entry.
@@ -406,7 +415,14 @@ function selfTest() {
     ['the reproducing advisory with an unrelated advisory leaf fails', check(unbounded, newLeaf, parent, entry({ advisory: 'GHSA-aaaa-bbbb-cccc' })), false],
     ['the reproducing advisory with a non-bundled node entry fails', check(unbounded, newLeaf, parent, entry({ node: 'node_modules/minimatch' })), false],
     ['an expired exception fails', check(unbounded, entry({ expires_on: '2026-12-29' }), parent), false],
-    ['an exception that expires today is still accepted', check(unbounded, entry({ expires_on: '2026-12-30' }), parent), true],
+    // `expires_on` is the FIRST invalid UTC day: it is still valid the day
+    // before, and it fails closed on the day it names.
+    ['the day before the expiry is still accepted', check(unbounded, entry({ expires_on: '2026-12-31' }), parent), true],
+    ['an exception that expires today is refused', check(unbounded, entry({ expires_on: '2026-12-30' }), parent), false],
+    ['an exception is still valid one second before its expiry day starts', checkAt('2027-01-05T23:59:59Z', unbounded, entry({ expires_on: '2027-01-06' }), parent), true],
+    ['an exception fails closed the instant its expiry day starts', checkAt('2027-01-06T00:00:00Z', unbounded, entry({ expires_on: '2027-01-06' }), parent), false],
+    ['an exception fails closed at midday on its expiry day', checkAt('2027-01-06T12:00:00Z', unbounded, entry({ expires_on: '2027-01-06' }), parent), false],
+    ['an exception fails closed at the last second of its expiry day', checkAt('2027-01-06T23:59:59Z', unbounded, entry({ expires_on: '2027-01-06' }), parent), false],
     ['a hidden exception fails', check(unbounded, entry({ visibility: 'suppressed' }), parent), false],
     ['an exception window beyond the reviewed bound fails', check(unbounded, entry({ expires_on: '2027-02-28' }), parent), false],
     ['a malformed expiry fails', check(unbounded, entry({ expires_on: '' }), parent), false],

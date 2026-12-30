@@ -98,7 +98,11 @@ function loadVisiblePolicy(policyPath) {
     const expiresOn = requirePolicyDate(entry, index, 'expires_on');
     requirePolicyString(entry, index, 'remove_when');
     requirePolicyString(entry, index, 'justification');
-    if (expiresOn < todayUtc()) {
+    // `expires_on` is the FIRST invalid UTC day, not the last valid one: the
+    // exception is valid while `today < expires_on` and fails closed from
+    // `expires_on`T00:00:00Z onward. So an entry declaring `2027-01-06` is
+    // already expired on `2027-01-06`, the exact date the operator named.
+    if (expiresOn <= todayUtc()) {
       policyError(`findings[${index}].expires_on ${expiresOn} is expired`);
     }
 

@@ -106,6 +106,13 @@ Both carry `visibility: "visible"`, `status: "upstream-bundled-pending-fix"`,
 the removal condition, and a `justification` citing the ruling. Entry 2 names no
 advisory of its own, so it is only ever accepted beside entry 1.
 
+`expires_on: "2027-01-06"` is the operator's own date and it is the **first invalid UTC
+day**, not the last valid one. The acceptance holds while `today < expires_on` — through
+`2027-01-05T23:59:59Z` — and fails closed from `2027-01-06T00:00:00Z` onward. That is the
+convention the Factory review packet's definition of done pins and the one the sibling
+framework expiry gates use (`today >= expires` refuses), so `2027-01-06` reads as
+"expires on January 6", never as "covers all of January 6".
+
 The finding identifiers the checker derives from those fields, and which SEC-2 now
 prints:
 
@@ -145,11 +152,15 @@ although the defect no longer reproduces".
   non-bundled node, or a leaf with no parent each fail. Any entry this guard is
   responsible for that is not required fails as "still excepted".
 - **The expiry is bounded by review, not by a clock.** `reviewed_on` and `expires_on`
-  must be real calendar dates with `expires_on >= today`, and the reviewed window may
-  not exceed 30 days, so the acceptance cannot be pushed to `2099-…` by editing the
-  policy file alone. `visibility` must be `visible`; `status`, `remove_when` and
-  `justification` must be present.
-- **`--self-test` grew from 8 to 28 cases**, all against a pinned `today` of
+  must be real calendar dates with `today < expires_on` — the declared day is the first
+  invalid UTC day, so the acceptance is live through the second before it and expired
+  from `expires_on`T00:00:00Z onward — and the reviewed window may not exceed 30 days, so
+  the acceptance cannot be pushed to `2099-…` by editing the policy file alone.
+  `visibility` must be `visible`; `status`, `remove_when` and `justification` must be
+  present. `scripts/check-npm-audit-allowlist.mjs` applies the identical rule when it
+  loads the policy for SEC-2 (`expiresOn <= todayUtc()` fails closed), so both readers
+  of the file agree on the boundary.
+- **`--self-test` grew from 8 to 33 cases**, all against a pinned `today` of
   `2026-12-30` so the cases cannot rot with the calendar: a reproduced defect with the
   exact pair passes; missing leaf, missing parent, a third entry, a duplicate, a foreign
   advisory, a non-bundled node, an expired entry, a hidden entry, an over-long window, a
@@ -158,7 +169,14 @@ although the defect no longer reproduces".
   the leftover pair or either leaf fails; a fixed-version claim that still reproduces
   fails; the retired advisory keeps its own pass/fail pair; both advisories reproducing
   at once need both leaves and exactly one parent; and the three ordinary-matching
-  assertions each fail when violated.
+  assertions each fail when violated. The boundary itself is pinned both by day and by
+  exact UTC instant: expiring the day before is accepted, expiring today is refused, an
+  entry is still valid at `2027-01-05T23:59:59Z` and fails closed at
+  `2027-01-06T00:00:00Z`, `12:00:00Z` and `23:59:59Z`.
+  `scripts/test-npm-audit-policy.sh` pins the same boundary on the SEC-2 checker, using
+  the current UTC date so its fixtures cannot rot: expiring today and expiring yesterday
+  both fail closed with `NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true`, expiring tomorrow is
+  still accepted.
 
 `scripts/test-npm-audit-policy.sh`'s `verify-fixed-minimatch-graph.mjs` guard no longer
 hardcodes "the policy must declare nothing". The bundle decides the expected state and
@@ -203,7 +221,7 @@ New negative and positive coverage, all against the committed policy where it ma
 
 ```
 node scripts/verify-cdk-bundled-minimatch.mjs --self-test
-  verify-cdk-bundled-minimatch: self-test PASS (28 cases)
+  verify-cdk-bundled-minimatch: self-test PASS (33 cases)
 node scripts/verify-cdk-bundled-minimatch.mjs examples/cdk-multilang \
   gov-infra/planning/theorydb-visible-npm-audit-findings.json
   verify-cdk-bundled-minimatch: PASS (bundled minimatch 11.0.12; ordinary match ok;
@@ -237,7 +255,9 @@ finding is printed into SEC-2 evidence rather than suppressed.
   Both entries are removed under their own `remove_when` in the same change that moves
   the pin, and the bundle's own `11.0.25` state then requires the policy to declare
   nothing.
-- **Re-review by `2027-01-06`.** If no such release exists by then, renewing is a fresh
+- **Re-review by `2027-01-06`.** The acceptance fails closed at `2027-01-06T00:00:00Z`
+  — that date is the first invalid UTC day, so it is live only through
+  `2027-01-05T23:59:59Z`. If no such release exists by then, renewing is a fresh
   operator decision with a new date. The date is not moved automatically, and the
   guard's 30-day reviewed-window bound is there to make a silent extension fail.
 - Dependabot alert #117 was not dismissed and its state was not edited here; the
