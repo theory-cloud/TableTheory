@@ -1,26 +1,39 @@
 #!/usr/bin/env node
-// Purpose: hold the aws-cdk-lib bundled minimatch copy to the advisory's own
+// Purpose: hold the aws-cdk-lib bundled minimatch copy to each advisory's own
 // behaviour, rather than to a version string a lockfile can claim.
 //
-// GHSA-3924-r96c-gp9w ("Proto Key Bypasses Cache-Key Weighting in minimatch's
-// Shared Matcher Cache") covers 11.0.6 - 11.0.9 and is fixed at 11.0.10. The copy
-// that matters here is the one inside the aws-cdk-lib tarball, which npm cannot
-// replace: an override cannot reach a bundled dependency, `npm ci` reinstalls the
-// bundle, and `npm install` rewrites a hand-patched lock entry back to the bundled
-// version. `npm audit` reads the *lockfile*, so a lockfile-only bump reports zero
-// findings while `node_modules` still contains the vulnerable copy.
+// Two advisories are tracked on the copy inside the aws-cdk-lib tarball, which
+// npm cannot replace: an override cannot reach a bundled dependency, `npm ci`
+// reinstalls the bundle, and `npm install` rewrites a hand-patched lock entry
+// back to the bundled version. `npm audit` reads the *lockfile*, so a
+// lockfile-only bump reports zero findings while `node_modules` still contains
+// the vulnerable copy.
 //
-// That is the case this check exists to make impossible. It reads the installed
-// package, reproduces the advisory's proof against it, and then requires the
-// reviewed npm-audit exception to match what it actually observed:
+//   GHSA-3924-r96c-gp9w  proto key bypasses the shared matcher cache's key
+//                        weighting. Covers 11.0.6 - 11.0.9, fixed at 11.0.10.
+//                        RETIRED: every published bundle that carries this copy
+//                        is past the fix, so no exception may remain and the
+//                        defect must stay absent.
 //
-//   * defect reproduces  -> exactly the reviewed, unexpired exception pair must
-//                           exist, so the exception is bound to a real defect
-//   * defect is absent   -> no exception may remain, so it retires itself
+//   GHSA-p9q2-3w37-w9wr  superlinear compile-time CPU DoS: mergeRows() re-keys
+//                        the whole row matrix after each merged portion.
+//                        Covers 11.0.0 - 11.0.24, fixed at 11.0.25. ACTIVE: no
+//                        published aws-cdk-lib release bundles a fixed copy, so
+//                        the reviewed, expiring visible exception must exist.
+//
+// The check exists to make lockfile/tree disagreement impossible. It reads the
+// installed package, observes each advisory's defect against it, and then
+// requires the reviewed npm-audit exceptions to match what it actually observed:
+//
+//   * defect reproduces  -> exactly the reviewed, unexpired entries for that
+//                           advisory must exist, so an exception is bound to a
+//                           real defect
+//   * defect is absent   -> no exception for it may remain, so it retires itself
 //
 // Either way a lockfile that disagrees with the tree fails, in one direction or
-// the other. Ordinary matching is asserted in both states: an exception may only
-// cover the advisory's specific defect, never a broken matcher.
+// the other. Ordinary matching and correct row merging are asserted in both
+// states: an exception may only cover the advisory's specific defect, never a
+// broken matcher.
 //
 // Usage:
 //   node scripts/verify-cdk-bundled-minimatch.mjs examples/cdk-multilang \
@@ -33,18 +46,53 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
-const FIXED_VERSION = '11.0.10';
-const ADVISORY = 'GHSA-3924-r96c-gp9w';
 const PROJECT = 'examples/cdk-multilang';
 const BUNDLED_PATH = 'node_modules/aws-cdk-lib/node_modules/minimatch';
 const CDK_LIB_PATH = 'node_modules/aws-cdk-lib';
+const DEFAULT_POLICY = 'gov-infra/planning/theorydb-visible-npm-audit-findings.json';
 
-// The two entries npm reports for one bundled copy: the leaf finding and the
-// derived parent finding (package = aws-cdk-lib, advisory = the dependency name).
-const REQUIRED_ENTRIES = [
-  { package: 'minimatch', advisory: ADVISORY, node: BUNDLED_PATH },
-  { package: 'aws-cdk-lib', advisory: 'minimatch', node: CDK_LIB_PATH },
+// npm reports one leaf finding per advisory per bundled node, plus one derived
+// parent finding whose `via` is the dependency name alone. The parent entry is
+// therefore shared by every advisory on this copy: it is required whenever any
+// of them reproduces, it is never required on its own, and it may not stand in
+// for a leaf entry that is missing.
+const PARENT_ENTRY = {
+  project: PROJECT,
+  package: 'aws-cdk-lib',
+  advisory: 'minimatch',
+  node: CDK_LIB_PATH,
+};
+
+// One record per bundled minimatch advisory this guard knows about. Each is
+// observed and decided independently, so one advisory's exception can never
+// cover another's.
+const ADVISORIES = [
+  {
+    id: 'GHSA-3924-r96c-gp9w',
+    affects: '11.0.6 - 11.0.9',
+    fixed: '11.0.10',
+    defect: 'the proto-key cache bypass',
+    observation: 'protoCachePoisoned',
+  },
+  {
+    id: 'GHSA-p9q2-3w37-w9wr',
+    affects: '11.0.0 - 11.0.24',
+    fixed: '11.0.25',
+    defect: 'the unbounded mergeRows() re-keying',
+    observation: 'mergeRowsUnbounded',
+  },
 ];
+
+// A visible exception is a short, self-expiring acceptance. A date that can be
+// pushed forward forever without review is not one, so the reviewed window is
+// bounded here and the expiry is re-decided by a person, not by a clock.
+const MAX_EXCEPTION_WINDOW_DAYS = 30;
+
+// The cascaded pattern the upstream fix uses to pin its pass budget. Depths are
+// small enough to compile in milliseconds on either side of the fix, so this
+// observation is a behavioural assertion and never a timing threshold.
+const CASCADE_DEPTH = 40;
+const CASCADE_MIN_DEPTH = 2;
 
 function fail(tag, message) {
   console.error(`verify-cdk-bundled-minimatch: ${tag}${message}`);
@@ -68,14 +116,46 @@ function versionAtLeast(candidate, floor) {
   return true;
 }
 
+function parseIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  if (value !== parsed.toISOString().slice(0, 10)) return null;
+  return parsed;
+}
+
+/**
+ * A pattern in which each pass over the rows lets one more pair merge, so the
+ * number of passes is what separates the fixed mergeRows() from the pre-fix one.
+ */
+function cascadeChainPattern(depth) {
+  let prefix = 'x0*';
+  let suffix = '@(y0*|y1*)';
+  const alternatives = ['x0*/y0*', 'x0*/y1*'];
+  for (let index = 1; index <= depth; index += 1) {
+    alternatives.push(`x${index}*/${suffix}`);
+    prefix = `@(${prefix}|x${index}*)`;
+    alternatives.push(`${prefix}/y${index + 1}*`);
+    suffix = `@(${suffix}|y${index + 1}*)`;
+  }
+  return `{${alternatives.join(',')}}`;
+}
+
 /**
  * Load the installed bundled copy and observe its real behaviour.
  *
- * The advisory's proof: a caller passes options whose `__proto__` is an own key
+ * GHSA-3924-r96c-gp9w: a caller passes options whose `__proto__` is an own key
  * (what JSON.parse produces). `copyOptions` assigns it through the setter instead
  * of defining it, so the cached matcher is re-parented, and `optionsKey` scores
- * that key the same as no options at all — so a later, independent call with the
+ * that key the same as no options at all -- so a later, independent call with the
  * same pattern and no options retrieves the poisoned matcher.
+ *
+ * GHSA-p9q2-3w37-w9wr: `mergeRows()` re-keys every row after each portion that
+ * merged, and the fix both re-keys only the merged row and bounds the passes to
+ * about four times the row count. A cascaded chain that merges one more pair per
+ * pass therefore ends as a single row pre-fix and as a partial row set once the
+ * budget applies -- a deterministic difference in the compiled glob set, with no
+ * wall-clock threshold anywhere in this observation.
  */
 function observeBundledCopy(appDir) {
   const packageDir = path.resolve(appDir, BUNDLED_PATH);
@@ -87,8 +167,9 @@ function observeBundledCopy(appDir) {
   const require = createRequire(path.join(packageDir, 'package.json'));
   const loaded = require('minimatch');
   const minimatch = loaded.minimatch ?? loaded;
-  if (typeof minimatch !== 'function') {
-    throw new Error(`${BUNDLED_PATH} does not export a minimatch function`);
+  const { Minimatch } = loaded;
+  if (typeof minimatch !== 'function' || typeof Minimatch !== 'function') {
+    throw new Error(`${BUNDLED_PATH} does not export a minimatch function and Minimatch`);
   }
 
   const observations = {
@@ -97,7 +178,9 @@ function observeBundledCopy(appDir) {
     // and `nocase` is the documented opt-out.
     ordinaryCaseSensitive: minimatch('FOO.txt', 'foo.txt') === false,
     ordinaryNocase: minimatch('FOO.txt', 'foo.txt', { nocase: true }) === true,
-    poisoned: false,
+    protoCachePoisoned: false,
+    mergeRowsUnbounded: false,
+    mergeRowsCorrect: false,
   };
 
   // The pattern string is shared between the poisoned call and the independent
@@ -106,30 +189,77 @@ function observeBundledCopy(appDir) {
   const pattern = 'foo-....txt';
   const smuggled = JSON.parse('{"__proto__":{"nocase":true}}');
   minimatch('FOO-....TXT', pattern, smuggled);
-  observations.poisoned = minimatch('FOO-....TXT', pattern) === true;
+  observations.protoCachePoisoned = minimatch('FOO-....TXT', pattern) === true;
+
+  // Merging must produce the same glob set and the same verdicts on either side
+  // of the fix; only the pass budget may differ.
+  const cascaded = new Minimatch(cascadeChainPattern(CASCADE_DEPTH));
+  observations.mergeRowsUnbounded = cascaded.set.length === 1;
+  observations.mergeRowsCorrect =
+    new Minimatch(cascadeChainPattern(CASCADE_MIN_DEPTH)).set.length === 1 &&
+    JSON.stringify(new Minimatch('{a*/c*,b*/c*,@(a*|b*)/d*}').globParts) ===
+      JSON.stringify([['@(a*|b*)', '@(c*|d*)']]) &&
+    cascaded.match('x40a/y41b') === true &&
+    cascaded.match('x40a/z') === false;
 
   return observations;
 }
 
-function exceptionEntries(policy) {
+function keyOf(entry) {
+  return [entry.project, entry.package, entry.advisory, entry.node].join('|');
+}
+
+/**
+ * The entries that must exist for the advisories that actually reproduce.
+ *
+ * A leaf entry is named for its advisory. The derived parent entry is required
+ * whenever anything on the bundled copy reproduces, and never on its own, so the
+ * pair accounting is explicit rather than inferred from loose name matching.
+ */
+function requiredEntries(active) {
+  const entries = active.map((advisory) => ({
+    project: PROJECT,
+    package: 'minimatch',
+    advisory: advisory.id,
+    node: BUNDLED_PATH,
+  }));
+  if (active.length > 0) {
+    entries.push({ ...PARENT_ENTRY });
+  }
+  return entries;
+}
+
+/**
+ * The policy entries this guard is responsible for: anything in this project
+ * that could make an `npm audit` finding about the bundled copy pass, plus
+ * anything that names this copy, this package or a tracked advisory. Matching
+ * loosely here is deliberate -- it widens what is *refused*, never what is
+ * accepted, so an unrelated advisory cannot ride along on a matching name.
+ */
+function guardEntries(policy) {
   const findings = Array.isArray(policy?.findings) ? policy.findings : [];
-  return findings.filter(
-    (finding) =>
-      finding &&
-      typeof finding === 'object' &&
-      finding.project === PROJECT &&
-      (finding.advisory === ADVISORY ||
-        finding.advisory === 'minimatch' ||
-        finding.package === 'minimatch' ||
-        finding.package === 'aws-cdk-lib'),
-  );
+  return findings.filter((finding) => {
+    if (!finding || typeof finding !== 'object' || Array.isArray(finding)) return false;
+    if (finding.project !== PROJECT) return false;
+    const node = typeof finding.node === 'string' ? finding.node : '';
+    const packageName = typeof finding.package === 'string' ? finding.package : '';
+    const advisory = typeof finding.advisory === 'string' ? finding.advisory : '';
+    return (
+      node === BUNDLED_PATH ||
+      node === CDK_LIB_PATH ||
+      packageName === 'minimatch' ||
+      advisory === 'minimatch' ||
+      ADVISORIES.some((candidate) => candidate.id === advisory)
+    );
+  });
 }
 
 /**
  * Decide from an observation and the reviewed policy, without touching the tree.
  *
  * Split out so `--self-test` can prove each outcome fires; the real run only ever
- * supplies the observation read from the installed copy.
+ * supplies the observation read from the installed copy. `today` is a parameter
+ * for the same reason: the self-test pins a fixed date so its cases cannot rot.
  */
 function decide(observation, policy, today = new Date().toISOString().slice(0, 10)) {
   const problems = [];
@@ -141,91 +271,169 @@ function decide(observation, policy, today = new Date().toISOString().slice(0, 1
   if (!observation.ordinaryNocase) {
     problems.push(`${tag}an explicit nocase match must still match`);
   }
+  if (!observation.mergeRowsCorrect) {
+    problems.push(`${tag}rows must still merge to the correct glob set and match`);
+  }
 
-  const present = exceptionEntries(policy);
-  const key = (entry) => [entry.project, entry.package, entry.advisory, entry.node].join('|');
-  const required = REQUIRED_ENTRIES.map((entry) => key({ project: PROJECT, ...entry }));
-  const found = new Set(present.map(key));
-
-  if (observation.poisoned) {
-    // The defect reproduces, so the copy is vulnerable whatever a lockfile says.
-    for (const wanted of required) {
-      if (!found.has(wanted)) {
-        problems.push(
-          `${tag}the advisory reproduces but the reviewed exception is missing entry ${wanted}`,
-        );
-      }
-    }
-    for (const entry of present) {
-      const expires = typeof entry.expires_on === 'string' ? entry.expires_on : '';
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(expires)) {
-        problems.push(`${tag}exception entry ${key(entry)} has no reviewable expiry`);
-      } else if (expires < today) {
-        problems.push(`${tag}exception entry ${key(entry)} expired on ${expires}`);
-      }
-      if (entry.visibility !== 'visible') {
-        problems.push(`${tag}exception entry ${key(entry)} must stay visible, not suppressed`);
-      }
-    }
-    if (versionAtLeast(observation.version, FIXED_VERSION)) {
+  const active = [];
+  for (const advisory of ADVISORIES) {
+    if (observation[advisory.observation] !== true) continue;
+    active.push(advisory);
+    if (versionAtLeast(observation.version, advisory.fixed)) {
       problems.push(
-        `${tag}reports ${FIXED_VERSION} or newer yet still poisons the shared cache: ` +
+        `${tag}reports ${advisory.fixed} or newer yet still reproduces ${advisory.id}: ` +
           'the recorded version and the installed code disagree',
       );
     }
-  } else if (present.length > 0) {
-    // The defect is gone, so the exception that covered it must retire.
-    for (const entry of present) {
-      problems.push(`${tag}still excepted (${key(entry)}) although the defect no longer reproduces`);
+  }
+
+  const required = requiredEntries(active);
+  const requiredKeys = new Set(required.map(keyOf));
+  const present = guardEntries(policy);
+  const presentKeys = new Set(present.map(keyOf));
+
+  if (presentKeys.size !== present.length) {
+    problems.push(
+      `${tag}the visible policy declares ${present.length} bundled-copy entries but only ` +
+        `${presentKeys.size} distinct ones`,
+    );
+  }
+
+  // A reproducing defect must be covered, entry for entry.
+  for (const entry of required) {
+    if (presentKeys.has(keyOf(entry))) continue;
+    const advisory = ADVISORIES.find((candidate) => candidate.id === entry.advisory);
+    const what = advisory
+      ? `${advisory.id} reproduces (${advisory.defect})`
+      : `a bundled minimatch advisory reproduces, so npm's derived ${entry.package} parent finding is required`;
+    problems.push(`${tag}${what} but the reviewed exception is missing entry ${keyOf(entry)}`);
+  }
+
+  // An acceptance with nothing left to accept must retire, and nothing may be
+  // accepted that this observation does not require.
+  for (const entry of present) {
+    const key = keyOf(entry);
+    if (!requiredKeys.has(key)) {
+      const advisory = ADVISORIES.find((candidate) => candidate.id === entry.advisory);
+      const why =
+        advisory && !active.includes(advisory)
+          ? `although ${advisory.id} no longer reproduces`
+          : 'although it is not an authorized acceptance for the bundled copy';
+      problems.push(`${tag}still excepted (${key}) ${why}`);
+      continue;
+    }
+
+    const reviewedOn = parseIsoDate(entry.reviewed_on);
+    const expiresOn = parseIsoDate(entry.expires_on);
+    if (!expiresOn) {
+      problems.push(`${tag}exception entry ${key} has no reviewable expiry`);
+    } else {
+      if (entry.expires_on < today) {
+        problems.push(`${tag}exception entry ${key} expired on ${entry.expires_on}`);
+      }
+      if (!reviewedOn) {
+        problems.push(`${tag}exception entry ${key} has no reviewable reviewed_on date`);
+      } else if (expiresOn < reviewedOn) {
+        problems.push(`${tag}exception entry ${key} expires before the date it was reviewed`);
+      } else {
+        const windowDays = (expiresOn.getTime() - reviewedOn.getTime()) / 86_400_000;
+        if (windowDays > MAX_EXCEPTION_WINDOW_DAYS) {
+          problems.push(
+            `${tag}exception entry ${key} is accepted for ${windowDays} days, beyond the ` +
+              `${MAX_EXCEPTION_WINDOW_DAYS}-day visible-exception window`,
+          );
+        }
+      }
+    }
+    if (entry.visibility !== 'visible') {
+      problems.push(`${tag}exception entry ${key} must stay visible, not suppressed`);
+    }
+    for (const field of ['status', 'remove_when', 'justification']) {
+      const value = entry[field];
+      if (typeof value !== 'string' || value.trim() === '') {
+        problems.push(`${tag}exception entry ${key} must record ${field}`);
+      }
     }
   }
 
-  return { ok: problems.length === 0, problems };
+  return { ok: problems.length === 0, problems, active };
 }
 
 function selfTest() {
-  const validPolicy = {
-    findings: REQUIRED_ENTRIES.map((entry) => ({
-      project: PROJECT,
-      ...entry,
-      visibility: 'visible',
-      status: 'upstream-bundled-pending-fix',
-      expires_on: '2099-01-01',
-    })),
-  };
-  const poisoned = {
-    version: '11.0.9',
+  // Pinned so the self-test cases never expire, rot or drift with the calendar.
+  const TODAY = '2026-12-30';
+
+  const clean = {
+    version: '11.0.25',
     ordinaryCaseSensitive: true,
     ordinaryNocase: true,
-    poisoned: true,
+    mergeRowsCorrect: true,
+    protoCachePoisoned: false,
+    mergeRowsUnbounded: false,
   };
-  const clean = { ...poisoned, version: FIXED_VERSION, poisoned: false };
+  // The state of a bundle that still carries GHSA-p9q2-3w37-w9wr.
+  const unbounded = { ...clean, version: '11.0.12', mergeRowsUnbounded: true };
+  // The state of a bundle that still carried the retired GHSA-3924-r96c-gp9w.
+  const poisoned = { ...clean, version: '11.0.9', protoCachePoisoned: true };
+  const both = { ...unbounded, version: '11.0.9', protoCachePoisoned: true };
+
+  const entry = (overrides) => ({
+    project: PROJECT,
+    package: 'minimatch',
+    advisory: 'GHSA-p9q2-3w37-w9wr',
+    node: BUNDLED_PATH,
+    visibility: 'visible',
+    status: 'upstream-bundled-pending-fix',
+    reviewed_on: '2026-12-30',
+    expires_on: '2027-01-06',
+    remove_when: 'Remove when aws-cdk-lib bundles minimatch >= 11.0.25.',
+    justification: 'Synthetic self-test fixture, never the committed policy.',
+    ...overrides,
+  });
+  const newLeaf = entry({});
+  const parent = entry({ package: 'aws-cdk-lib', advisory: 'minimatch', node: CDK_LIB_PATH });
+  const oldLeaf = entry({ advisory: 'GHSA-3924-r96c-gp9w' });
+  const policy = (...findings) => ({ findings });
+  const check = (observation, ...findings) => decide(observation, policy(...findings), TODAY).ok;
 
   const cases = [
-    ['a reproduced defect with the reviewed exception passes', decide(poisoned, validPolicy).ok, true],
-    ['ordinary matching is asserted alongside', decide({ ...poisoned, ordinaryNocase: false }, validPolicy).ok, false],
-    ['a reproduced defect with no exception fails', decide(poisoned, { findings: [] }).ok, false],
-    [
-      'a reproduced defect with an expired exception fails',
-      decide(poisoned, {
-        findings: validPolicy.findings.map((entry) => ({ ...entry, expires_on: '2000-01-01' })),
-      }).ok,
-      false,
-    ],
-    [
-      'a reproduced defect with a hidden exception fails',
-      decide(poisoned, {
-        findings: validPolicy.findings.map((entry) => ({ ...entry, visibility: 'suppressed' })),
-      }).ok,
-      false,
-    ],
-    ['a clean copy with no exception passes', decide(clean, { findings: [] }).ok, true],
-    ['a clean copy that is still excepted fails', decide(clean, validPolicy).ok, false],
-    [
-      'a claim of the fixed version that still poisons fails',
-      decide({ ...poisoned, version: FIXED_VERSION }, validPolicy).ok,
-      false,
-    ],
+    // GHSA-p9q2-3w37-w9wr: the active advisory, decided entry by entry.
+    ['the reproducing advisory with the exact reviewed pair passes', check(unbounded, newLeaf, parent), true],
+    ['the reproducing advisory without the leaf entry fails', check(unbounded, parent), false],
+    ['the reproducing advisory without the parent entry fails', check(unbounded, newLeaf), false],
+    ['the reproducing advisory with a third entry fails', check(unbounded, newLeaf, parent, oldLeaf), false],
+    ['the reproducing advisory with a duplicated entry fails', check(unbounded, newLeaf, parent, parent), false],
+    ['the reproducing advisory with an unrelated advisory leaf fails', check(unbounded, newLeaf, parent, entry({ advisory: 'GHSA-aaaa-bbbb-cccc' })), false],
+    ['the reproducing advisory with a non-bundled node entry fails', check(unbounded, newLeaf, parent, entry({ node: 'node_modules/minimatch' })), false],
+    ['an expired exception fails', check(unbounded, entry({ expires_on: '2026-12-29' }), parent), false],
+    ['an exception that expires today is still accepted', check(unbounded, entry({ expires_on: '2026-12-30' }), parent), true],
+    ['a hidden exception fails', check(unbounded, entry({ visibility: 'suppressed' }), parent), false],
+    ['an exception window beyond the reviewed bound fails', check(unbounded, entry({ expires_on: '2027-02-28' }), parent), false],
+    ['a malformed expiry fails', check(unbounded, entry({ expires_on: '' }), parent), false],
+    ['a missing review date fails', check(unbounded, entry({ reviewed_on: undefined }), parent), false],
+    ['an entry without remove_when fails', check(unbounded, entry({ remove_when: '   ' }), parent), false],
+    ['an entry without a justification fails', check(unbounded, entry({ justification: undefined }), parent), false],
+
+    // Retirement: no exception may outlive the defect it covers.
+    ['a clean copy with no exception passes', check(clean), true],
+    ['a clean copy with the leftover new pair fails', check(clean, newLeaf, parent), false],
+    ['a clean copy with a leftover leaf only fails', check(clean, newLeaf), false],
+    ['a clean copy with a leftover retired leaf fails', check(clean, oldLeaf), false],
+    ['a copy that claims the fixed version yet reproduces fails', check({ ...unbounded, version: '11.0.25' }, newLeaf, parent), false],
+
+    // GHSA-3924-r96c-gp9w stays decided on its own terms.
+    ['the retired advisory reproducing with its own pair passes', check(poisoned, oldLeaf, parent), true],
+    ['the retired advisory reproducing without its leaf fails', check(poisoned, parent), false],
+    ['the retired advisory reproducing under the new pair fails', check(poisoned, newLeaf, parent), false],
+
+    // Both at once: one shared parent covers both leaves, and nothing else does.
+    ['both advisories reproducing with both leaves and one parent passes', check(both, oldLeaf, newLeaf, parent), true],
+    ['both advisories reproducing without the new leaf fails', check(both, oldLeaf, parent), false],
+
+    // Ordinary matching and correct merging are asserted in every state.
+    ['ordinary case sensitivity is asserted', check({ ...unbounded, ordinaryCaseSensitive: false }, newLeaf, parent), false],
+    ['ordinary nocase matching is asserted', check({ ...unbounded, ordinaryNocase: false }, newLeaf, parent), false],
+    ['row merging correctness is asserted', check({ ...unbounded, mergeRowsCorrect: false }, newLeaf, parent), false],
   ];
 
   let failures = 0;
@@ -247,10 +455,11 @@ function main(argv) {
   if (argv[0] === '--self-test') {
     return selfTest();
   }
-  const [appDir, policyPath] = argv;
-  if (!appDir || !policyPath) {
-    return fail('', 'usage: <app-dir> <visible-policy.json> | --self-test');
+  const [appDir, policyArg] = argv;
+  if (!appDir) {
+    return fail('', 'usage: <app-dir> [visible-policy.json] | --self-test');
   }
+  const policyPath = policyArg ?? path.resolve(DEFAULT_POLICY);
 
   let observation;
   try {
@@ -266,7 +475,7 @@ function main(argv) {
     return fail('', `cannot read the visible npm audit policy: ${error.message}`);
   }
 
-  const { ok, problems } = decide(observation, policy);
+  const { ok, problems, active } = decide(observation, policy);
   if (!ok) {
     for (const problem of problems) {
       console.error(`verify-cdk-bundled-minimatch: FAIL (${problem})`);
@@ -274,14 +483,18 @@ function main(argv) {
     return 1;
   }
 
-  const state = observation.poisoned
-    ? `the advisory reproduces and the reviewed exception covers it (expires ${exceptionEntries(policy)
-        .map((entry) => entry.expires_on)
-        .join(', ')})`
-    : 'the advisory does not reproduce and no exception is recorded';
+  const expiries = guardEntries(policy)
+    .map((entry) => entry.expires_on)
+    .filter((value, index, all) => all.indexOf(value) === index)
+    .join(', ');
+  const state =
+    active.length > 0
+      ? `reproducing ${active.map((advisory) => advisory.id).join(' + ')}, covered by the ` +
+        `reviewed visible exception until ${expiries}`
+      : 'no tracked advisory reproduces and no exception is recorded';
   console.log(
     `verify-cdk-bundled-minimatch: PASS (bundled minimatch ${observation.version}; ` +
-      `ordinary match ok; ${state})`,
+      `ordinary match ok; rows merge correctly; ${state})`,
   );
   return 0;
 }
