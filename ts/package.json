@@ -100,7 +100,7 @@
     "cross-spawn": "7.1.2",
     "fast-xml-parser": "5.7.3",
     "flatted": "^3.4.2",
-    "minimatch": "11.0.10"
+    "minimatch": "11.0.25"
   },
   "devDependencies": {
     "@aws-sdk/client-dynamodb": "^3.1194.0",

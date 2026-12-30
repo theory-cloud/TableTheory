@@ -558,7 +558,10 @@ const BUNDLED_PATH = 'node_modules/aws-cdk-lib/node_modules/minimatch';
 // only by the advisory's own expiry.
 const CDK_LIB_FLOOR = '2.279.0';
 // Dev-tooling copies are exact: we own every copy the eslint toolchain resolves.
-const TS_MINIMATCH_PIN = '11.0.10';
+// Raised to 11.0.25 for GHSA-p9q2-3w37-w9wr (CVE-2026-162207), the advisory
+// covering 11.0.0 - 11.0.24: the retired 11.0.10 pin clears the older advisories
+// only, so it is no longer an acceptable exact pin for copies we own.
+const TS_MINIMATCH_PIN = '11.0.25';
 // Copies we do not own are lower-bounded by the oldest version that is safe from
 // the retired advisories; we do not control what AWS or a wider range ships.
 const BUNDLED_MINIMATCH_FLOOR = '11.0.1';
@@ -807,8 +810,11 @@ fs.writeFileSync(`${outDir}/mm-lock-malformed.json`, '{\n  "packages": {\n');
   writeJson('mm-ts-manifest-floor-override.json', mutated);
 }
 {
+  // The retired exact pin must no longer satisfy the exact-pin contract:
+  // 11.0.10 clears GHSA-g3hv-75wg-m249 and GHSA-3924-r96c-gp9w but not
+  // GHSA-p9q2-3w37-w9wr, which covers 11.0.0 - 11.0.24.
   const mutated = clone(ts);
-  mutated.packages['node_modules/minimatch'].version = '11.0.1';
+  mutated.packages['node_modules/minimatch'].version = '11.0.10';
   writeJson('mm-ts-lock-previous-pin.json', mutated);
 }
 {
@@ -1058,22 +1064,22 @@ expect_failure_contains \
   "cdk lockfile is not valid JSON" \
   mm_check "${tmpdir}/mm-lock-malformed.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
 expect_failure_contains \
-  "ts lockfile minimatch at node_modules/minimatch must be exactly 11.0.10, got 10.2.6" \
+  "ts lockfile minimatch at node_modules/minimatch must be exactly 11.0.25, got 10.2.6" \
   mm_check "${mm_cdk_lock}" "${mm_policy}" "${tmpdir}/mm-ts-lock-old.json" "${mm_ts_manifest}" "${mm_runners_lock}"
-# The retired exact pin is not good enough: 11.0.1 clears GHSA-g3hv-75wg-m249
-# but not GHSA-3924-r96c-gp9w, so both the manifest pin and the resolved lock
-# copy must move to the exact pin.
+# The retired exact pin is not good enough: 11.0.10 clears GHSA-g3hv-75wg-m249
+# and GHSA-3924-r96c-gp9w but not GHSA-p9q2-3w37-w9wr, so both the manifest pin
+# and the resolved lock copy must move to the exact pin.
 expect_failure_contains \
-  "ts lockfile minimatch at node_modules/minimatch must be exactly 11.0.10, got 11.0.1" \
+  "ts lockfile minimatch at node_modules/minimatch must be exactly 11.0.25, got 11.0.10" \
   mm_check "${mm_cdk_lock}" "${mm_policy}" "${tmpdir}/mm-ts-lock-previous-pin.json" "${mm_ts_manifest}" "${mm_runners_lock}"
 expect_failure_contains \
-  "ts/package.json must override minimatch to exactly 11.0.10, got undefined" \
+  "ts/package.json must override minimatch to exactly 11.0.25, got undefined" \
   mm_check "${mm_cdk_lock}" "${mm_policy}" "${mm_ts_lock}" "${tmpdir}/mm-ts-manifest-no-override.json" "${mm_runners_lock}"
 expect_failure_contains \
-  "ts/package.json must override minimatch to exactly 11.0.10, got ^11.0.1" \
+  "ts/package.json must override minimatch to exactly 11.0.25, got ^11.0.1" \
   mm_check "${mm_cdk_lock}" "${mm_policy}" "${mm_ts_lock}" "${tmpdir}/mm-ts-manifest-wrong-override.json" "${mm_runners_lock}"
 expect_failure_contains \
-  "ts/package.json must override minimatch to exactly 11.0.10, got 11.0.1" \
+  "ts/package.json must override minimatch to exactly 11.0.25, got 11.0.1" \
   mm_check "${mm_cdk_lock}" "${mm_policy}" "${mm_ts_lock}" "${tmpdir}/mm-ts-manifest-floor-override.json" "${mm_runners_lock}"
 expect_failure_contains \
   "vulnerable contract-tests runners minimatch 10.2.6 at node_modules/minimatch" \
