@@ -230,6 +230,27 @@
 * **ts:** give each `FaceTheoryIsrMetaStore` one immutable table binding by registering its models on a private fork of a caller-supplied `TheorydbClient` (new `TheorydbClient.fork()`) instead of mutating the shared client's name-keyed registry. Previously, constructing a second store for another table with the same client silently rebound the first store's metadata reads and transaction actions to the second table (`register()` does an unconditional `Map.set`), while its lease operations stayed on the original table — a cross-tenant confused-deputy path. Reads, transactions, and leases now share the store's own table, and the supplied client's registry is left untouched; a shared-client regression test asserts store A reads and transacts only against table A after store B is built
 * **go/py:** resolve `write_policy.protected_attributes` against the canonical DynamoDB attribute name first, accepting a Go struct field name or Python field name only when no canonical attribute matches. Both runtimes previously preferred the language field name, so when a canonical attribute name also named a different field — for example a Python field `protected_value` stored as `authority` alongside a field `authority` stored as `description`, or the equivalent PascalCase-naming Go collision — the guard protected the wrong attribute and left the intended one mutable through `Table.update`/`TransactUpdate`/`UpdateBuilder` and their Go equivalents. TypeScript has no separate field-name namespace and was unaffected. Regression tests cover the canonical-name resolution in the model metadata and the transaction protected-field guard
 
+## [7.2.5-rc](https://github.com/theory-cloud/TableTheory/compare/v7.2.4...v7.2.5-rc) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** fold Go module Dependabot groups into one staging change ([a379d37](https://github.com/theory-cloud/TableTheory/commit/a379d37518fed60fc7c15e65259c206b4b5edd47))
+* **deps:** fold npm Dependabot groups into one staging change ([01aa133](https://github.com/theory-cloud/TableTheory/commit/01aa133570be063936b57b497f2a72e0d68cc8a9))
+* **deps:** fold the PyYAML 6.0.5 bump in the cdk python lambda ([eaf312c](https://github.com/theory-cloud/TableTheory/commit/eaf312c95d888e6b03e6fb5b202d5e5697c1c575))
+* **deps:** re-tidy the sibling Go modules onto smithy-go 1.32.1 ([f691ab7](https://github.com/theory-cloud/TableTheory/commit/f691ab7ece846b451b8637a75064a69621a6e932))
+* **deps:** refresh pinned GitHub Actions SHAs (github-actions group) ([458b4ce](https://github.com/theory-cloud/TableTheory/commit/458b4ce476aa86784abfad4d73613134bcf01128))
+* **evidence:** re-produce all fifteen records at the visible-exception head ([6fcdaed](https://github.com/theory-cloud/TableTheory/commit/6fcdaed1fa413c24b3991b75f6ff55abfe1e6347))
+* **evidence:** re-produce the rubric record at the first-invalid-day head ([d9f55c1](https://github.com/theory-cloud/TableTheory/commit/d9f55c15833e8aad06478b76542a6753bcfef1e8))
+* **evidence:** re-produce the rubric record SEC-2 was failing ([3b138de](https://github.com/theory-cloud/TableTheory/commit/3b138de5f6957d09788c0429832114c92d7d5614))
+* **evidence:** re-produce the ten records the smithy-go bump stales ([5e582c1](https://github.com/theory-cloud/TableTheory/commit/5e582c14890f72f06e774756e238c746b35aa560))
+* **release:** back-merge TableTheory 7.2.4 into staging ([4c222fc](https://github.com/theory-cloud/TableTheory/commit/4c222fce011a1d9f377326c074758864779db16a))
+* **security:** add the visible 7-day exception for GHSA-p9q2-3w37-w9wr ([c48307a](https://github.com/theory-cloud/TableTheory/commit/c48307a5e844442acbfb3434089fe7a3d485fd6b))
+* **security:** except the two follow-up bundled advisories in SEC-2 ([6630b1d](https://github.com/theory-cloud/TableTheory/commit/6630b1d582622efa8c8d89f2db38185c2a5d3b3f))
+* **security:** fold the security dependency updates and add the visible GHSA-p9q2-3w37-w9wr exception ([c12540b](https://github.com/theory-cloud/TableTheory/commit/c12540b563f73eeda3c3b9d0087d2bb908349211))
+* **security:** pin ts minimatch override to 11.0.25 ([4ef2ea1](https://github.com/theory-cloud/TableTheory/commit/4ef2ea1afae56aa42d3e6765a202d4e967d0c6d9))
+* **security:** read expires_on as the first invalid UTC day ([8368a9d](https://github.com/theory-cloud/TableTheory/commit/8368a9de14ac9605176f2c201f08eddaa70f4bab))
+
 ## [7.2.4](https://github.com/theory-cloud/TableTheory/compare/v7.2.4-rc...v7.2.4) (2026-12-22)
 
 Stable promotion of `v7.2.4-rc`.
