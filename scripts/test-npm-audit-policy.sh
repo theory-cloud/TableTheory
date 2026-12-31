@@ -585,6 +585,8 @@ const tag = label ? `${label}: ` : '';
 
 const CDK_LIB_PATH = 'node_modules/aws-cdk-lib';
 const BUNDLED_PATH = 'node_modules/aws-cdk-lib/node_modules/minimatch';
+const BUNDLED_NONRECURSIVE_PATH =
+  'node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match';
 // Raised with the 2.279.0 move: 2.278.0 bundles the minimatch copy that carries
 // GHSA-3924-r96c-gp9w, so a downgrade back to it must be refused here and not
 // only by the advisory's own expiry.
@@ -612,6 +614,56 @@ const PROJECT = 'examples/cdk-multilang';
 // Retired advisories for this project: entries referencing them are residuals.
 const RETIRED_ADVISORIES = ['GHSA-g3hv-75wg-m249', 'GHSA-3924-r96c-gp9w'];
 const BUNDLED_ADVISORY = 'GHSA-p9q2-3w37-w9wr';
+// Every advisory the pinned tarball carries on its bundled minimatch copy, with
+// the bundled version range each one covers and the review date of its entry.
+// The order decides only which missing entry is reported first: the 2026-12-30
+// advisory leads because it is the oldest acceptance in the set.
+const BUNDLED_ADVISORIES = [
+  {
+    advisory: 'GHSA-p9q2-3w37-w9wr',
+    package: 'minimatch',
+    node: BUNDLED_PATH,
+    from: '11.0.0',
+    fixed: '11.0.25',
+    reviewedOn: '2026-12-30',
+  },
+  {
+    advisory: 'GHSA-69rp-mmxg-f33g',
+    package: 'minimatch',
+    node: BUNDLED_PATH,
+    from: '11.0.0',
+    fixed: '11.0.23',
+    reviewedOn: '2026-12-31',
+  },
+  {
+    advisory: 'GHSA-x3pc-7mcg-p4r2',
+    package: 'minimatch',
+    node: BUNDLED_PATH,
+    from: '11.0.8',
+    fixed: '11.0.14',
+    reviewedOn: '2026-12-31',
+  },
+];
+// The second bundled copy the tarball carries carries the same defect under its
+// own version line, so it is decided separately.
+const BUNDLED_MATCHER_ADVISORY = {
+  advisory: 'GHSA-69rp-mmxg-f33g',
+  package: '@isaacs/nonrecursive-glob-match',
+  node: BUNDLED_NONRECURSIVE_PATH,
+  from: '1.0.1',
+  fixed: '1.1.11',
+  reviewedOn: '2026-12-31',
+};
+// The derived parent finding npm reports for the bundled minimatch copy alone.
+const BUNDLED_PARENT_ENTRY = {
+  package: 'aws-cdk-lib',
+  advisory: 'minimatch',
+  node: CDK_LIB_PATH,
+  reviewedOn: '2026-12-30',
+};
+const AUTHORIZED_VISIBILITY = 'visible';
+const AUTHORIZED_STATUS = 'upstream-bundled-pending-fix';
+const AUTHORIZED_EXPIRY = '2027-01-06';
 
 function fail(message) {
   console.error(`verify-fixed-minimatch-graph: ${tag}${message}`);
@@ -656,6 +708,16 @@ function requirePackages(lock, description) {
 
 function minimatchEntries(packages) {
   return Object.entries(packages).filter(([path]) => /(^|\/)minimatch$/.test(path));
+}
+
+function nonrecursiveEntries(packages) {
+  return Object.entries(packages).filter(([path]) => /(^|\/)nonrecursive-glob-match$/.test(path));
+}
+
+// An advisory covers `from <= version < fixed`. A copy outside that range cannot
+// carry the defect, so any exception naming it must already be gone.
+function inAffectedRange(actual, from, fixed) {
+  return versionAtLeast(actual, from) && !versionAtLeast(actual, fixed);
 }
 
 // 1. Dev tooling surfaces are fixed by upgrade, never by exception.
@@ -723,6 +785,25 @@ for (const [path, entry] of minimatchEntries(cdkPackages)) {
   }
 }
 
+// The second bundled copy: the tarball carries it beside minimatch and it
+// carries GHSA-69rp-mmxg-f33g on its own version line. It must be the bundled
+// entry, and every copy we do own must clear the fixed version.
+const matcher = cdkPackages[BUNDLED_NONRECURSIVE_PATH];
+if (!matcher || typeof matcher !== 'object' || Array.isArray(matcher)) {
+  fail(`required lock entry ${BUNDLED_NONRECURSIVE_PATH} is missing`);
+}
+if (matcher.inBundle !== true) {
+  fail(`${BUNDLED_NONRECURSIVE_PATH} must be inBundle:true`);
+}
+for (const [path, entry] of nonrecursiveEntries(cdkPackages)) {
+  if (path === BUNDLED_NONRECURSIVE_PATH) continue;
+  if (!versionAtLeast(entry?.version, BUNDLED_MATCHER_ADVISORY.fixed)) {
+    fail(
+      `vulnerable non-bundled @isaacs/nonrecursive-glob-match ${entry?.version ?? 'missing'} at ${path}`,
+    );
+  }
+}
+
 // 3. The visible policy must match the state the bundle is actually in.
 //
 // The reviewed entries bind a real defect to a reviewed, expiring acceptance.
@@ -763,24 +844,30 @@ for (const [index, finding] of findings.entries()) {
   }
 }
 
-// The one authorized pair. npm reports the bundled copy's advisory as a leaf
-// finding on the bundled node plus a derived parent finding on aws-cdk-lib whose
-// `via` is only the dependency name. The parent entry is shared by every
-// advisory on this copy, so it is never accepted alone: the leaf is required
-// beside it here, and the behavioural control requires it against the installed
-// copy as well. A third entry, a duplicate or a missing field fails.
-const authorizedPair = [
-  { package: 'minimatch', advisory: BUNDLED_ADVISORY, node: BUNDLED_PATH },
-  { package: 'aws-cdk-lib', advisory: 'minimatch', node: CDK_LIB_PATH },
+// The authorized set for the bundle the lockfile pins. npm reports each advisory
+// on a bundled copy as a leaf finding on that node, plus one derived parent
+// finding on aws-cdk-lib whose `via` is only the dependency name; the parent is
+// derived from the bundled minimatch node alone, so it is required exactly while
+// a bundled minimatch advisory reproduces and is never accepted alone. A leaf
+// whose advisory's fixed version the bundle has reached is not required at all:
+// it is a removal condition.
+const minimatchLeaves = BUNDLED_ADVISORIES.filter((candidate) =>
+  inAffectedRange(bundled.version, candidate.from, candidate.fixed),
+);
+const matcherLeaves = inAffectedRange(
+  matcher.version,
+  BUNDLED_MATCHER_ADVISORY.from,
+  BUNDLED_MATCHER_ADVISORY.fixed,
+)
+  ? [BUNDLED_MATCHER_ADVISORY]
+  : [];
+const authorizedEntries = [
+  ...minimatchLeaves,
+  ...matcherLeaves,
+  ...(minimatchLeaves.length > 0 ? [BUNDLED_PARENT_ENTRY] : []),
 ];
-const authorizedFields = {
-  visibility: 'visible',
-  status: 'upstream-bundled-pending-fix',
-  reviewed_on: '2026-12-30',
-  expires_on: '2027-01-06',
-};
 const authorizedKeys = new Set(
-  authorizedPair.map((entry) => entryKey({ project: PROJECT, ...entry })),
+  authorizedEntries.map((entry) => entryKey({ project: PROJECT, ...entry })),
 );
 
 const declared = new Map(findings.map((entry) => [entryKey(entry), entry]));
@@ -790,29 +877,65 @@ if (declared.size !== findings.length) {
   );
 }
 
-if (versionAtLeast(bundled.version, BUNDLED_MINIMATCH_FIXED)) {
-  // No exception may outlive the bundle it covers. The bundle clears
-  // GHSA-p9q2-3w37-w9wr outright, so the remaining entries are reported one by
-  // one below for a readable failure.
+// Why an entry that the bundle no longer requires has to go. A leaf whose copy
+// has reached its fixed version reports the removal condition by name, so a
+// stale acceptance cannot sit in the policy and hide a fixed tarball.
+function removalConditionFor(entry) {
+  if (entry.package === BUNDLED_PARENT_ENTRY.package && entry.node === BUNDLED_PARENT_ENTRY.node) {
+    return minimatchLeaves.length === 0
+      ? `no bundled minimatch advisory reproduces at ${bundled.version}`
+      : null;
+  }
+  const bundledLeaf = BUNDLED_ADVISORIES.find(
+    (candidate) =>
+      candidate.package === entry.package &&
+      candidate.node === entry.node &&
+      candidate.advisory === entry.advisory,
+  );
+  if (bundledLeaf && !minimatchLeaves.includes(bundledLeaf)) {
+    return `bundled minimatch is ${bundled.version} and ${bundledLeaf.advisory} is fixed at ${bundledLeaf.fixed}`;
+  }
+  const matcherLeaf =
+    BUNDLED_MATCHER_ADVISORY.package === entry.package &&
+    BUNDLED_MATCHER_ADVISORY.node === entry.node &&
+    BUNDLED_MATCHER_ADVISORY.advisory === entry.advisory
+      ? BUNDLED_MATCHER_ADVISORY
+      : null;
+  if (matcherLeaf && matcherLeaves.length === 0) {
+    return `bundled @isaacs/nonrecursive-glob-match is ${matcher.version} and ${matcherLeaf.advisory} is fixed at ${matcherLeaf.fixed}`;
+  }
+  return null;
+}
+
+if (authorizedEntries.length === 0) {
+  // No exception may outlive the bundle it covers: the pinned tarball clears
+  // every tracked advisory, so nothing may be accepted. The remaining entries
+  // are reported one by one for a readable failure.
   if (findings.length !== 0) {
     for (const entry of findings) {
       console.error(`verify-fixed-minimatch-graph: ${tag}still excepted (${entryKey(entry)})`);
     }
     fail(
-      `bundled minimatch ${bundled.version} is at or above the fixed ${BUNDLED_MINIMATCH_FIXED}; visible policy must declare no findings, found ${findings.length}`,
+      `removal condition met: bundled minimatch ${bundled.version} and bundled @isaacs/nonrecursive-glob-match ${matcher.version} clear every tracked advisory; visible policy must declare no findings, found ${findings.length}`,
     );
   }
 } else {
-  // The bundle still carries GHSA-p9q2-3w37-w9wr, so the reviewed pair must be
-  // present, exact, and the only thing declared.
-  for (const wanted of authorizedPair) {
+  // At least one tracked advisory still reproduces, so its reviewed entry must
+  // be present, exact, and the only thing declared.
+  for (const wanted of authorizedEntries) {
     const key = entryKey({ project: PROJECT, ...wanted });
     const entry = declared.get(key);
     if (!entry) {
       fail(
-        `bundled minimatch ${bundled.version} is below the fixed ${BUNDLED_MINIMATCH_FIXED}; visible policy is missing the reviewed entry ${key}`,
+        `bundled minimatch ${bundled.version} and bundled @isaacs/nonrecursive-glob-match ${matcher.version}; visible policy is missing the reviewed entry ${key}`,
       );
     }
+    const authorizedFields = {
+      visibility: AUTHORIZED_VISIBILITY,
+      status: AUTHORIZED_STATUS,
+      reviewed_on: wanted.reviewedOn,
+      expires_on: AUTHORIZED_EXPIRY,
+    };
     for (const [field, value] of Object.entries(authorizedFields)) {
       if (entry[field] !== value) {
         fail(
@@ -831,17 +954,23 @@ if (versionAtLeast(bundled.version, BUNDLED_MINIMATCH_FIXED)) {
     const key = entryKey(entry);
     if (authorizedKeys.has(key)) continue;
     console.error(`verify-fixed-minimatch-graph: ${tag}still excepted (${key})`);
+    const removal = removalConditionFor(entry);
+    if (removal) {
+      fail(
+        `removal condition met for ${key}: ${removal}; the reviewed exception must be removed from the visible policy`,
+      );
+    }
     fail(
-      `bundled minimatch ${bundled.version} is below the fixed ${BUNDLED_MINIMATCH_FIXED}; visible policy may declare only the reviewed ${BUNDLED_ADVISORY} pair, found ${findings.length} finding(s)`,
+      `visible policy may declare only the reviewed entries for the bundled copies, found ${findings.length} finding(s)`,
     );
   }
 }
 
 console.log(
-  `verify-fixed-minimatch-graph: ${tag}PASS (aws-cdk-lib ${cdkLib.version} bundles minimatch ${bundled.version} >= retired fixed ${BUNDLED_MINIMATCH_RETIRED_FIXED}; ts pins ${TS_MINIMATCH_PIN}; non-bundled copies >= ${BUNDLED_MINIMATCH_FLOOR}; ${
-    versionAtLeast(bundled.version, BUNDLED_MINIMATCH_FIXED)
-      ? 'bundle at or above the advisory fixed version: visible policy declares no findings'
-      : `bundle below ${BUNDLED_MINIMATCH_FIXED}: visible policy declares exactly the reviewed ${BUNDLED_ADVISORY} pair`
+  `verify-fixed-minimatch-graph: ${tag}PASS (aws-cdk-lib ${cdkLib.version} bundles minimatch ${bundled.version} >= retired fixed ${BUNDLED_MINIMATCH_RETIRED_FIXED} and @isaacs/nonrecursive-glob-match ${matcher.version}; ts pins ${TS_MINIMATCH_PIN}; non-bundled copies >= ${BUNDLED_MINIMATCH_FLOOR} / ${BUNDLED_MATCHER_ADVISORY.fixed}; ${
+    authorizedEntries.length === 0
+      ? 'bundle at or above every tracked fixed version: visible policy declares no findings'
+      : `visible policy declares exactly the ${authorizedEntries.length} reviewed entries for the bundle`
   })`,
 );
 NODE
@@ -859,6 +988,8 @@ const writeJson = (name, value) => {
 
 const CDK_LIB_PATH = 'node_modules/aws-cdk-lib';
 const BUNDLED_PATH = 'node_modules/aws-cdk-lib/node_modules/minimatch';
+const BUNDLED_NONRECURSIVE_PATH =
+  'node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match';
 
 const cdk = readJson(cdkLockPath);
 const ts = readJson(tsLockPath);
@@ -956,18 +1087,61 @@ fs.writeFileSync(`${outDir}/mm-lock-malformed.json`, '{\n  "packages": {\n');
   writeJson('mm-lock-root-below-fix.json', mutated);
 }
 {
-  // A bundle that genuinely clears GHSA-p9q2-3w37-w9wr: the state in which the
-  // reviewed pair must already be gone.
+  // A bundle that genuinely clears every tracked advisory: minimatch 11.0.25
+  // clears all three minimatch advisories and the matcher 1.1.11 clears the one
+  // it carries, which is the state in which no exception may remain.
   const mutated = clone(cdk);
   mutated.packages[BUNDLED_PATH].version = '11.0.25';
+  mutated.packages[BUNDLED_NONRECURSIVE_PATH].version = '1.1.11';
   writeJson('mm-lock-bundled-fixed.json', mutated);
 }
 {
-  // The boundary below the fix: still the live advisory, still the reviewed
-  // pair, and nothing else about the guard changes.
+  // The boundary below the fix: the last bundle that still carries all three
+  // minimatch advisories, so the committed reviewed set is still the exact one
+  // and nothing else about the guard changes.
   const mutated = clone(cdk);
-  mutated.packages[BUNDLED_PATH].version = '11.0.24';
+  mutated.packages[BUNDLED_PATH].version = '11.0.13';
   writeJson('mm-lock-bundled-below-fix.json', mutated);
+}
+{
+  // GHSA-69rp-mmxg-f33g on minimatch is fixed at 11.0.23, alone: its leaf must
+  // retire while the rest of the reviewed set stays.
+  const mutated = clone(cdk);
+  mutated.packages[BUNDLED_PATH].version = '11.0.23';
+  writeJson('mm-lock-bundled-dfa-fixed.json', mutated);
+}
+{
+  // GHSA-x3pc-7mcg-p4r2 is fixed at 11.0.14, earlier than any other minimatch
+  // advisory in the set: its leaf must retire on its own.
+  const mutated = clone(cdk);
+  mutated.packages[BUNDLED_PATH].version = '11.0.14';
+  writeJson('mm-lock-bundled-weight-fixed.json', mutated);
+}
+{
+  // GHSA-69rp-mmxg-f33g on the bundled matcher is fixed at 1.1.11, by itself.
+  const mutated = clone(cdk);
+  mutated.packages[BUNDLED_NONRECURSIVE_PATH].version = '1.1.11';
+  writeJson('mm-lock-matcher-fixed.json', mutated);
+}
+{
+  const mutated = clone(cdk);
+  delete mutated.packages[BUNDLED_NONRECURSIVE_PATH];
+  writeJson('mm-lock-matcher-missing.json', mutated);
+}
+{
+  const mutated = clone(cdk);
+  delete mutated.packages[BUNDLED_NONRECURSIVE_PATH].inBundle;
+  writeJson('mm-lock-matcher-not-bundled.json', mutated);
+}
+{
+  // A copy of the second package this repository owns: it is upgradable, so the
+  // vulnerable version is refused outright and no exception may cover it.
+  const mutated = clone(cdk);
+  mutated.packages['node_modules/@isaacs/nonrecursive-glob-match'] = {
+    version: '1.1.0',
+    license: 'BlueOak-1.0.0',
+  };
+  writeJson('mm-lock-matcher-root-vuln.json', mutated);
 }
 {
   // A later regression: the same pinned aws-cdk-lib line, re-resolved to a
@@ -1027,9 +1201,16 @@ function retiredEntry(overrides) {
   };
 }
 
-// The one authorized pair for the live GHSA-p9q2-3w37-w9wr advisory, built here
-// so the negative fixtures are mutations of the accepted state rather than
-// independent guesses at it.
+const FOLLOWUP_ADVISORY = 'GHSA-69rp-mmxg-f33g';
+const WEIGHT_ADVISORY = 'GHSA-x3pc-7mcg-p4r2';
+const MATCHER_PACKAGE = '@isaacs/nonrecursive-glob-match';
+
+// The reviewed set for the committed bundle, built here so the negative
+// fixtures are mutations of the accepted state rather than independent guesses
+// at it. The set has five entries: one leaf per advisory the pinned tarball
+// carries on its two bundled copies, plus npm's derived aws-cdk-lib parent
+// finding. `reviewed_on` is per entry because the set grew on 2026-12-31: the
+// 2026-12-30 acceptances keep their review date and the follow-ups record theirs.
 function authorizedEntry(overrides) {
   return {
     project: VISIBLE_PROJECT,
@@ -1050,6 +1231,36 @@ function authorizedLeaf(overrides) {
   return authorizedEntry(overrides);
 }
 
+function dfaLeaf(overrides) {
+  return authorizedEntry({
+    advisory: FOLLOWUP_ADVISORY,
+    reviewed_on: '2026-12-31',
+    remove_when: 'Remove when a pinned aws-cdk-lib bundles minimatch >= 11.0.23.',
+    ...overrides,
+  });
+}
+
+function weightLeaf(overrides) {
+  return authorizedEntry({
+    advisory: WEIGHT_ADVISORY,
+    reviewed_on: '2026-12-31',
+    remove_when: 'Remove when a pinned aws-cdk-lib bundles minimatch >= 11.0.14.',
+    ...overrides,
+  });
+}
+
+function matcherLeaf(overrides) {
+  return authorizedEntry({
+    package: MATCHER_PACKAGE,
+    node: BUNDLED_NONRECURSIVE_PATH,
+    advisory: FOLLOWUP_ADVISORY,
+    reviewed_on: '2026-12-31',
+    remove_when:
+      'Remove when a pinned aws-cdk-lib bundles @isaacs/nonrecursive-glob-match >= 1.1.11.',
+    ...overrides,
+  });
+}
+
 function authorizedParent(overrides) {
   return authorizedEntry({
     package: 'aws-cdk-lib',
@@ -1060,14 +1271,37 @@ function authorizedParent(overrides) {
 }
 
 function authorizedPair() {
-  return [authorizedLeaf({}), authorizedParent({})];
+  return [
+    authorizedLeaf({}),
+    dfaLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({}),
+    authorizedParent({}),
+  ];
 }
 
 writeJson('mm-policy-cleared.json', { findings: [] });
-// The coherent state for the committed bundle: exactly the reviewed pair.
+// The coherent state for the committed bundle: exactly the reviewed set.
 writeJson('mm-policy-authorized.json', { findings: authorizedPair() });
-writeJson('mm-policy-authorized-missing-leaf.json', { findings: [authorizedParent({})] });
-writeJson('mm-policy-authorized-missing-parent.json', { findings: [authorizedLeaf({})] });
+// Half a set is not a set: the shared parent entry never stands for a leaf, and
+// no leaf may stand in for the parent.
+writeJson('mm-policy-authorized-missing-leaf.json', {
+  findings: [dfaLeaf({}), weightLeaf({}), matcherLeaf({}), authorizedParent({})],
+});
+writeJson('mm-policy-authorized-missing-parent.json', {
+  findings: [authorizedLeaf({}), dfaLeaf({}), weightLeaf({}), matcherLeaf({})],
+});
+// Each follow-up leaf is required on its own: dropping one fails, so a stale
+// review cannot quietly shrink the set.
+writeJson('mm-policy-missing-dfa-leaf.json', {
+  findings: [authorizedLeaf({}), weightLeaf({}), matcherLeaf({}), authorizedParent({})],
+});
+writeJson('mm-policy-missing-weight-leaf.json', {
+  findings: [authorizedLeaf({}), dfaLeaf({}), matcherLeaf({}), authorizedParent({})],
+});
+writeJson('mm-policy-missing-matcher-leaf.json', {
+  findings: [authorizedLeaf({}), dfaLeaf({}), weightLeaf({}), authorizedParent({})],
+});
 writeJson('mm-policy-authorized-extra-entry.json', {
   findings: [...authorizedPair(), authorizedLeaf({ advisory: 'GHSA-aaaa-bbbb-cccc' })],
 });
@@ -1075,16 +1309,90 @@ writeJson('mm-policy-authorized-duplicate.json', {
   findings: [...authorizedPair(), authorizedParent({})],
 });
 writeJson('mm-policy-authorized-wrong-expiry.json', {
-  findings: [authorizedLeaf({ expires_on: '2099-12-31' }), authorizedParent({})],
+  findings: [
+    authorizedLeaf({ expires_on: '2099-12-31' }),
+    dfaLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({}),
+    authorizedParent({}),
+  ],
 });
 writeJson('mm-policy-authorized-wrong-status.json', {
-  findings: [authorizedLeaf({ status: 'accepted-forever' }), authorizedParent({})],
+  findings: [
+    authorizedLeaf({ status: 'accepted-forever' }),
+    dfaLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({}),
+    authorizedParent({}),
+  ],
 });
 writeJson('mm-policy-authorized-hidden.json', {
-  findings: [authorizedLeaf({ visibility: 'suppressed' }), authorizedParent({})],
+  findings: [
+    authorizedLeaf({ visibility: 'suppressed' }),
+    dfaLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({}),
+    authorizedParent({}),
+  ],
 });
 writeJson('mm-policy-authorized-no-justification.json', {
-  findings: [authorizedLeaf({ justification: '   ' }), authorizedParent({})],
+  findings: [
+    authorizedLeaf({ justification: '   ' }),
+    dfaLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({}),
+    authorizedParent({}),
+  ],
+});
+// The follow-up entries carry the same exact-field contract as the first one, so
+// none of them can be widened either: a date pushed to 2099, a review date that
+// is not the one it was reviewed on, or a node moved off the bundled copy fails.
+writeJson('mm-policy-dfa-wrong-expiry.json', {
+  findings: [
+    authorizedLeaf({}),
+    dfaLeaf({ expires_on: '2099-12-31' }),
+    weightLeaf({}),
+    matcherLeaf({}),
+    authorizedParent({}),
+  ],
+});
+writeJson('mm-policy-matcher-wrong-expiry.json', {
+  findings: [
+    authorizedLeaf({}),
+    dfaLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({ expires_on: '2099-12-31' }),
+    authorizedParent({}),
+  ],
+});
+writeJson('mm-policy-matcher-wrong-review-date.json', {
+  findings: [
+    authorizedLeaf({}),
+    dfaLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({ reviewed_on: '2026-12-30' }),
+    authorizedParent({}),
+  ],
+});
+writeJson('mm-policy-matcher-moved-node.json', {
+  findings: [
+    authorizedLeaf({}),
+    dfaLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({ node: 'node_modules/@isaacs/nonrecursive-glob-match' }),
+    authorizedParent({}),
+  ],
+});
+writeJson('mm-policy-dfa-wrong-package.json', {
+  findings: [
+    authorizedLeaf({}),
+    weightLeaf({}),
+    matcherLeaf({}),
+    authorizedParent({}),
+    // The GHSA-69rp-mmxg-f33g leaf attributed to the wrong package: it names no
+    // authorized entry, and the minimatch leaf the bundle requires is absent.
+    dfaLeaf({ package: MATCHER_PACKAGE }),
+  ],
 });
 writeJson('mm-policy-retired-leaf.json', { findings: [retiredEntry({})] });
 writeJson('mm-policy-brace-residual.json', {
@@ -1235,6 +1543,119 @@ function livePairReport(extraVia, extraParentVias) {
 }
 
 writeJson('mm-p9q2-audit.json', livePairReport());
+// The audit shape `npm --prefix examples/cdk-multilang audit --package-lock-only
+// --json` reports at this tree once the two follow-up advisories were published:
+// three moderate vulnerabilities -- the bundled matcher leaf, the derived
+// aws-cdk-lib parent, and the bundled minimatch node carrying all three
+// advisories -- which the checker expands into five exact findings. The
+// committed policy must clear all five with the acceptance switch and refuse
+// them without it, so nothing is silently suppressed.
+function bundledFollowupReport(overrides = {}) {
+  return {
+    auditReportVersion: 2,
+    vulnerabilities: {
+      [MATCHER_PACKAGE]: {
+        name: MATCHER_PACKAGE,
+        severity: 'moderate',
+        isDirect: false,
+        range: '1.0.1 - 1.1.10',
+        via: [
+          {
+            source: 1255222,
+            name: MATCHER_PACKAGE,
+            dependency: MATCHER_PACKAGE,
+            title:
+              'minimatch: DFA cache eviction bypass causes excessive memory retention in minimatch with fixed patterns',
+            url: `https://github.com/advisories/${FOLLOWUP_ADVISORY}`,
+            severity: 'moderate',
+            range: '>=1.0.1 <=1.1.10',
+          },
+        ],
+        effects: [],
+        nodes: [BUNDLED_NONRECURSIVE_PATH],
+        ...(overrides.matcher ?? {}),
+      },
+      'aws-cdk-lib': {
+        name: 'aws-cdk-lib',
+        severity: 'moderate',
+        isDirect: true,
+        range: '>=2.278.0',
+        via: ['minimatch'],
+        effects: [],
+        nodes: [CDK_LIB_PATH],
+        ...(overrides.parent ?? {}),
+      },
+      minimatch: {
+        name: 'minimatch',
+        severity: 'moderate',
+        isDirect: false,
+        range: '11.0.0 - 11.0.24',
+        via: [
+          {
+            source: 1255162,
+            name: 'minimatch',
+            dependency: 'minimatch',
+            title:
+              'minimatch: Superlinear Compile-Time CPU DoS in mergeRows via Repeated #mergeKeys Recomputation',
+            url: 'https://github.com/advisories/GHSA-p9q2-3w37-w9wr',
+            severity: 'moderate',
+            range: '>=11.0.0 <11.0.25',
+          },
+          {
+            source: 1255223,
+            name: 'minimatch',
+            dependency: 'minimatch',
+            title:
+              'minimatch: DFA cache eviction bypass causes excessive memory retention in minimatch with fixed patterns',
+            url: `https://github.com/advisories/${FOLLOWUP_ADVISORY}`,
+            severity: 'moderate',
+            range: '>=11.0.0 <=11.0.22',
+          },
+          {
+            source: 1255234,
+            name: 'minimatch',
+            dependency: 'minimatch',
+            title:
+              'minimatch cache weight ignores optimizationLevel:2 row expansion, retaining about 50 MB per 144-byte pattern and exhausting the Node.js heap',
+            url: `https://github.com/advisories/${WEIGHT_ADVISORY}`,
+            severity: 'moderate',
+            range: '>=11.0.8 <11.0.14',
+          },
+          ...(overrides.minimatchVia ?? []),
+        ],
+        effects: ['aws-cdk-lib'],
+        nodes: [BUNDLED_PATH],
+        ...(overrides.minimatch ?? {}),
+      },
+    },
+  };
+}
+
+writeJson('mm-followup-audit.json', bundledFollowupReport());
+// A fourth minimatch advisory on the same bundled node: the reviewed set names
+// three of them, so a fourth may never ride along.
+writeJson(
+  'mm-followup-plus-foreign-audit.json',
+  bundledFollowupReport({
+    minimatchVia: [
+      {
+        source: 1259999,
+        name: 'minimatch',
+        dependency: 'minimatch',
+        title: 'minimatch: an advisory nobody reviewed',
+        url: 'https://github.com/advisories/GHSA-zzzz-yyyy-xxxx',
+        severity: 'moderate',
+        range: '>=11.0.0',
+      },
+    ],
+  }),
+);
+// The same third advisory reported on a non-bundled copy of the package: only
+// the bundled node is reviewed, so this must fail.
+writeJson(
+  'mm-followup-non-bundled-audit.json',
+  bundledFollowupReport({ minimatch: { nodes: ['node_modules/minimatch'] } }),
+);
 writeJson(
   'mm-p9q2-plus-foreign-audit.json',
   livePairReport([
@@ -1378,7 +1799,10 @@ expect_failure_contains \
 # bundle it covers, and none may be missing while the bundle still carries the
 # advisory: each is refused through the graph rather than through a date alone.
 expect_failure_contains \
-  "visible policy must declare no findings, found 2" \
+  "removal condition met" \
+  mm_check "${tmpdir}/mm-lock-bundled-fixed.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+expect_failure_contains \
+  "visible policy must declare no findings, found 5" \
   mm_check "${tmpdir}/mm-lock-bundled-fixed.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
 expect_failure_contains \
   "visible policy is missing the reviewed entry examples/cdk-multilang|minimatch|GHSA-p9q2-3w37-w9wr|node_modules/aws-cdk-lib/node_modules/minimatch" \
@@ -1391,9 +1815,9 @@ expect_failure_contains \
 expect_failure_contains \
   "residual visible policy entry" \
   mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-extra-entry.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
-# A third entry beside the authorized pair may not ride along either.
+# A sixth entry beside the reviewed set may not ride along either.
 expect_failure_contains \
-  "visible policy may declare only the reviewed GHSA-p9q2-3w37-w9wr pair, found 3 finding(s)" \
+  "visible policy may declare only the reviewed entries for the bundled copies, found 6 finding(s)" \
   mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-authorized-extra-entry.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
 # Half a pair is not a pair: the shared parent entry never stands for a leaf.
 expect_failure_contains \
@@ -1403,10 +1827,10 @@ expect_failure_contains \
   "visible policy is missing the reviewed entry examples/cdk-multilang|aws-cdk-lib|minimatch|node_modules/aws-cdk-lib" \
   mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-authorized-missing-parent.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
 expect_failure_contains \
-  "visible policy declares 3 finding(s) but only 2 distinct one(s)" \
+  "visible policy declares 6 finding(s) but only 5 distinct one(s)" \
   mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-authorized-duplicate.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
-# The authorized pair is exact in its fields, not merely in its names: a date
-# pushed out to 2099, a status that is not the reviewed one, a suppressed
+# The authorized entries are exact in their fields, not merely in their names: a
+# date pushed out to 2099, a status that is not the reviewed one, a suppressed
 # visibility or a blank justification each fail, so the acceptance cannot be
 # widened by editing the policy file alone.
 expect_failure_contains \
@@ -1421,6 +1845,126 @@ expect_failure_contains \
 expect_failure_contains \
   "must record justification" \
   mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-authorized-no-justification.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+
+# The 2026-12-31 follow-up entries are held to the same exact contract as the
+# 2026-12-30 one: the same expiry boundary, their own review date, and the exact
+# bundled node. None of them may be widened, moved or re-dated by editing the
+# policy file alone.
+expect_failure_contains \
+  'visible policy entry examples/cdk-multilang|minimatch|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/minimatch must record expires_on=2027-01-06, got "2099-12-31"' \
+  mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-dfa-wrong-expiry.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+expect_failure_contains \
+  'visible policy entry examples/cdk-multilang|@isaacs/nonrecursive-glob-match|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match must record expires_on=2027-01-06, got "2099-12-31"' \
+  mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-matcher-wrong-expiry.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+expect_failure_contains \
+  'visible policy entry examples/cdk-multilang|@isaacs/nonrecursive-glob-match|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match must record reviewed_on=2026-12-31, got "2026-12-30"' \
+  mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-matcher-wrong-review-date.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+# A non-bundled matcher node is refused outright: no entry may sit on a copy this
+# repository can upgrade.
+expect_failure_contains \
+  "visible policy is missing the reviewed entry examples/cdk-multilang|@isaacs/nonrecursive-glob-match|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match" \
+  mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-matcher-moved-node.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+# A follow-up advisory attributed to the wrong package leaves the required leaf
+# missing: the package name is part of the identity, not a label.
+expect_failure_contains \
+  "visible policy is missing the reviewed entry examples/cdk-multilang|minimatch|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/minimatch" \
+  mm_check "${mm_cdk_lock}" "${tmpdir}/mm-policy-dfa-wrong-package.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+
+# Each follow-up leaf is required on its own while the bundle carries its
+# advisory: dropping one from the reviewed set fails.
+for missing_leaf in \
+  "minimatch|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/minimatch:mm-policy-missing-dfa-leaf.json" \
+  "minimatch|GHSA-x3pc-7mcg-p4r2|node_modules/aws-cdk-lib/node_modules/minimatch:mm-policy-missing-weight-leaf.json" \
+  "@isaacs/nonrecursive-glob-match|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match:mm-policy-missing-matcher-leaf.json"; do
+  expected_entry="examples/cdk-multilang|${missing_leaf%%:*}"
+  policy_file="${missing_leaf##*:}"
+  expect_failure_contains \
+    "visible policy is missing the reviewed entry ${expected_entry}" \
+    mm_check "${mm_cdk_lock}" "${tmpdir}/${policy_file}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+done
+
+# The removal probe, one advisory at a time. The exception for a bundled copy
+# must fire the moment that copy reaches the advisory's first fixed version, so a
+# stale acceptance can never sit in the policy and hide a fixed tarball. Each fix
+# below clears exactly one advisory, which is why each has its own fixture.
+expect_failure_contains \
+  "removal condition met for examples/cdk-multilang|minimatch|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/minimatch: bundled minimatch is 11.0.23 and GHSA-69rp-mmxg-f33g is fixed at 11.0.23" \
+  mm_check "${tmpdir}/mm-lock-bundled-dfa-fixed.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+expect_failure_contains \
+  "removal condition met for examples/cdk-multilang|minimatch|GHSA-x3pc-7mcg-p4r2|node_modules/aws-cdk-lib/node_modules/minimatch: bundled minimatch is 11.0.14 and GHSA-x3pc-7mcg-p4r2 is fixed at 11.0.14" \
+  mm_check "${tmpdir}/mm-lock-bundled-weight-fixed.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+expect_failure_contains \
+  "removal condition met for examples/cdk-multilang|@isaacs/nonrecursive-glob-match|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match: bundled @isaacs/nonrecursive-glob-match is 1.1.11 and GHSA-69rp-mmxg-f33g is fixed at 1.1.11" \
+  mm_check "${tmpdir}/mm-lock-matcher-fixed.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+# Each removal-condition state also passes once its stale entry is actually gone,
+# so the probe refuses the stale acceptance and nothing else: the bundle at
+# minimatch 11.0.23 keeps the two advisories it still carries and the parent row.
+node - "${tmpdir}" <<'NODE'
+const fs = require('node:fs');
+const outDir = process.argv[2];
+const policy = JSON.parse(
+  fs.readFileSync('gov-infra/planning/theorydb-visible-npm-audit-findings.json', 'utf8'),
+);
+const drop = (advisory, node) => ({
+  findings: policy.findings.filter(
+    (entry) => !(entry.advisory === advisory && entry.node === node),
+  ),
+});
+const minimatchNode = 'node_modules/aws-cdk-lib/node_modules/minimatch';
+const matcherNode = 'node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match';
+fs.writeFileSync(
+  `${outDir}/mm-policy-without-dfa-leaf.json`,
+  `${JSON.stringify(drop('GHSA-69rp-mmxg-f33g', minimatchNode), null, 2)}\n`,
+);
+fs.writeFileSync(
+  `${outDir}/mm-policy-without-weight-leaf.json`,
+  `${JSON.stringify(drop('GHSA-x3pc-7mcg-p4r2', minimatchNode), null, 2)}\n`,
+);
+fs.writeFileSync(
+  `${outDir}/mm-policy-without-matcher-leaf.json`,
+  `${JSON.stringify(drop('GHSA-69rp-mmxg-f33g', matcherNode), null, 2)}\n`,
+);
+// minimatch 11.0.23 clears GHSA-69rp-mmxg-f33g and, being past 11.0.14, also
+// GHSA-x3pc-7mcg-p4r2, so that state keeps only the advisory the bundle still
+// carries on that node.
+policy.findings = policy.findings.filter(
+  (entry) =>
+    !(
+      entry.node === minimatchNode &&
+      ['GHSA-69rp-mmxg-f33g', 'GHSA-x3pc-7mcg-p4r2'].includes(entry.advisory)
+    ),
+);
+fs.writeFileSync(
+  `${outDir}/mm-policy-without-dfa-and-weight-leaves.json`,
+  `${JSON.stringify(policy, null, 2)}\n`,
+);
+NODE
+expect_success_contains \
+  "verify-fixed-minimatch-graph: dfa-retired: PASS" \
+  mm_check "${tmpdir}/mm-lock-bundled-dfa-fixed.json" "${tmpdir}/mm-policy-without-dfa-and-weight-leaves.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}" dfa-retired
+expect_success_contains \
+  "verify-fixed-minimatch-graph: weight-retired: PASS" \
+  mm_check "${tmpdir}/mm-lock-bundled-weight-fixed.json" "${tmpdir}/mm-policy-without-weight-leaf.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}" weight-retired
+expect_success_contains \
+  "verify-fixed-minimatch-graph: matcher-retired: PASS" \
+  mm_check "${tmpdir}/mm-lock-matcher-fixed.json" "${tmpdir}/mm-policy-without-matcher-leaf.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}" matcher-retired
+# Dropping the wrong leaf is not a retirement: the matcher fix retires only the
+# matcher leaf, so dropping the cache-weight leaf instead still leaves the
+# advisory the bundle carries uncovered.
+expect_failure_contains \
+  "visible policy is missing the reviewed entry examples/cdk-multilang|minimatch|GHSA-x3pc-7mcg-p4r2|node_modules/aws-cdk-lib/node_modules/minimatch" \
+  mm_check "${tmpdir}/mm-lock-matcher-fixed.json" "${tmpdir}/mm-policy-without-weight-leaf.json" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+# The second bundled copy must be the bundled entry, and no copy of that package
+# this repository owns may sit at a vulnerable version.
+expect_failure_contains \
+  "required lock entry node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match is missing" \
+  mm_check "${tmpdir}/mm-lock-matcher-missing.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+expect_failure_contains \
+  "node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match must be inBundle:true" \
+  mm_check "${tmpdir}/mm-lock-matcher-not-bundled.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
+expect_failure_contains \
+  "vulnerable non-bundled @isaacs/nonrecursive-glob-match 1.1.0 at node_modules/@isaacs/nonrecursive-glob-match" \
+  mm_check "${tmpdir}/mm-lock-matcher-root-vuln.json" "${mm_policy}" "${mm_ts_lock}" "${mm_ts_manifest}" "${mm_runners_lock}"
 # The earlier retired GHSA-g3hv-75wg-m249 reference and the brace-expansion pair
 # must still fail as retired references, ahead of either policy state.
 expect_failure_contains \
@@ -1500,6 +2044,127 @@ expect_failure_contains \
 expect_failure_contains \
   "unallowlisted finding(s)" \
   env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-visible-plus-foreign-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/mm-policy-leftover-pair.json"
+
+# The audit shape npm reports at this tree once the two follow-up advisories were
+# published: the bundled matcher leaf, the derived aws-cdk-lib parent and the
+# bundled minimatch node carrying all three advisories, which the checker expands
+# into five exact findings. The committed policy clears all five only while SEC-2
+# enables acceptance, and every finding stays printed into the evidence.
+expect_success_contains \
+  "5 visible unallowlisted finding(s) in examples/cdk-multilang (accepted)" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${mm_policy}"
+for finding_id in \
+  "NPM-AUDIT:examples/cdk-multilang:@isaacs/nonrecursive-glob-match:GHSA-69rp-mmxg-f33g:node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match" \
+  "NPM-AUDIT:examples/cdk-multilang:aws-cdk-lib:minimatch:node_modules/aws-cdk-lib" \
+  "NPM-AUDIT:examples/cdk-multilang:minimatch:GHSA-p9q2-3w37-w9wr:node_modules/aws-cdk-lib/node_modules/minimatch" \
+  "NPM-AUDIT:examples/cdk-multilang:minimatch:GHSA-69rp-mmxg-f33g:node_modules/aws-cdk-lib/node_modules/minimatch" \
+  "NPM-AUDIT:examples/cdk-multilang:minimatch:GHSA-x3pc-7mcg-p4r2:node_modules/aws-cdk-lib/node_modules/minimatch"; do
+  expect_success_contains "${finding_id}" \
+    env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${mm_policy}"
+done
+expect_failure_contains \
+  "5 visible unallowlisted finding(s) in examples/cdk-multilang (not accepted)" \
+  node "${checker}" "${tmpdir}/mm-followup-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${mm_policy}"
+# A fourth minimatch advisory on the same bundled node may never ride along: the
+# reviewed set names three advisories, not "minimatch".
+expect_failure_contains \
+  "NPM-AUDIT:examples/cdk-multilang:minimatch:GHSA-zzzz-yyyy-xxxx:node_modules/aws-cdk-lib/node_modules/minimatch" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-plus-foreign-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${mm_policy}"
+# The same advisories on a non-bundled copy are never excepted: the entries name
+# the bundled node, so a copy this repository can upgrade fails the gate.
+expect_failure_contains \
+  "NPM-AUDIT:examples/cdk-multilang:minimatch:GHSA-69rp-mmxg-f33g:node_modules/minimatch" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-non-bundled-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${mm_policy}"
+expect_failure_contains \
+  "NPM-AUDIT:examples/cdk-multilang:minimatch:GHSA-x3pc-7mcg-p4r2:node_modules/minimatch" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-non-bundled-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${mm_policy}"
+# Dropping one of the follow-up entries from the committed policy leaves its
+# finding unallowlisted, with the switch on: the set may not be shrunk silently.
+for missing in \
+  "minimatch|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/minimatch" \
+  "minimatch|GHSA-x3pc-7mcg-p4r2|node_modules/aws-cdk-lib/node_modules/minimatch" \
+  "@isaacs/nonrecursive-glob-match|GHSA-69rp-mmxg-f33g|node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match"; do
+  node - "${mm_policy}" "${tmpdir}/mm-policy-shrunk.json" "${missing}" <<'NODE'
+const fs = require('node:fs');
+const [, , policyPath, target, key] = process.argv;
+const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
+policy.findings = policy.findings.filter((entry) => {
+  const entryKey = [entry.package, entry.advisory, entry.node].join('|');
+  return entryKey !== key;
+});
+fs.writeFileSync(target, `${JSON.stringify(policy, null, 2)}\n`);
+NODE
+  expect_failure_contains \
+    "NPM-AUDIT:examples/cdk-multilang:${missing//|/:}" \
+    env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/mm-policy-shrunk.json"
+done
+
+# The expiry boundary, on the 2026-12-31 entries, pinned against the current UTC
+# date the same way the first entry's boundary is: the declared day is the FIRST
+# invalid UTC day, so an entry expiring today fails closed even with the switch
+# on and one expiring tomorrow is still a valid acceptance. Reading the committed
+# policy keeps this honest: the real entries are the ones under test.
+for offset in -1 0 1; do
+  node - "${mm_policy}" "${tmpdir}/mm-followup-expiry${offset}.json" "${offset}" <<'NODE'
+const fs = require('node:fs');
+const [, , policyPath, target, offset] = process.argv;
+const policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
+const day = new Date(Date.now() + Number(offset) * 86_400_000).toISOString().slice(0, 10);
+for (const entry of policy.findings) {
+  if (entry.reviewed_on !== '2026-12-31') continue;
+  entry.expires_on = day;
+  entry.reviewed_on = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+}
+fs.writeFileSync(target, `${JSON.stringify(policy, null, 2)}\n`);
+NODE
+done
+expect_failure_contains \
+  "expires_on" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/mm-followup-expiry0.json"
+expect_failure_contains \
+  "is expired" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/mm-followup-expiry0.json"
+expect_failure_contains \
+  "is expired" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/mm-followup-expiry-1.json"
+expect_success_contains \
+  "5 visible unallowlisted finding(s) in examples/cdk-multilang (accepted)" \
+  env NPM_AUDIT_ACCEPT_VISIBLE_FINDINGS=true node "${checker}" "${tmpdir}/mm-followup-audit.json" "${tmpdir}/empty-allowlist.txt" examples/cdk-multilang "${tmpdir}/mm-followup-expiry1.json"
+
+# No entry may be pushed past the recorded boundary: the committed 2026-12-31
+# entries all expire on the same day, the boundary the operator named.
+node - "${mm_policy}" <<'NODE'
+const fs = require('node:fs');
+const policy = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const tracked = policy.findings.filter(
+  (entry) =>
+    entry.project === 'examples/cdk-multilang' &&
+    [
+      'GHSA-p9q2-3w37-w9wr',
+      'GHSA-69rp-mmxg-f33g',
+      'GHSA-x3pc-7mcg-p4r2',
+      'minimatch',
+    ].includes(entry.advisory),
+);
+if (tracked.length !== 5) {
+  console.error(`npm-audit-policy-test: expected 5 reviewed bundled findings, found ${tracked.length}`);
+  process.exit(1);
+}
+for (const entry of tracked) {
+  if (entry.expires_on !== '2027-01-06') {
+    console.error(
+      `npm-audit-policy-test: ${entry.package}|${entry.advisory}|${entry.node} expires_on must stay 2027-01-06, got ${entry.expires_on}`,
+    );
+    process.exit(1);
+  }
+  if (entry.visibility !== 'visible' || entry.status !== 'upstream-bundled-pending-fix') {
+    console.error(
+      `npm-audit-policy-test: ${entry.package}|${entry.advisory}|${entry.node} must stay a visible pending-fix acceptance`,
+    );
+    process.exit(1);
+  }
+}
+NODE
 
 for finding_id in \
   "NPM-AUDIT:examples/cdk-multilang:minimatch:GHSA-g3hv-75wg-m249:node_modules/aws-cdk-lib/node_modules/minimatch" \
