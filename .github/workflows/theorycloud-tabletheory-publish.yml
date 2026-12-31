@@ -189,7 +189,7 @@ jobs:
           bash scripts/verify-theorycloud-tabletheory-subtree.sh "${THEORYCLOUD_TABLETHEORY_SUBTREE_OUTPUT_DIR}"
 
       - name: Assume stage-scoped theorycloud publish role
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ steps.publish-target.outputs.role_arn }}

@@ -1,5 +1,66 @@
 {
   "$schema": "https://theory.cloud/tabletheory/schemas/visible-npm-audit-findings.schema.json",
   "purpose": "Findings listed here are intentionally visible in SEC-2 evidence and are not supply-chain allowlist suppressions.",
-  "findings": []
+  "findings": [
+    {
+      "project": "examples/cdk-multilang",
+      "package": "minimatch",
+      "advisory": "GHSA-p9q2-3w37-w9wr",
+      "node": "node_modules/aws-cdk-lib/node_modules/minimatch",
+      "visibility": "visible",
+      "status": "upstream-bundled-pending-fix",
+      "reviewed_on": "2026-12-30",
+      "expires_on": "2027-01-06",
+      "remove_when": "Remove when a pinned aws-cdk-lib release bundles minimatch >= 11.0.25 (the fixed version for GHSA-p9q2-3w37-w9wr), and re-review by the 2027-01-06 expiry if no such release exists by then. Renewal is a fresh operator review, never an automatic date move.",
+      "justification": "Operator ruling of 2026-12-30 (Option A, 7-day visible exception): allow only the exact GHSA-p9q2-3w37-w9wr finding on the minimatch copy bundled inside aws-cdk-lib, expiring 2027-01-06, with removal when aws-cdk-lib bundles minimatch >= 11.0.25. The finding stays printed in SEC-2 evidence, the supply-chain allowlist is untouched, GitHub Dependabot alert #117 stays open and undismissed, and the bundle integrity/pin guards are unchanged. The copy is bundled, so npm cannot replace it: no published aws-cdk-lib release bundles a fixed copy (latest 2.280.1, measured from its tarball, still bundles 11.0.22), and an override cannot reach a bundled dependency. Exposure boundary: the bundled copy is used by CDK tooling while compiling patterns at build/synth time from this repository's own stack sources, not on a public runtime HTTP input path; the advisory is a compile-time CPU denial of service (CWE-407, CVSS 5.9) that requires an attacker-controlled pattern. Scope is this exact advisory on this exact bundled node only: non-bundled minimatch copies stay pinned to the fixed 11.0.25, no other advisory is covered, nothing is added to gov-infra/planning/theorydb-supply-chain-allowlist.txt, and no GitHub alert is dismissed. See docs/security/2026-12-30-tabletheory-minimatch-ghsa-p9q2-visible-exception.md."
+    },
+    {
+      "project": "examples/cdk-multilang",
+      "package": "minimatch",
+      "advisory": "GHSA-69rp-mmxg-f33g",
+      "node": "node_modules/aws-cdk-lib/node_modules/minimatch",
+      "visibility": "visible",
+      "status": "upstream-bundled-pending-fix",
+      "reviewed_on": "2026-12-31",
+      "expires_on": "2027-01-06",
+      "remove_when": "Remove when a pinned aws-cdk-lib release bundles minimatch >= 11.0.23, the first version fixed for GHSA-69rp-mmxg-f33g, which covers 11.0.0 <= 11.0.22. scripts/verify-cdk-bundled-minimatch.mjs fails closed with a removal-condition failure the moment the installed bundled copy reaches 11.0.23, or the bundled node disappears, and the whole bundled set retires at 11.0.25 because GHSA-p9q2-3w37-w9wr requires it. Renewal is a fresh operator review, never an automatic date move.",
+      "justification": "Follow-up to the 2026-12-30 Option A visible exception, added under the operator ruling of 2026-12-31 (verbatim: \"if we cannot resolve a vulnerability because of AWS bundling we make an exception\"), recorded in Factory receipt commit b742adac at factory-receipts/2026-12-30/sec2-bundled-unresolvable-ruling-20261231.md. Allow only the exact GHSA-69rp-mmxg-f33g finding on the minimatch 11.0.12 copy bundled inside aws-cdk-lib 2.279.0, expiring 2027-01-06 with removal at minimatch >= 11.0.23. The finding stays printed in SEC-2 evidence, the supply-chain allowlist is untouched, GitHub Dependabot alerts stay open and undismissed, and the bundle integrity/pin/behaviour guards are unchanged. The copy is bundled, so npm cannot replace it: inBundle tarball contents cannot be changed by a lockfile edit or an npm override, and the newest aws-cdk-lib release still bundles a copy inside the affected range. Exposure boundary: the bundled copy is used by CDK tooling while compiling patterns at build/synth time from this repository's own stack sources, it is not shipped in the runtime Lambda packages, and no caller-supplied pattern reaches it; the advisory is memory retention on fixed patterns (CWE-400 family), not a code-execution or exfiltration primitive. Scope is this exact advisory on this exact bundled node only: non-bundled minimatch copies stay at the fixed 11.0.25, no other advisory is covered, nothing is added to gov-infra/planning/theorydb-supply-chain-allowlist.txt, and no GitHub alert is dismissed or closed by the steward. See docs/security/2026-12-31-tabletheory-bundled-sec2-followup-advisories-exception.md."
+    },
+    {
+      "project": "examples/cdk-multilang",
+      "package": "minimatch",
+      "advisory": "GHSA-x3pc-7mcg-p4r2",
+      "node": "node_modules/aws-cdk-lib/node_modules/minimatch",
+      "visibility": "visible",
+      "status": "upstream-bundled-pending-fix",
+      "reviewed_on": "2026-12-31",
+      "expires_on": "2027-01-06",
+      "remove_when": "Remove when a pinned aws-cdk-lib release bundles minimatch >= 11.0.14, the first version fixed for GHSA-x3pc-7mcg-p4r2, which covers >= 11.0.8 < 11.0.14. scripts/verify-cdk-bundled-minimatch.mjs fails closed with a removal-condition failure the moment the installed bundled copy reaches 11.0.14, or the bundled node disappears. Renewal is a fresh operator review, never an automatic date move.",
+      "justification": "Follow-up to the 2026-12-30 Option A visible exception, added under the operator ruling of 2026-12-31 (verbatim: \"if we cannot resolve a vulnerability because of AWS bundling we make an exception\"), recorded in Factory receipt commit b742adac at factory-receipts/2026-12-30/sec2-bundled-unresolvable-ruling-20261231.md. Allow only the exact GHSA-x3pc-7mcg-p4r2 finding on the minimatch 11.0.12 copy bundled inside aws-cdk-lib 2.279.0, expiring 2027-01-06 with removal at minimatch >= 11.0.14. The finding stays printed in SEC-2 evidence, the supply-chain allowlist is untouched, GitHub Dependabot alerts stay open and undismissed, and the bundle integrity/pin/behaviour guards are unchanged. The copy is bundled, so npm cannot replace it: inBundle tarball contents cannot be changed by a lockfile edit or an npm override. Exposure boundary: the advisory is a match-cache weight computation that retains memory for patterns compiled with optimizationLevel:2 - the bundled copy is used by CDK tooling at build/synth time from this repository's own stack sources, it is not shipped in the runtime Lambda packages, and no caller-supplied pattern reaches it. Scope is this exact advisory on this exact bundled node only: non-bundled minimatch copies stay at the fixed 11.0.25, no other advisory is covered, nothing is added to gov-infra/planning/theorydb-supply-chain-allowlist.txt, and no GitHub alert is dismissed or closed by the steward. See docs/security/2026-12-31-tabletheory-bundled-sec2-followup-advisories-exception.md."
+    },
+    {
+      "project": "examples/cdk-multilang",
+      "package": "@isaacs/nonrecursive-glob-match",
+      "advisory": "GHSA-69rp-mmxg-f33g",
+      "node": "node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match",
+      "visibility": "visible",
+      "status": "upstream-bundled-pending-fix",
+      "reviewed_on": "2026-12-31",
+      "expires_on": "2027-01-06",
+      "remove_when": "Remove when a pinned aws-cdk-lib release bundles @isaacs/nonrecursive-glob-match >= 1.1.11, the first version fixed for GHSA-69rp-mmxg-f33g, which covers 1.0.1 <= 1.1.10. scripts/verify-cdk-bundled-minimatch.mjs fails closed with a removal-condition failure the moment the installed bundled copy reaches 1.1.11, or the bundled node disappears. Renewal is a fresh operator review, never an automatic date move.",
+      "justification": "Follow-up to the 2026-12-30 Option A visible exception, added under the operator ruling of 2026-12-31 (verbatim: \"if we cannot resolve a vulnerability because of AWS bundling we make an exception\"), recorded in Factory receipt commit b742adac at factory-receipts/2026-12-30/sec2-bundled-unresolvable-ruling-20261231.md. Allow only the exact GHSA-69rp-mmxg-f33g finding on the @isaacs/nonrecursive-glob-match 1.1.0 copy that the aws-cdk-lib 2.279.0 tarball bundles beside minimatch - one bundled advisory on a second bundled node, expiring 2027-01-06 with removal at >= 1.1.11. The finding stays printed in SEC-2 evidence, the supply-chain allowlist is untouched, GitHub Dependabot alerts stay open and undismissed, and the bundle integrity/pin/behaviour guards are unchanged. The copy is bundled, so npm cannot replace it: inBundle tarball contents cannot be changed by a lockfile edit or an npm override. Exposure boundary: the same memory-retention defect in the matcher, used by CDK tooling at build/synth time from this repository's own stack sources, not shipped in the runtime Lambda packages, and no caller-supplied pattern reaches it. Scope is this exact advisory on this exact bundled node only: any non-bundled copy of this package is never excepted, no other advisory is covered, nothing is added to gov-infra/planning/theorydb-supply-chain-allowlist.txt, and no GitHub alert is dismissed or closed by the steward. See docs/security/2026-12-31-tabletheory-bundled-sec2-followup-advisories-exception.md."
+    },
+    {
+      "project": "examples/cdk-multilang",
+      "package": "aws-cdk-lib",
+      "advisory": "minimatch",
+      "node": "node_modules/aws-cdk-lib",
+      "visibility": "visible",
+      "status": "upstream-bundled-pending-fix",
+      "reviewed_on": "2026-12-30",
+      "expires_on": "2027-01-06",
+      "remove_when": "Remove together with the bundled minimatch leaf entries: this derived parent finding exists only because npm reports the bundled minimatch copy as a vulnerability of aws-cdk-lib, so it retires when a pinned aws-cdk-lib release bundles minimatch >= 11.0.25 (the point at which all four minimatch advisories on the bundled copy are cleared), and is re-reviewed by the 2027-01-06 expiry if no such release exists by then.",
+      "justification": "Derived parent finding for the same single bundled copy. npm reports the dependent leaf findings on the bundled minimatch node (advisories GHSA-p9q2-3w37-w9wr, GHSA-69rp-mmxg-f33g and GHSA-x3pc-7mcg-p4r2) plus vulnerabilities['aws-cdk-lib'] whose via is only the dependency name 'minimatch'. It is one bundled copy, not four defects, and it is covered by the operator rulings of 2026-12-30 (Option A, 7-day visible exception) and 2026-12-31 (bundled-unresolvable follow-up, Factory receipt b742adac) for the exact advisories on the bundled aws-cdk-lib minimatch path, expiring 2027-01-06. It names no advisory of its own, so scripts/verify-cdk-bundled-minimatch.mjs only accepts it while a tracked advisory on the bundled copy actually reproduces and requires the matching leaf entries beside it: it can never stand alone, and it can never carry a different minimatch advisory through. See docs/security/2026-12-30-tabletheory-minimatch-ghsa-p9q2-visible-exception.md and docs/security/2026-12-31-tabletheory-bundled-sec2-followup-advisories-exception.md."
+    }
+  ]
 }

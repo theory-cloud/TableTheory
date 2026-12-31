@@ -18,16 +18,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 27.517,
+      "durationSeconds": 20.796,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-22T18:19:00Z",
+      "finishedAt": "2026-12-31T12:55:09Z",
       "id": "go-unit-cover",
-      "inputsDigest": "sha256:d597f7a0300a07d6e6bbcf35b540258943524c7f1eeee8cd2c76360dfb1910fa",
-      "logDigest": "sha256:85e3a687aa3b6f6af822458452d7c9df8819253ff4086bbfd757c0f08ef5bf3d",
-      "logRef": "gov-infra/evidence/validation/local/coverage-go-unit-cover-20261222T181832Z-14555.log",
+      "inputsDigest": "sha256:cf33aad07706c11ff6c152b3a0edc077e5b40ac2d47e07807953e82016efbe60",
+      "logDigest": "sha256:54fdc604d1e867b6de001c6bb9fbd87c093a74f31665aa162bad08c26b45035b",
+      "logRef": "gov-infra/evidence/validation/local/coverage-go-unit-cover-20261231T125449Z-22410.log",
       "reused": false,
-      "startedAt": "2026-12-22T18:18:39Z"
+      "startedAt": "2026-12-31T12:54:52Z"
     },
     {
       "argv": [
@@ -47,16 +47,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 42.315,
+      "durationSeconds": 33.842,
       "executed": true,
       "exitCode": 0,
-      "finishedAt": "2026-12-22T18:19:42Z",
+      "finishedAt": "2026-12-31T12:55:43Z",
       "id": "coverage-thresholds",
-      "inputsDigest": "sha256:bd6f2ce329c23010b47a612e51f87df0b3230f2630ba89d368bf21738019c1c9",
+      "inputsDigest": "sha256:9a1d5d34fa3e168603c217547470e96da199c85fb7797c2f02f95535590ac2ec",
       "logDigest": "sha256:726c826107a45b8db393cd51753b23e5d4051178b485ec050758ef2bd5373e3c",
-      "logRef": "gov-infra/evidence/validation/local/coverage-coverage-thresholds-20261222T181900Z-14555.log",
+      "logRef": "gov-infra/evidence/validation/local/coverage-coverage-thresholds-20261231T125510Z-22410.log",
       "reused": false,
-      "startedAt": "2026-12-22T18:19:05Z"
+      "startedAt": "2026-12-31T12:55:14Z"
     }
   ],
   "consumed": [],
@@ -78,17 +78,17 @@
   },
   "profile": "linux-arm64",
   "reason": "",
-  "recordedAt": "2026-12-22T18:19:42Z",
+  "recordedAt": "2026-12-31T12:55:43Z",
   "releaseOnly": {
-    "digest": "sha256:8e3001179dbd921670cfcdce61caa57275a93cd7c60dc74fc8dcf9146fb26caa",
+    "digest": "sha256:dae73c217e637efd4a4eafddc78a7e64a5bc2d45710751244592971b2708fa7a",
     "fileCount": 2,
     "normalizedDigest": "sha256:0fd759e0448f46454691eb860c9a5a6ac4d08af2e32852a0b64c263ed81108fa",
-    "version": "7.2.3"
+    "version": "7.2.4"
   },
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:a705a58d0b9365d1a6d6e964e05a2a2c73274915377426c1325db7cd4787510f",
+    "digest": "sha256:dd67199083b5986bd267c14130e1f2012424ce8d1a98c46fe3b358c008e85f46",
     "fileCount": 872,
     "paths": [
       "*.go",
@@ -109,8 +109,8 @@
     "version": 2
   },
   "source": {
-    "digest": "sha256:9314e490fc0621102c2f36b28f7f5f24970c5182ba38c2118e986cd80b3f61ec",
-    "fileCount": 1501
+    "digest": "sha256:a7d29e15e49b253d580151941895b06e82c1d04258c7a51d6c6e5c2b3d87040b",
+    "fileCount": 1502
   },
   "verdict": "PASS"
 }
