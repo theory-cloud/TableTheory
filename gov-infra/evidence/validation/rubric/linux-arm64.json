@@ -18,16 +18,16 @@
         ],
         "toolchainLock": "sha256:445d355b873e3c1f3826c5a24a949dbba1a3e10aff4f222711b4336ddfef148d"
       },
-      "durationSeconds": 404.698,
+      "durationSeconds": 377.662,
       "executed": true,
-      "exitCode": 2,
-      "finishedAt": "2026-12-31T13:05:49Z",
+      "exitCode": 0,
+      "finishedAt": "2026-12-31T14:02:23Z",
       "id": "rubric",
-      "inputsDigest": "sha256:f10f76d6fc3fd06e1ebf66e85dad193cf0d8311bf73ab2ab2956e9a1287f65e3",
-      "logDigest": "sha256:9456ce80f8880717dcf1e59d4a72902662d3c2c0d5b987a633e543d01ed339b3",
-      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261231T125905Z-22410.log",
+      "inputsDigest": "sha256:b5626bd908e92263c381a89191c5b3b1f69ab840f53e92018d19a021a697bbf1",
+      "logDigest": "sha256:44b4d6ac56c0a47f054e6b9c91e3ef3c37c35c13548a5f9a5127b53007c59777",
+      "logRef": "gov-infra/evidence/validation/local/rubric-rubric-20261231T135605Z-30940.log",
       "reused": false,
-      "startedAt": "2026-12-31T12:59:08Z"
+      "startedAt": "2026-12-31T13:56:08Z"
     }
   ],
   "consumed": [],
@@ -48,8 +48,8 @@
     "tool": "scripts/evidence/validation_evidence.py"
   },
   "profile": "linux-arm64",
-  "reason": "command failed: rubric exit=2",
-  "recordedAt": "2026-12-31T13:05:49Z",
+  "reason": "",
+  "recordedAt": "2026-12-31T14:02:23Z",
   "releaseOnly": {
     "digest": "sha256:dae73c217e637efd4a4eafddc78a7e64a5bc2d45710751244592971b2708fa7a",
     "fileCount": 2,
@@ -59,16 +59,16 @@
   "reviews": [],
   "schemaVersion": 1,
   "scope": {
-    "digest": "sha256:b694500385d332330943611488e93031c76cefbbbc361b7be75bcd6096768c40",
-    "fileCount": 1504,
+    "digest": "sha256:7d293b627b64e1864fe618ebc8d2609900926f44ea64c0714a865e062b4af2ef",
+    "fileCount": 1505,
     "paths": [
       "**"
     ],
     "version": 2
   },
   "source": {
-    "digest": "sha256:a7d29e15e49b253d580151941895b06e82c1d04258c7a51d6c6e5c2b3d87040b",
-    "fileCount": 1502
+    "digest": "sha256:42bc602c808c4b57c7493b1174c1cd701f79930947c026d9bcc3461c9bd1a490",
+    "fileCount": 1503
   },
-  "verdict": "FAIL"
+  "verdict": "PASS"
 }
